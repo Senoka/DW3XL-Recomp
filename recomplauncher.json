@@ -51,7 +51,6 @@
             "squad_size": "1",
             "ee_rate": "100",
             "battle_size": "128",
-            "soldier_activity": "0",
             "soldier_fighters": "5",
             "widescreen": "0",
             "fsr": "0",
@@ -84,7 +83,6 @@
             "squad_size": "1",
             "ee_rate": "200",
             "battle_size": "240",
-            "soldier_activity": "6",
             "soldier_fighters": "10",
             "widescreen": "1",
             "fsr": "1",
@@ -117,7 +115,6 @@
             "squad_size": "3",
             "ee_rate": "600",
             "battle_size": "600",
-            "soldier_activity": "6",
             "soldier_fighters": "10",
             "widescreen": "1",
             "fsr": "1",
@@ -150,7 +147,6 @@
             "squad_size": "5",
             "ee_rate": "600",
             "battle_size": "1000",
-            "soldier_activity": "6",
             "soldier_fighters": "0",
             "widescreen": "1",
             "fsr": "1",
@@ -183,7 +179,6 @@
         "squad_size": "1",
         "ee_rate": "200",
         "battle_size": "240",
-        "soldier_activity": "6",
         "soldier_fighters": "10",
         "widescreen": "1",
         "fsr": "1",
@@ -469,15 +464,6 @@
         {"label": "PlayStation", "set": {"button_icons": "1"}}
       ],
       "defaults": {"button_icons": "0"},
-      "advanced": true
-    },
-    {
-      "id": "soldier_activity",
-      "label": "Soldier Activity",
-      "group": "Battles",
-      "help": "How ready soldiers are to fight each other. 0 is the original game.",
-      "slider": {"key": "soldier_activity", "min": 0, "max": 10, "step": 1, "format": "%g"},
-      "defaults": {"soldier_activity": "6"},
       "advanced": true
     },
     {

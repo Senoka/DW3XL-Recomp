@@ -504,32 +504,32 @@ void use_tactic(int side, Tactic t) {
     const std::string who = kRealms[static_cast<std::size_t>(side ? foe() : g_campaign.you)].name, other = kRealms[static_cast<std::size_t>(side ? g_campaign.you : foe())].name;
     std::string what;
     switch (t) {
-    case Tactic::rally: call_game(g_cpu, 0x00158E80u, {us, 250}), what = who + "'s morale rises"; break;
-    case Tactic::dishearten: call_game(g_cpu, 0x00158E80u, {them, static_cast<std::uint32_t>(-250)}), what = other + "'s men lose heart"; break;
-    case Tactic::fire: g_battle.fire_until[them] = seconds() + 30, what = other + "'s squads are on fire"; break;
+    case Tactic::rally: call_game(g_cpu, 0x00158E80u, {us, 250}), what = who + ": morale +250"; break;
+    case Tactic::dishearten: call_game(g_cpu, 0x00158E80u, {them, static_cast<std::uint32_t>(-250)}), what = other + ": morale -250"; break;
+    case Tactic::fire: g_battle.fire_until[them] = seconds() + 30, what = other + ": distant squads -12 HP/sec for 30 seconds"; break;
     case Tactic::reserves:
         for (Battle::Leader &l : g_battle.army[side])
             if (!l.fell) l.reserve += 10, l.men += 100;
-        what = who + "'s reserves are coming";
+        what = who + real_men_in(": +100 reserve troops per officer");
         break;
     case Tactic::poison:
         for (Battle::Leader &l : g_battle.army[them]) l.reserve /= 2;
-        what = other + "'s stores are poisoned";
+        what = other + ": reserve troops -50%";
         break;
-    case Tactic::march: g_battle.speed[side] = 2, g_battle.march_until[side] = seconds() + 300, what = who + "'s squads make a forced march"; break;
+    case Tactic::march: g_battle.speed[side] = 2, g_battle.march_until[side] = seconds() + 300, what = who + ": distant squads 2x speed for 5 minutes"; break;
     case Tactic::gates: {
         std::vector<int> open;
         for (int i = 0; i < static_cast<int>(kPerSide); ++i)
             if (gate_captain(1 - side, i) && !gone(1 - side, i)) open.push_back(i);
         for (std::size_t n = (open.size() + 1) / 2, i = 0; i < n; ++i) call_game(g_cpu, 0x001123F0u, {squad(1 - side, open[i * 2 % open.size()])});
-        what = who + "'s men have taken gates of " + other;
+        what = other + ": 50% of the gates closed";
         break;
     }
-    case Tactic::longer: what = "The battle may last longer"; break;
-    case Tactic::shorter: what = "The battle will be short"; break;
-    case Tactic::scouts: what = who + "'s scouts are out"; break;
+    case Tactic::longer: what = "Time limit +15 minutes"; break;
+    case Tactic::shorter: what = "Time limit -15 minutes"; break;
+    case Tactic::scouts: what = who + ": Unit Info shows enemy targets"; break;
     }
-    say(side, what + (side ? "!" : "."));
+    say(side, what);
 }
 
 // Thirty minutes, and what the tactics make of it. Before the briefing, which shows it.
@@ -751,7 +751,7 @@ void draw_deploy() {
             const Realm &r = kRealms[static_cast<std::size_t>(side ? foe() : g_campaign.you)];
             const float x = side ? 214.0f : 82.0f;
             put(force_names(), 0, static_cast<float>(r.forces) * 32, 184, 32, x, 44, 130, 22.6f, 1, side ? &kTheirs : &kOurs);
-            text(x + 2, 64, std::to_string(real_men(side_men(side))) + " men", 0.66f, side ? kTheirs : kOurs);
+            text(x + 2, 64, std::to_string(real_men(side_men(side))) + " troops", 0.66f, side ? kTheirs : kOurs);
             text(x + 2, 82, std::to_string(gates(side)) + " gates", 0.66f, side ? kTheirs : kOurs);
         }
     } else {
@@ -786,7 +786,7 @@ void draw_deploy() {
             text(76, 180, who == 0 ? "Commander" : "Officer", 0.62f, kDim);
         } else text(22, 164, "Choose an officer", 0.7f, kDim);
         text(22, 226, "Reserves", 0.66f, kDim);
-        text(22, 242, std::to_string(real_men(side_men(0))) + " men", 0.74f, kOurs);
+        text(22, 242, std::to_string(real_men(side_men(0))) + " troops", 0.74f, kOurs);
         text(22, 262, std::to_string(gates(0)) + " gates", 0.74f, kOurs);
         box(0, 410, 640, 436, {10, 6, 34});
         text(30, 413, g_deploy.held >= 0 ? (fine ? "Cross: Place here     Triangle: Put back" : "Not there: too near the enemy, or no open ground") : "Cross: Pick up     L1 R1: Next officer     Triangle: Done", 0.74f, fine ? kPale : kTheirs);
@@ -823,7 +823,7 @@ struct Orders {
     struct Was { int unit, how, whom, wait; bool going = false; };
     std::vector<Was> given;  // what those with orders did before
 } g_orders;
-constexpr const char *kChoices[] = {"Attack an officer", "Defend an officer", "Go to a place", "Free to act"};
+constexpr const char *kChoices[] = {"Attack an officer", "Defend an officer", "Move to location", "Automatic"};
 
 bool can_order(int i) { return officer(0, i) && !gone(0, i) && i != player_unit(); }
 
@@ -864,9 +864,9 @@ std::string plan_of(int who) {
     const std::uint32_t u = unit(1, who);
     const int whom = ld8(u + 0x16);
     switch (ld8(u + 0x14)) {
-    case 1: return empty(0, whom) ? "Marches on us" : officer(0, whom) || whom == player_unit() ? "Marches on " + officer_name(0, whom) : "Marches on us";
-    case 3: return empty(1, whom) ? "Stays with the men" : "Stays with " + officer_name(1, whom);
-    default: return "Holds the place";
+    case 1: return empty(0, whom) ? "Target: your army" : officer(0, whom) || whom == player_unit() ? "Target: " + officer_name(0, whom) : "Target: your army";
+    case 3: return empty(1, whom) ? "Follows own squad" : "Follows " + officer_name(1, whom);
+    default: return "Holds position";
     }
 }
 bool scouted() { return std::find(g_battle.used[0].begin(), g_battle.used[0].end(), Tactic::scouts) != g_battle.used[0].end(); }
@@ -874,13 +874,13 @@ bool scouted() { return std::find(g_battle.used[0].begin(), g_battle.used[0].end
 std::string order_of(int who) {
     const std::uint32_t u = unit(0, who);
     const int whom = ld8(u + 0x16);
-    if (!has_orders(who)) return "Free to act";
+    if (!has_orders(who)) return "Automatic";
     switch (ld8(u + 0x14)) {
-    case 1: if (std::any_of(g_orders.given.begin(), g_orders.given.end(), [&](const Orders::Was &w) { return w.unit == who && w.going; })) return "Go to the place";
+    case 1: if (std::any_of(g_orders.given.begin(), g_orders.given.end(), [&](const Orders::Was &w) { return w.unit == who && w.going; })) return "Move to location";
         return "Attack " + officer_name(1, whom);
     case 3: return "Defend " + officer_name(0, whom);
-    case 2: return "Hold the place";
-    default: return "Free to act";
+    case 2: return "Hold position";
+    default: return "Automatic";
     }
 }
 
@@ -900,7 +900,7 @@ void draw_orders(int side, int looked_at) {
     draw_everyone([&](Spot s) { return picking ? s.y < 406 : s.x > 156 && s.x < 486 && s.y > 60 && s.y < 292; });
     if (o.step == Orders::none) {
         const Battle::Leader *l = side < 2 ? leader_with(side, looked_at) : nullptr;
-        const std::string men = l ? std::to_string(real_men(l->men)) + " men" : "";
+        const std::string men = l ? std::to_string(real_men(l->men)) + " troops" : "";
         if (side == 0 && can_order(looked_at)) {
             window(222, 22, 486, 58);
             text(230, 23, "Orders: " + order_of(looked_at), 0.66f, kPale);
@@ -936,7 +936,7 @@ void draw_orders(int side, int looked_at) {
     const bool fine = whom >= 0 || (o.step == Orders::place && open_tile(tile(g_deploy.x), tile(g_deploy.z)));
     line(from.x, from.y, to.x, to.y, 1.8f, fine ? kGold : kTheirs, 0.85f);
     cursor(to, fine ? kGold : kTheirs);
-    const std::string what = o.step == Orders::enemy ? "Attack " : o.step == Orders::ally ? "Defend " : fine ? "Go here" : "No open ground";
+    const std::string what = o.step == Orders::enemy ? "Attack " : o.step == Orders::ally ? "Defend " : fine ? "Move here" : "No open ground";
     window(222, 20, 540, 48);
     text_centred(381, 23, officer_name(0, o.who) + ": " + what + (whom >= 0 ? officer_name(whose, whom) : ""), 0.85f, kPale);
     box(0, 410, 640, 436, {10, 6, 34});
@@ -1026,8 +1026,8 @@ void draw_page() {
         const Colour k = side ? kTheirs : kOurs;
         const float x = side ? 334.0f : 132.0f;
         put(force_names(), 0, static_cast<float>(one.forces) * 32, 184, 32, x - 4, top + 2, 130, 22.6f, 1, &k);
-        text(x, top + 24, std::to_string(real_men(side_men(side))) + " men", 0.78f, kPale);
-        text(x, top + 44, std::to_string(real_men(side_reserve(side) * 10)) + " still to come", 0.66f, kDim);
+        text(x, top + 24, std::to_string(real_men(side_men(side))) + " troops", 0.78f, kPale);
+        text(x, top + 44, std::to_string(real_men(side_reserve(side) * 10)) + " in reserve", 0.66f, kDim);
         text(x, top + 60, std::to_string(gates(side)) + " gates open", 0.66f, kDim);
         std::string theirs;
         if (side)
@@ -1039,13 +1039,13 @@ void draw_page() {
         const TacticInfo &info = kTacticInfo[static_cast<std::size_t>(one)];
         if (here) box(126, y, 514, y + 40, {120, 16, 30});
         text(136, y + 1, info.name, 0.84f, here ? kGold : used ? kDim : kPale);
-        text(136, y + 21, real_men_in(info.about), 0.62f, used ? kDim : kPale);
-        if (used) text(504 - text_width("done", 0.7f), y + 3, "done", 0.7f, kDim);
+        text(136, y + 21, real_men_in(info.effect), 0.62f, used ? kDim : kPale);
+        if (used) text(504 - text_width("used", 0.7f), y + 3, "used", 0.7f, kDim);
         y += 42;
     };
     for (std::size_t i = 0; i < mine.size(); ++i) row(mine[i], static_cast<int>(i) == g_page.row, false);
     for (const Tactic one : done) row(one, false, true);
-    text(136, y + 2, !mine.empty() ? "Cross: Use it now" : done.empty() ? "No tactics were taken along." : "All of them have been used.", 0.68f, mine.empty() ? kDim : kGold);
+    text(136, y + 2, !mine.empty() ? "Cross: Use now" : done.empty() ? "No tactics selected for this battle" : "All tactics used", 0.68f, mine.empty() ? kDim : kGold);
 }
 
 // What the menu does next: 0 stays here, 9 back to the list.

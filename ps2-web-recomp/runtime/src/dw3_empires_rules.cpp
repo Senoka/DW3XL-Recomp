@@ -318,7 +318,7 @@ std::string real_men_in(std::string text) {
     for (std::size_t at = 0; (at = text.find_first_of("0123456789", at)) != std::string::npos;) {
         const std::size_t end = std::min(text.find_first_not_of("0123456789", at), text.size());
         std::string number = text.substr(at, end - at);
-        if (text.compare(end, 4, " men") == 0 || text.compare(end, 9, " more men") == 0) number = std::to_string(real_men(std::stoi(number)));
+        if (text.compare(end, 7, " troops") == 0 || text.compare(end, 15, " reserve troops") == 0) number = std::to_string(real_men(std::stoi(number)));
         text.replace(at, end - at, number);
         at += number.size();
     }
@@ -357,32 +357,37 @@ void new_campaign(int you, std::uint32_t seed, int difficulty, int battle_diffic
 
 // --- gold and orders ---
 
+// What they do is said in numbers, those of the rules: who changes a rule changes its text.
 const std::array<PolicyInfo, kPolicies> kPolicyInfo{{
-    {"Trade", "Gold for the treasury, at once.", 0, Aim::all},
-    {"Recruit", "Men for one officer, more where we are liked.", 300, Aim::officer},
-    {"Muster", "50 men for every officer of ours.", 600, Aim::all},
-    {"Drill", "One officer's men strike harder and last longer.", 400, Aim::officer},
-    {"Fortify", "Tougher gate captains where we defend.", 400, Aim::land},
-    {"Tactics", "Prepare one for a battle; two go along.", 0, Aim::tactic},
-    {"Search", "Finds a free officer, with 100 men.", 400, Aim::land},
-    {"Persuade", "An officer across the border may come over.", 500, Aim::foe},
-    {"Relief", "The people like us better.", 300, Aim::all},
-    {"Levy", "400 gold, 50 men each; the people resent it.", 0, Aim::all},
-    {"Truce", "Four seasons of peace with one rival.", 300, Aim::realm},
-    {"Provoke", "A rival attacks the territory you choose.", 300, Aim::land},
+    {"Trade", "Gain gold: 350 + 25 per territory", 0, Aim::all},
+    {"Recruit", "", 300, Aim::officer},  // (policy_effect)
+    {"Muster", "+50 troops to all officers (max 1000 troops)", 600, Aim::all},
+    {"Drill", "1 officer: +6% HP, attack, defense (5 levels)", 400, Aim::officer},
+    {"Fortify", "1 territory: gate captains +15% stats (5 levels)", 400, Aim::land},
+    {"Tactics", "Store 1 tactic. Max 3 of each, 2 per battle", 0, Aim::tactic},
+    {"Search", "+1 free officer with 100 troops", 400, Aim::land},
+    {"Persuade", "Take 1 officer from a bordering rival (3-80%)", 500, Aim::foe},
+    {"Relief", "People +15 (max 100)", 300, Aim::all},
+    {"Levy", "+50 troops to all officers, People -20", 0, Aim::all},
+    {"Alliance", "No attacks with 1 rival for 4 turns (5-90%)", 300, Aim::realm},
+    {"Provoke", "1 rival attacks your chosen territory this turn", 300, Aim::land},
 }};
+std::string policy_effect(Policy what) {
+    if (what == Policy::recruit) return real_men_in("+" + std::to_string(recruits_of(g_campaign.you)) + " troops to 1 officer (max " + std::to_string(kMostMen) + " troops)");
+    return real_men_in(kPolicyInfo[static_cast<std::size_t>(what)].effect);
+}
 
 const std::array<TacticInfo, kTactics> kTacticInfo{{
-    {"Rally", "Our morale rises.", 300},
-    {"Dishearten", "The enemy's morale falls.", 300},
-    {"Fire", "The enemy's squads burn for half a minute.", 800},
-    {"Call reserves", "100 more men come for each of our officers.", 600},
-    {"Poison the stores", "Half the enemy's men still to come stay away.", 500},
-    {"Forced march", "Our squads march twice as fast for five minutes.", 400},
-    {"Take the gates", "Half the enemy's gates are shut.", 600},
-    {"More time", "The battle may last 15 minutes longer.", 200},
-    {"Less time", "The battle ends 15 minutes sooner.", 400},
-    {"Scouts", "Unit Info shows the enemy's plans.", 100},
+    {"Rally", "+250 morale to your officers (max 900)", 300},
+    {"Dishearten", "-250 morale to enemy officers", 300},
+    {"Fire", "Distant enemy squads: -12 HP/sec for 30 seconds", 800},
+    {"Call reserves", "+100 reserve troops to each officer still fighting", 600},
+    {"Poison supplies", "-50% enemy reserve troops", 500},
+    {"Forced march", "Your distant squads: 2x speed for 5 minutes", 400},
+    {"Take the gates", "Closes 50% of enemy gates", 600},
+    {"More time", "+15 minutes to the time limit", 200},
+    {"Less time", "-15 minutes to the time limit", 400},
+    {"Scouts", "Unit Info shows each enemy officer's target", 100},
 }};
 int cost_of(Policy what, int aim) {
     if (what == Policy::none) return 0;
@@ -408,9 +413,10 @@ static void please(int k, int by) {
     int &mood = g_campaign.mood[static_cast<std::size_t>(k)];
     mood = std::clamp(mood + by, 0, 100);
 }
-std::string mood_of(int k) {
-    const int mood = g_campaign.mood[static_cast<std::size_t>(k)];
-    return mood < 25 ? "angry" : mood < 45 ? "uneasy" : mood < 65 ? "content" : mood < 80 ? "happy" : "devoted";
+int mood_of(int k) { return g_campaign.mood[static_cast<std::size_t>(k)]; }
+std::string mood_text(int k) {
+    const int percent = static_cast<int>(std::lround(100 * willing(k))) - 100;
+    return std::to_string(mood_of(k)) + "/100 (gold, recruits " + (percent < 0 ? "" : "+") + std::to_string(percent) + "%)";
 }
 int recruits_of(int k) { return static_cast<int>(std::lround(30 * willing(k))) * 10; }
 int income_of(int k) { return static_cast<int>(std::lround(static_cast<float>(200 + 44 * lands_of(k)) * willing(k) * (k == g_campaign.you ? 1.0f : level_now().income) / 10)) * 10; }
@@ -427,7 +433,7 @@ int truce_chance(int k, int r) {
 void make_truce(int a, int b) {
     for (const auto &[x, y] : {std::pair{a, b}, std::pair{b, a}}) g_campaign.truce_with[static_cast<std::size_t>(x)] = y, g_campaign.truce_left[static_cast<std::size_t>(x)] = kTruceSeasons;
     std::erase_if(g_campaign.attacks, [&](const March &m) { return (owner(m.from) == a && owner(m.to) == b) || (owner(m.from) == b && owner(m.to) == a); });
-    if (a != g_campaign.you && b != g_campaign.you) g_campaign.news.push_back(realm(a) + " and " + realm(b) + " have a truce.");
+    if (a != g_campaign.you && b != g_campaign.you) g_campaign.news.push_back(realm(a) + " and " + realm(b) + " are allied for 4 turns.");
 }
 void answer_offer(bool yes) {
     const int r = std::exchange(g_campaign.offer, -1);
@@ -499,19 +505,19 @@ void do_policy(int k, Policy what, int aim) {
         const int found = free[static_cast<std::size_t>(luck() * static_cast<float>(free.size()))];
         enter_service(found, k, aim, 100);
         person(found).marched = false;
-        say(person_name(who_of(found)) + " joins us in " + name(aim) + ".");
+        say(person_name(who_of(found)) + " joins in " + name(aim) + real_men_in(" with 100 troops."));
         break;
     }
     case Policy::persuade: {
         const int lord = person(aim).lord, to = place_for(k, person(aim).land);
         const std::string who = person_name(who_of(aim));
         if (!roll(persuade_chance(k, aim))) {
-            say(who + " stays with " + realm(lord) + ".");
+            say("Failed: " + who + " stays with " + realm(lord) + ".");
             break;
         }
         enter_service(aim, k, to, person(aim).men);
-        say(who + " joins us in " + name(to) + "!");
-        if (lord == g_campaign.you) g_campaign.news.push_back(who + " has left us for " + realm(k) + "!");
+        say(who + " joins in " + name(to) + "!");
+        if (lord == g_campaign.you) g_campaign.news.push_back(who + " was persuaded and joins " + realm(k) + "!");
         break;
     }
     case Policy::relief: please(k, 15); break;
@@ -523,13 +529,13 @@ void do_policy(int k, Policy what, int aim) {
         break;
     case Policy::truce:
         if (aim == g_campaign.you) g_campaign.offer = k;  // (his gold comes with it)
-        else if (roll(truce_chance(k, aim))) make_truce(k, aim), say(realm(aim) + " agrees: four seasons of peace.");
-        else say(realm(aim) + " takes the gold and refuses.");
+        else if (roll(truce_chance(k, aim))) make_truce(k, aim), say(realm(aim) + " accepts: allied for 4 turns.");
+        else say(realm(aim) + " refuses. The 300 gold is lost.");
         break;
     case Policy::provoke: {
         const int r = owner(who_is_provoked(k, aim));
         g_campaign.provoked[static_cast<std::size_t>(r)] = aim;
-        say(realm(r) + " is furious, and will come to " + name(aim) + ".");
+        say(realm(r) + " will attack " + name(aim) + " this turn.");
         break;
     }
     default: break;
@@ -545,19 +551,20 @@ void take_advice(int k, const Advice &a) {
 void call_council() { g_campaign.council = council_of(g_campaign.you); }
 
 std::string say_policy(int k, Policy what, int aim) {
+    const auto level = [](int now) { return " (level " + std::to_string(now + 1) + " of " + std::to_string(kMostSkill) + ")"; };
     switch (what) {
-    case Policy::trade: return "Trade for " + std::to_string(trade_gain(k)) + " gold";
-    case Policy::recruit: return std::to_string(real_men(recruits_of(k))) + " men for " + person_name(who_of(aim)) + " in " + name(person(aim).land);
-    case Policy::muster: return real_men_in("Muster 50 men for every officer");
-    case Policy::drill: return "Drill the men of " + person_name(who_of(aim)) + " in " + name(person(aim).land);
-    case Policy::fortify: return "Fortify " + name(aim);
-    case Policy::prepare: return std::string("Prepare a tactic: ") + kTacticInfo[static_cast<std::size_t>(aim)].name;
-    case Policy::search: return "Search for an officer, for " + name(aim);
-    case Policy::persuade: return "Persuade " + person_name(who_of(aim)) + " of " + realm(std::max(0, person(aim).lord)) + " (" + std::to_string(persuade_chance(k, aim)) + "%)";
-    case Policy::relief: return "Relief for the people";
-    case Policy::levy: return real_men_in("Levy 400 gold, and 50 men for every officer");
-    case Policy::truce: return "A truce with " + realm(aim) + " (" + std::to_string(truce_chance(k, aim)) + "%)";
-    case Policy::provoke: return "Provoke " + realm(std::max(0, who_is_provoked(k, aim) < 0 ? 0 : owner(who_is_provoked(k, aim)))) + " to attack " + name(aim);
+    case Policy::trade: return "Trade: +" + std::to_string(trade_gain(k)) + " gold";
+    case Policy::recruit: return "Recruit: +" + std::to_string(real_men(recruits_of(k))) + " troops to " + person_name(who_of(aim)) + ", " + name(person(aim).land);
+    case Policy::muster: return real_men_in("Muster: +50 troops to all officers");
+    case Policy::drill: return "Drill: " + person_name(who_of(aim)) + " +6% stats" + level(person(aim).drill);
+    case Policy::fortify: return "Fortify: " + name(aim) + " gates +15% stats" + level(walls(aim));
+    case Policy::prepare: return std::string("Tactic: ") + kTacticInfo[static_cast<std::size_t>(aim)].name + ". " + real_men_in(kTacticInfo[static_cast<std::size_t>(aim)].effect);
+    case Policy::search: return real_men_in("Search: +1 officer with 100 troops in ") + name(aim);
+    case Policy::persuade: return "Persuade: " + person_name(who_of(aim)) + " of " + realm(std::max(0, person(aim).lord)) + " (" + std::to_string(persuade_chance(k, aim)) + "%)";
+    case Policy::relief: return "Relief: People +15";
+    case Policy::levy: return real_men_in("Levy: +400 gold, +50 troops to all officers, People -20");
+    case Policy::truce: return "Alliance: " + realm(aim) + ", 4 turns (" + std::to_string(truce_chance(k, aim)) + "%)";
+    case Policy::provoke: return "Provoke: " + realm(std::max(0, who_is_provoked(k, aim) < 0 ? 0 : owner(who_is_provoked(k, aim)))) + " attacks " + name(aim) + " this turn";
     default: return "";
     }
 }
@@ -604,11 +611,11 @@ void capture(int k, int p) {
     const std::string who = person_name(who_of(p));
     if (to >= 0 && roll(hire_chance(k, p, lord))) {
         enter_service(p, k, to, 100);
-        if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured and serves " + realm(k) + " now!");
+        if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured and joins " + realm(k) + "!");
     } else if (home >= 0) {
         enter_service(p, lord, home, 50);
-        if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured, and is back in " + name(home) + ".");
-    } else if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured, and serves nobody now.");
+        if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured and released to " + name(home) + real_men_in(" with 50 troops."));
+    } else if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured and is now a free officer.");
 }
 
 bool hire_captive() {
@@ -649,7 +656,7 @@ void march(const March &m) {
     const int k = person(m.who.front()).lord;
     if (owner(m.to) == k) {
         for (const int p : m.who) person(p).land = m.to, person(p).moved = true;
-        if (k == g_campaign.you) g_campaign.news.push_back(std::to_string(real_men(men_of(m.who))) + " men go to " + name(m.to) + ".");
+        if (k == g_campaign.you) g_campaign.news.push_back(std::to_string(real_men(men_of(m.who))) + " troops moved to " + name(m.to) + ".");
         return;
     }
     const std::vector<int> theirs = people_in(m.to);
@@ -698,10 +705,10 @@ void next_season() {
                 for (const int q : people_in(person(p).land)) person(q).men = person(q).men * 7 / 10 / 10 * 10;
                 gold(k) = std::max(0, gold(k) - 200);
                 please(k, 10);
-                if (k == g_campaign.you) g_campaign.news.push_back("The people of " + where + " rise! Men and gold are lost.");
+                if (k == g_campaign.you) g_campaign.news.push_back("Revolt in " + where + "! -30% troops there, -200 gold.");
             } else if (mood >= 75 && roll(40)) {
                 person(p).men = std::min(kMostMen, person(p).men + 100);
-                if (k == g_campaign.you) g_campaign.news.push_back("100 volunteers in " + where + " join " + person_name(who_of(p)) + ".");
+                if (k == g_campaign.you) g_campaign.news.push_back(real_men_in("Volunteers: +100 troops to ") + person_name(who_of(p)) + " in " + where + ".");
             }
         }
         please(k, mood < 50 ? 1 : mood > 50 ? -1 : 0);
@@ -710,7 +717,7 @@ void next_season() {
         if (other < 0) continue;
         if (--g_campaign.truce_left[static_cast<std::size_t>(k)] > 0 && lands_of(k) && lands_of(other) && lands_of(3 - k - other)) continue;
         for (const int one : {k, other}) g_campaign.truce_with[static_cast<std::size_t>(one)] = -1, g_campaign.truce_left[static_cast<std::size_t>(one)] = 0;
-        if (k == g_campaign.you || other == g_campaign.you) g_campaign.news.push_back("The truce with " + realm(k == g_campaign.you ? other : k) + " is over!");
+        if (k == g_campaign.you || other == g_campaign.you) g_campaign.news.push_back("The alliance with " + realm(k == g_campaign.you ? other : k) + " has ended!");
     }
     g_campaign.provoked = {-1, -1, -1};
     g_campaign.season_ends = false, g_campaign.fighting = 0;
@@ -728,7 +735,7 @@ int winner() {
 std::string date() { return date_of(g_campaign.season); }
 std::string date_of(int season) {
     static constexpr const char *kSeasons[] = {"Spring", "Summer", "Autumn", "Winter"};
-    return std::string(kSeasons[season % 4]) + " " + std::to_string(208 + season / 4);
+    return "Turn " + std::to_string(season + 1) + ", " + kSeasons[season % 4] + " " + std::to_string(208 + season / 4);
 }
 
 }  // namespace ps2::empires

@@ -7,7 +7,7 @@
 The PlayStation 2 game's program, translated to C++ and compiled on your PC, from your own disc. No emulator. It adds sharper resolutions, 16:9, longer
 view distances, shadows and lighting, anti-aliasing and upscaling (NVIDIA DLSS 4.5 on GeForce RTX cards, FSR 2 on any), squads of up to 50 and battles with up to 1,000 people.
 
-It also has a mode the original never had: **Empires**. Choose a kingdom, hold council every season, recruit and drill, prepare tactics, and unite the
+It also has a mode the original never had: **Empires**. Choose a kingdom, hold council every turn, recruit and drill, prepare tactics, and unite the
 land in battles with your own officers. It is on the main menu, and optional.
 
 > [!WARNING]

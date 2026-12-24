@@ -123,7 +123,6 @@ Values clamped(Values v) {
     v.squad_size = std::clamp<std::uint32_t>(v.squad_size, 1u, kMostSquad);  // (6 to 10 were 60 to 100 a squad until 2026-12-23)
     v.ee_rate = std::clamp<std::uint32_t>(v.ee_rate, 100u, 600u);
     v.battle_size = std::clamp<std::uint32_t>(v.battle_size, 96u, kMaxBattle);
-    v.soldier_activity = std::min(v.soldier_activity, 10u);
     v.soldier_spacing = std::min(v.soldier_spacing, 1u);
     if (v.soldier_fighters != 0) v.soldier_fighters = std::clamp(v.soldier_fighters, 5u, 40u);  // 0 = no limit
     v.widescreen = std::min(v.widescreen, 1u);
@@ -168,7 +167,6 @@ void load(const std::string &path) {
             else if (key == "squad_size") v.squad_size = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "ee_rate") v.ee_rate = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "battle_size") v.battle_size = static_cast<std::uint32_t>(std::atoi(value.c_str()));
-            else if (key == "soldier_activity") v.soldier_activity = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "soldier_spacing") v.soldier_spacing = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "soldier_fighters") v.soldier_fighters = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "widescreen") v.widescreen = static_cast<std::uint32_t>(std::atoi(value.c_str()));
@@ -224,10 +222,6 @@ bool save() {
         << "# battle_size: people on the field at once, both armies, 96-1000 (128 = original game). More people near you means more on screen,\n"
         << "# up to unit_limit; it costs emulated CPU time, so raise ee_rate with it if the title bar's game rate drops below 60\n"
         << "battle_size=" << g_values.battle_size << "\n"
-        << "# soldier_activity: how ready soldiers are to fight each other, 0-10 (0 = original game: they stand and wait most of the time; 6 = they\n"
-        << "# attack about four times as often and wait half as long). Soldiers near you and officers are not changed: how hard they are on you\n"
-        << "# is up to the difficulty chosen in the game's own Options\n"
-        << "soldier_activity=" << g_values.soldier_activity << "\n"
         << "# soldier_spacing: 1 = soldiers shuffle apart when they stand inside each other (looser crowds, but they move about more), 0 = off\n"
         << "soldier_spacing=" << g_values.soldier_spacing << "\n"
         << "# soldier_fighters: how many soldiers may go for one enemy soldier at once, 5-40 or 0 = no limit. Above 5, soldiers also pick their\n"
@@ -582,84 +576,11 @@ void body_room() {
 
 }
 
-// How ready soldiers are to fight. The game gives every character a behaviour level (record +0x230)
-// that picks a row of the table at 0x282B10: chances to attack and to stand and wait, and how long
-// the waits are. Troops are levels 1 to 5 on most stages: they wait up to a second and a half
-// between moves and attack one time in ten, so a big fight is mostly people standing in a crowd.
-// The setting moves each of the lower rows up by that many levels, to row 12 at most (rows from 12
-// up, the strongest officers, stay as they are). 0 = the original game.
-//
-// The game's own difficulty setting works on the same level: two more for each step above Normal
-// (0x1BF850). Six more, for everybody, made Normal play like something above the hardest setting. So
-// since December 2026 it is for soldiers among themselves only: whoever is after a player, or stands near
-// one of the other side, and every officer has the row the game gives him. Everybody's think routine
-// stops at MOOD_CAVE (patch_elf.py) first, and the row of his level is set for him there.
+// How ready people are to fight is the game's own business: the behaviour level it gives everybody (record
+// +0x230) and the table at 0x282B10 stay as they are, on every difficulty. (soldier_activity, which moved
+// soldiers up in that table, is gone since 2026-12-24.) The cue at the start of the think routine is left.
 constexpr std::uint32_t kMoodBreak = 0x0606BC50u;
-constexpr float kPlayerNear = 500.0f;
-// The table as the player's own program has it (note_program(), before anything changes it).
-constexpr std::uint32_t kRowsAt = 0x00282B10u;
-std::uint8_t kRows[20][12] = {};
-bool g_rows = false;
-std::uint32_t g_boost = 0;      // for soldiers among themselves
-
-bool behaviour_table() {
-    constexpr std::uint32_t kTable = 0x00282B10u;
-    if (!g_rows) return false;
-    for (int c = 0; c < 12; ++c)
-        if (ld8(kTable + 19 * 12 + c) != kRows[19][c] || ld8(kTable + 13 * 12 + c) != kRows[13][c]) return false;
-    return true;
-}
-
-void set_row(std::uint32_t row, std::uint32_t boost) {
-    const std::uint32_t from = std::max(row, std::min(row + boost, 12u)), at = 0x00282B10u + row * 12;
-    if (ld8(at + 3) == kRows[from][3] && ld8(at) == kRows[from][0] && ld8(at + 8) == kRows[from][8]) return;   // (no two rows have these three alike)
-    for (std::uint32_t c = 0; c < 12; ++c) st8(at + c, kRows[from][c]);
-}
-
-// a0 = whoever is about to think.
-bool on_break(Cpu &c, std::uint32_t pc) {
-    if (pc != kMoodBreak) return false;
-    const std::uint32_t man = c.r[4].w[0];
-    if (&c != &g_cpu || man < 0x00100000u || man >= 0x08000000u) return true;
-    const std::uint32_t level = ld8(man + 0x230u);
-    if (level >= 12 || !behaviour_table()) return true;
-    bool lively = g_boost != 0 && ld8(man + 0x232u) == 7;
-    static const bool all = std::getenv("PS2_DW3_ACTIVITY_ALL") != nullptr;  // (against everybody, as it was: to compare)
-    for (std::uint32_t p = 0; p < 2 && lively && !all; ++p) {
-        const std::uint32_t me = ld32(0x004B03A0u + p * 0x70u + 0x24u);
-        if (me < 0x00100000u || me >= 0x08000000u || ld8(me + 0x232u) != 0 || ld8(me + 0x234u) == ld8(man + 0x234u)) continue;
-        float at[4];
-        const std::uint32_t words[4] = {ld32(me + 0x150u), ld32(me + 0x158u), ld32(man + 0x150u), ld32(man + 0x158u)};
-        std::memcpy(at, words, sizeof at);
-        const std::uint8_t mode = ld8(man + 0x237u);
-        const bool after_him = (mode == 5 || mode == 6) && ld8(man + 0x236u) == ld8(me + 0x238u) && ld8(man + 0x235u) == ld8(me + 0x233u);
-        lively = !after_him && std::hypot(at[0] - at[2], at[1] - at[3]) > kPlayerNear;
-    }
-    set_row(level, lively ? g_boost : 0);
-    return true;
-}
-
-void note_program() {
-    std::uint64_t sum = 0xCBF29CE484222325ull;  // is it the table that is meant? (another program: left alone)
-    for (std::uint32_t i = 0; i < 240; ++i) {
-        kRows[i / 12][i % 12] = ld8(kRowsAt + i);
-        sum = (sum ^ kRows[i / 12][i % 12]) * 0x100000001B3ull;
-    }
-    g_rows = sum == 0x0CE81E8C5B11D5E2ull;
-}
-
-void apply_activity(std::uint32_t boost) {
-    constexpr std::uint32_t kTable = 0x00282B10u;
-    // Only where the table is the game's own: its last rows are never changed and must match.
-    if (!behaviour_table()) return;
-    g_boost = boost;
-    if (ld32(kMoodBreak) == 0x0000000Du) boost = 0;   // (else a program without the hook: for everybody, as before)
-    for (std::uint32_t row = 0; row < 12; ++row) {
-        const std::uint32_t from = std::max(row, std::min(row + boost, 12u));
-        for (std::uint32_t c = 0; c < 12; ++c)
-            if (ld8(kTable + row * 12 + c) != kRows[from][c]) st8(kTable + row * 12 + c, kRows[from][c]);
-    }
-}
+bool on_break(Cpu &, std::uint32_t pc) { return pc == kMoodBreak; }
 
 bool no_interlacing() { return ld32(0x0019A05Cu) == 0; }
 
@@ -986,14 +907,11 @@ void apply() {
             if (ld32(at) == 0x3F800000u || ld32(at) == 0x3FAAAAABu) st32(at, bits);
     }
     {
-        std::uint32_t activity = Values{}.soldier_activity, fighters = Values{}.soldier_fighters;
+        std::uint32_t fighters = Values{}.soldier_fighters;
         if (g_loaded) {
             std::lock_guard<std::mutex> lock(g_mutex);
-            activity = g_values.soldier_activity;
             fighters = g_values.soldier_fighters;
         }
-        if (const char *e = std::getenv("PS2_DW3_ACTIVITY")) activity = static_cast<std::uint32_t>(std::atoi(e));
-        apply_activity(std::min(activity, 10u));
         // How many soldiers may go for one enemy soldier (patch_elf.py ENGAGE_CODE): 5 is the game's
         // own count and rule; above it (or 0, no limit) a soldier is also held back only by a squadmate
         // between it and its enemy. PS2_DW3_ENGAGE=0/1 and PS2_DW3_ATTACKERS=<n> (test aids) override.

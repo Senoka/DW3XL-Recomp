@@ -71,7 +71,6 @@ struct Values {
     float soldier_range = 1.0f;     // 1.0 = native; 0 = match view_distance
     std::uint32_t squad_size = 1;   // from the next battle: 1 original, 2 = 20 per squad, 3 = that and twice the troop squads, 4 = 40 per squad, 5 = 50 per squad
     std::uint32_t battle_size = 240; // people on the field at once, both armies (native 128); up to the pool size
-    std::uint32_t soldier_activity = 6;  // rows added to the troops' behaviour level, 0-10 (0 = original game)
     std::uint32_t soldier_spacing = 0;   // 1 = soldiers shuffle apart when they stand inside each other
     std::uint32_t soldier_fighters = 10; // how many soldiers may go for one enemy soldier at once: 5 = original game (and its rule that
                                          // any squadmate ahead holds a soldier back), 0 = no limit; fights with a player are not changed
@@ -105,8 +104,6 @@ std::uint32_t current_auto_limit();
 // The multiplier the game uses for character/horse culling (resolves "match view distance").
 inline float soldier_factor(const Values &v) { return v.soldier_range > 0.0f ? v.soldier_range : v.view_distance; }
 
-// Called once the game's program is in memory, before it runs.
-void note_program();
 
 // Loads the file if it exists (missing keys keep their defaults). Remembers the path for save().
 void load(const std::string &path);

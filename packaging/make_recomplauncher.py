@@ -64,7 +64,7 @@ def named(values, special, form='%s'):
 
 
 # The window's presets (launcher/src/options.hpp has the same).
-KEYS = ('scale', 'unit_limit', 'view_distance', 'soldier_distance', 'squad_size', 'ee_rate', 'battle_size', 'soldier_activity', 'soldier_fighters', 'widescreen', 'fsr', 'soldier_models', 'fov', 'battle_sounds')
+KEYS = ('scale', 'unit_limit', 'view_distance', 'soldier_distance', 'squad_size', 'ee_rate', 'battle_size', 'soldier_fighters', 'widescreen', 'fsr', 'soldier_models', 'fov', 'battle_sounds')
 PRESETS = {
     'Original': (('1', '22', '1', '1', '1', '100', '128', '0', '5', '0', '0', '0', '41.5', '0'), 0),
     'Balanced': (tuple(start[k] for k in KEYS), 0),
@@ -99,12 +99,9 @@ settings = [
     setting('battle_sounds', 'Battle Sounds', 'Battles', "How much of a big battle's noise is heard at once. Your own hits always are.", [('Calm', '1'), ('Livelier', '2'), ('All at Once', '0')]),
     setting('soldier_models', 'Soldier Models', 'Battles', 'Lighter models far away make big battles faster.', [('Original', '0'), ('Lighter Far Away', '2'), ('Lighter Everywhere', '1')], advanced=True),
     setting('button_icons', 'Button Pictures', 'Picture', 'The buttons the game shows in its menus.', [('As Your Controller', '0'), ('Xbox', '2'), ('PlayStation', '1')], advanced=True),
-    {'id': 'soldier_activity', 'label': 'Soldier Activity', 'group': 'Battles', 'help': 'How ready soldiers are to fight each other. 0 is the original game.',
-     'slider': {'key': 'soldier_activity', 'min': 0, 'max': 10, 'step': 1, 'format': '%g'}, 'defaults': {'soldier_activity': start['soldier_activity']}, 'advanced': True},
     setting('soldier_spacing', 'Soldiers Step Apart', 'Battles', 'Looser crowds, but soldiers move about more.', [('Off', '0'), ('On', '1')], advanced=True),
     setting('effects', 'Effects', 'Effects', 'Shadows, light, glow and more, all at once. High and Ultra need a fast graphics card.', [(name, fx(i)) for i, name in enumerate(preset_names)] + [OWN]),
 ]
-used.add('soldier_activity')
 for key, label, about, names in effects:
     settings.append(setting(key, label if label == 'DLSS' else label.title(), 'Effects', about, [(n, str(i)) for i, n in enumerate(names)], advanced=True))
 settings += [

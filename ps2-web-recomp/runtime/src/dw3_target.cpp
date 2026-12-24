@@ -84,31 +84,11 @@ const float kNear = tuned("PS2_DW3_TARGET_NEAR", 600.0f);          // as far as 
 const float kCrowdCost = tuned("PS2_DW3_TARGET_CROWD", 120.0f);    // each man already on him
 const float kContactStanding = tuned("PS2_DW3_CONTACT", 500.0f);   // squads that stand (orders 0, 1)
 const float kContactMoving = tuned("PS2_DW3_CONTACT_MOVING", 300.0f);  // squads on their way (2, 3)
-const float kTurnFrames = tuned("PS2_DW3_TURN_FRAMES", 60.0f), kTurnWaits = tuned("PS2_DW3_TURN_WAITS", 1.0f);  // between two turns of a man: so many, and his level's chance to wait (0-92) times this
-const int kTurnMore = static_cast<int>(tuned("PS2_DW3_TURN_MORE", 4.0f));  // one more may strike at the same enemy for every so many on him
-const int kPlayerTurns = static_cast<int>(tuned("PS2_DW3_PLAYER_TURNS", 0.0f));   // soldiers who strike at a player at once (0: by difficulty)
 const std::uint32_t kRest = static_cast<std::uint32_t>(tuned("PS2_DW3_REST", 60.0f));  // frames he stands at least, having run up against somebody
-const float kCharge = tuned("PS2_DW3_CHARGE", 280.0f);   // from farther than this he runs in
-constexpr std::uint32_t kDifficulty = 0x00334AFCu;           // 0 easy, 1 normal, 2 hard, 3 very hard (0x1BF858)
-const float kPause = tuned("PS2_DW3_PLAYER_PAUSE", 0.0f);      // frames from one strike at a player to the next (0: by difficulty)
-// How hard they are on a player, by the game's difficulty (easy, normal, hard, very hard). Frames, but for the numbers of men.
-struct Hardness {
-    int most;                   // so many go for him while there is anybody else to fight
-    int first;                  // so many like him better than others
-    int at_once;                // soldiers who strike at him at the same time
-    std::uint64_t pause;        // from one soldier's strike to the next one's
-    std::uint64_t moment;       // after a soldier's blow, before another one's can land
-    std::uint64_t sergeant;     // from one sergeant's blow to the next
-    std::uint64_t officer;      // after an officer's, before another officer's
-    std::uint64_t stray;        // from one blow that was meant for somebody else to the next
-};
-constexpr Hardness kHardness[4] = {
-    {12, 2, 1, 1100, 600, 2700, 420, 5400},
-    {20, 3, 1, 780, 420, 1800, 300, 3600},
-    {26, 5, 1, 360, 200, 720, 120, 1400},
-    {32, 8, 2, 130, 70, 270, 0, 500},
-};
-const Hardness &hardness() { return kHardness[std::min(ld32(kDifficulty), 3u)]; }
+// Whom they go for in a crowd, the same on every difficulty. How hard they fight whoever it is, when they
+// strike, wait and guard, and what a blow does is the game's own, untouched (user, 2026-12-24).
+constexpr int kMostOnPlayer = 20;   // so many go for a player while there is anybody else to fight
+constexpr int kFirstOnPlayer = 3;   // so many like him better than others
 constexpr float kCrowdCostPlayer = 50.0f, kOtherSquad = 60.0f, kTooMany = 400.0f, kHelp = 200.0f, kPlayerFirst = 300.0f;
 constexpr float kLastResort = 1.0e5f;                       // rather anybody else
 constexpr int kEnough = 3, kEnoughOfficer = 7, kEnoughPlayer = 12;
@@ -324,9 +304,6 @@ bool logging() {
 struct Memory {
     std::int8_t way = 0;          // which way he stepped the last time (1: +, -1: -)
     std::uint64_t way_at = 0;
-    std::uint64_t went_in = 0;    // when his turn came the last time
-    std::uint64_t ready_at = 0;   // since when he has meant to strike
-    std::uint64_t turn_at = 0;    // when he was let go at a player
     std::uint64_t rest = 0;       // until when he stands, having run up against somebody
     bool walks = false;           // on his way to his place (settle)
 };
@@ -338,19 +315,14 @@ struct Leader {
     float x = 0, z = 0, vx = 0, vz = 0;   // units a frame
 };
 Leader g_leaders[kSquads];
-std::uint64_t g_next_strike[2] = {};  // at each player
 
 // How many go for a player while there is anybody else for them to fight.
 int most_on_player() {
     static const int fixed = static_cast<int>(tuned("PS2_DW3_ON_PLAYER", 0.0f));
     if (fixed > 0) return fixed;
-    return hardness().most;
+    return kMostOnPlayer;
 }
 
-std::uint64_t pause_between() {
-    if (kPause > 0.0f) return static_cast<std::uint64_t>(kPause);
-    return hardness().pause;
-}
 std::uint64_t g_memory_at = 0;
 
 int record_of(std::uint32_t ptr) {
@@ -516,7 +488,7 @@ float cost(const Entry &a, const Entry &b, int squad, int others) {
     float far = between(a, b) + (b.kind == 0 ? kCrowdCostPlayer : kCrowdCost) * static_cast<float>(others) + (b.squad == squad ? 0.0f : kOtherSquad);
     const int over = others - enough(b) + 1;
     if (over > 0) far += kTooMany + kCrowdCost * static_cast<float>(over);
-    if (b.kind == 0 && others < hardness().first) far -= kPlayerFirst;
+    if (b.kind == 0 && others < kFirstOnPlayer) far -= kPlayerFirst;
     if (b.kind == 0 && others >= most_on_player()) far += kLastResort;
     if (b.goes >= 0 && f.entries[b.goes].kind == 0) far -= kHelp;   // he is after a player, who is of a's side
     return far;
@@ -617,23 +589,25 @@ bool room(int a, float sx, float sz, float reach) {
     return yes;
 }
 
-// He stands turned to b, as the game has somebody wait (0x186CB4), with his guard up when b is close.
+// Whoever stands with his guard up stops every blow from the front (0x10281C). In the original they pace
+// about while they wait, and so stop 2 of 100; made to stand still for want of room they stopped 37. So
+// a man who stands because of the crowd has his guard down. The guard the game puts up against a blow
+// (0x189000) is not touched.
+void lower_guard(std::uint32_t man) {
+    static const bool keep = std::getenv("PS2_DW3_GUARD") != nullptr;   // (as it was: to compare)
+    if (!keep) st32(man + 0x194, ld32(man + 0x194) & ~0x4000u);
+}
+
+// He stands turned to b, as the game has somebody wait (0x186CB4), but with his guard down (lower_guard).
 void wait_for(const Entry &m, const Entry &b) {
     st16(m.ptr + 0x19C, 0);
     st16(m.ptr + 0x19E, 0);
-    if (between(m, b) < 300.0f) st32(m.ptr + 0x194, ld32(m.ptr + 0x194) | 0x14000u);
+    if (between(m, b) < 300.0f) st32(m.ptr + 0x194, ld32(m.ptr + 0x194) | 0x10000u);
+    lower_guard(m.ptr);
     st8(m.ptr + 0x23D, static_cast<std::uint8_t>(ld8(m.ptr + 0x23D) | 0x80u));
     const float dx = b.x - m.x, dz = b.z - m.z;
     st32(m.ptr + 0x260, std::bit_cast<std::uint32_t>(dx * dx + dz * dz));
     st32(m.ptr + 0x264, std::bit_cast<std::uint32_t>(std::atan2(dx, dz)));
-}
-
-// On his way to strike from farther off he runs (the game's own way to an enemy, 0x189870) instead of
-// creeping up behind his guard.
-bool charge(const Cpu &c, const Entry &m, const Entry &b) {
-    if (between(m, b) < kCharge) return false;
-    g_guest.call(c, 0x00189870u, m.ptr, b.ptr + 0x150u, ld8(b.ptr + 0x23F), 0);
-    return true;
 }
 
 // ---- With his leader, and nobody to fight ----
@@ -741,39 +715,9 @@ std::uint32_t think(Cpu &c) {
     if (attacking(man)) return answer;
     const std::uint8_t type = ld8(man + 0x231);
     if (type == 2 || type == 3 || type == 4) return answer;   // archers and riders have routines of their own
-    const int r = record_of(man);
-    if (r < 0) return answer;
-    Memory &mem = g_memory[r];
-    const std::uint64_t now = frame_count();
-    if (parts().turn && f.entries[m.goes].kind == 0) {
-        // They come at a player in turns, as many as there are after him: with everybody standing close
-        // instead of pacing about, their lots alone would have him hit two or three times as often.
-        const int p = m.goes;
-        int at_him = 0;
-        for (int k = f.first_on[p]; k >= 0; k = f.entries[k].next_on)
-            at_him += k != a && f.entries[k].kind == 7 && between(f.entries[k], f.entries[p]) < 460.0f && (attacking(f.entries[k].ptr) || means_to_strike(f.entries[k].ptr));
-        std::uint64_t &next = g_next_strike[ld8(f.entries[p].ptr + 0x238) == ld8(ld32(0x004B0434u) + 0x238) && ld32(0x004B0434u) == f.entries[p].ptr ? 1 : 0];
-        if (next > now + 1000) next = 0;   // (another battle, or a saved state)
-        const bool his_turn = mem.turn_at && now >= mem.turn_at && now - mem.turn_at < 150;
-        bool wait = at_him >= (kPlayerTurns ? kPlayerTurns : hardness().at_once);
-        if (!wait && !his_turn) {
-            if (now < next) wait = true;
-            else if (means_to_strike(man)) mem.turn_at = now, next = now + pause_between() * (75 + dice(50)) / 100;
-            else next = now + 8;   // he may draw his lots; the next man after him
-        }
-        if (wait) {
-            st8(man + 0x23D, static_cast<std::uint8_t>(ld8(man + 0x23D) & ~0x74u));
-            if (lds16(man + 0x224) < 16) st16(man + 0x224, static_cast<std::uint16_t>(16u + dice(24)));   // no lots until then
-            ++g_stats.players;
-        }
-    }
-    if (resting) st8(man + 0x23D, static_cast<std::uint8_t>(ld8(man + 0x23D) & ~0x74u));   // he would only push from behind
-    if (means_to_strike(man)) {
-        if (!mem.ready_at || now < mem.ready_at) mem.ready_at = now;
-        if (now - mem.ready_at < 120) return charge(c, m, f.entries[m.goes]) ? 2 : answer;
-        st8(man + 0x23D, static_cast<std::uint8_t>(ld8(man + 0x23D) & ~0x74u));   // he never got there
-    }
-    mem.ready_at = 0;
+    if (record_of(man) < 0) return answer;
+    // What he means to do is his own lot (0x187940): never taken back, never put off, never drawn for him.
+    if (means_to_strike(man)) return answer;
 
     int t = m.goes;
     const int before = nearer(a, t);
@@ -795,26 +739,6 @@ std::uint32_t think(Cpu &c) {
             take(a, b);
             ++g_stats.changed;
             t = b;
-        }
-    }
-    // His turn: within the fighting distance of somebody nobody strikes at. The game lets a soldier
-    // of a low level wait 9 times out of 10 (0x282B13), 80 frames and more each time.
-    const Entry &e = f.entries[t];
-    if (parts().turn && e.kind != 0 && between(m, e) < 460.0f) {
-        const std::uint8_t level = ld8(man + 0x230);
-        const std::uint32_t waits = level < 24 ? ld8(0x00282B13u + level * 12u) : 50u;
-        if (!mem.went_in || now < mem.went_in || now - mem.went_in > static_cast<std::uint64_t>(kTurnFrames + kTurnWaits * static_cast<float>(waits)) + static_cast<std::uint32_t>(r) % 60u) {
-            int at_him = 0;
-            for (int k = f.first_on[t]; k >= 0; k = f.entries[k].next_on)
-                at_him += k != a && between(f.entries[k], e) < 460.0f && (attacking(f.entries[k].ptr) || means_to_strike(f.entries[k].ptr));
-            if (at_him < 1 + (kTurnMore > 0 ? f.after[t] / kTurnMore : 0)) {
-                mem.went_in = now;
-                mem.ready_at = now;
-                st8(man + 0x23D, static_cast<std::uint8_t>((ld8(man + 0x23D) & ~0x0Au) | 0x10u));   // the common strike
-                st16(man + 0x224, 1);                                                              // no lots this time (0x187900)
-                ++g_stats.turns;
-                if (charge(c, m, e)) return 2;
-            }
         }
     }
     return answer;
@@ -874,48 +798,13 @@ std::uint32_t aside(Cpu &c) {
     if (mem.way && now - mem.way_at > 240) mem.way = 0;   // hemmed in for long: either way will do the next time
     st16(man + 0x19C, 0);
     st16(man + 0x19E, 0);
+    lower_guard(man);
     ++g_stats.stands;
     return 1;
 }
 
 // ---- A blow at a player ----
 // a0 = who strikes, a1 = who is in its way.
-bool lands(const Cpu &c) {
-    const std::uint32_t by = c.r[4].w[0], man = c.r[5].w[0];
-    if (record_of(by) < 0 || record_of(man) < 0 || ld8(man + 0x232) != 0 || ld8(by + 0x234) == ld8(man + 0x234)) return true;
-    const std::uint8_t kind = ld8(by + 0x232);
-    static const bool all = std::getenv("PS2_DW3_LANDS") && std::getenv("PS2_DW3_LANDS")[0] == '0';
-    if (all) return true;
-    struct Struck {
-        std::uint64_t at = 0, stray = 0, sergeant = 0, officer = 0;
-        std::uint32_t by = 0, officer_by = 0;
-    };
-    static Struck struck[2];
-    Struck &s = struck[man == ld32(0x004B0434u) ? 1 : 0];
-    const std::uint64_t now = frame_count();
-    const Hardness &hard = hardness();
-    if (now < s.at || now < s.officer) s = Struck{};   // (another battle, or a saved state)
-    if (kind != 6 && kind != 7) {
-        if (s.officer && s.officer_by != by && now - s.officer < hard.officer) return false;
-        s.officer = now;
-        s.officer_by = by;
-        return true;
-    }
-    if (s.by == by && now - s.at < 60) return s.at = now, true;   // the rest of the same man's blows
-    if (s.by && now - s.at < hard.moment) return false;
-    if (kind == 6 && s.sergeant && now - s.sergeant < hard.sergeant) return false;
-    const std::uint8_t mode = ld8(by + 0x237);
-    const bool meant = (mode == 5 || mode == 6) && ld8(by + 0x236) == ld8(man + 0x238) && ld8(by + 0x235) == ld8(man + 0x233);
-    if (!meant) {
-        if (s.stray && now - s.stray < hard.stray) return false;
-        s.stray = now;
-    }
-    if (kind == 6) s.sergeant = now;
-    s.at = now;
-    s.by = meant ? by : ~0u;   // (of a stray combination only the first)
-    return true;
-}
-
 // ---- A chasing man looks for an enemy (before the walk at 0x184680) ----
 // s5 = the man, s6 = the squad his was ordered onto. v0 = 1, s3 = the place and s6 = the squad of the
 // one he takes; v0 = 0: the game's walk.
@@ -959,6 +848,36 @@ void chase(Cpu &c) {
     if (f.entries[b].squad != squad) ++g_stats.other_squad;
 }
 
+// PS2_DW3_BLOCK_LOG=<file>: "b frame man kind level guard front mode flags" for every blow of a player's that
+// reaches one of the others (blocked: guard and front, 0x10281C), and "n frame near guarding ..." twice a second
+// for soldiers, sergeants and officers within 400.
+void block_log(const Cpu &c) {
+    static std::FILE *out = [] { const char *e = std::getenv("PS2_DW3_BLOCK_LOG"); return e ? std::fopen(e, "w") : nullptr; }();
+    if (!out) return;
+    const std::uint32_t by = c.r[4].w[0], man = c.r[5].w[0], blow = c.r[6].w[0];
+    if (record_of(by) < 0 || record_of(man) < 0) return;
+    const auto guards = [](std::uint32_t m) { const std::uint32_t moves = ld32(m + 0x24); return good(moves) && (ld32(moves) & 0x10u) != 0; };
+    const std::uint32_t me = ld32(0x004B03A0u + 0x24u);
+    static std::uint64_t last = 0;
+    if (good(me) && frame_count() / 30 != last) {
+        last = frame_count() / 30;
+        int n[3] = {}, up[3] = {};
+        for (std::uint32_t i = 0; i < kRecords; ++i) {
+            const std::uint32_t r = ld32(kPool) + i * kRecord;
+            if (ld8(r + 0x238) >= kSquads || ld8(r + 0x234) == ld8(me + 0x234) || ld8(r + 0x234) > 1 || ld8(r + 0x23A) || lds16(r + 0x21C) <= 0) continue;
+            if (std::hypot(fl(r + 0x150) - fl(me + 0x150), fl(r + 0x158) - fl(me + 0x158)) > 400.0f) continue;
+            const int k = ld8(r + 0x232) == 7 ? 0 : ld8(r + 0x232) == 6 ? 1 : 2;
+            ++n[k], up[k] += guards(r);
+        }
+        std::fprintf(out, "n %llu %d %d %d %d %d %d\n", static_cast<unsigned long long>(frame_count()), n[0], up[0], n[1], up[1], n[2], up[2]);
+    }
+    if (by != me || ld8(man + 0x234) == ld8(by + 0x234)) return;
+    const float turn = std::remainder(std::atan2(fl(by + 0x150) - fl(man + 0x150), fl(by + 0x158) - fl(man + 0x158)) - fl(man + 0x44), 6.2831853f);
+    std::fprintf(out, "b %llu %d %d %d %d %d %d %x\n", static_cast<unsigned long long>(frame_count()), record_of(man), ld8(man + 0x232), ld8(man + 0x230), guards(man), std::fabs(turn) < 1.5708f,
+                 ld8(man + 0x23D), good(blow) ? ld32(blow + 4) : 0u);
+    std::fflush(out);
+}
+
 }  // namespace
 
 // How long the member lists are (members a squad, bytes a row), for dw3_squads.cpp.
@@ -976,7 +895,7 @@ bool on_break(Cpu &c, std::uint32_t pc) {
         return true;
     }
     if (pc == kLandsBreak) {
-        if (&c == &g_cpu && enabled() && !lands(c)) set32(c.r[2], 0);
+        if (&c == &g_cpu) block_log(c);
         return true;
     }
     if (pc != kBreak && pc != kThinkBreak && pc != kCircleBreak) return false;

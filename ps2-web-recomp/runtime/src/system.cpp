@@ -485,7 +485,6 @@ bool load_elf(const std::string &path, std::uint32_t &entry) {
         watch_span(vaddr, filesz, "boot:load_exec");
         std::memset(g_ram + vaddr + filesz, 0, memsz - filesz);
     }
-    settings::note_program();
     return true;
 }
 

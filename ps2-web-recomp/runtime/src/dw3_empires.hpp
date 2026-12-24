@@ -115,13 +115,13 @@ inline bool ruler(int p) { return p % kPerKingdom == 0; }
 enum class Policy : int { trade, recruit, muster, drill, fortify, prepare, search, persuade, relief, levy, truce, provoke, none };
 enum class Aim { all, land, officer, tactic, foe, realm };  // foe: another ruler's officer; realm: another ruler
 constexpr int kPolicies = 12;
-struct PolicyInfo { const char *name, *about; int gold; Aim aim; };
+struct PolicyInfo { const char *name, *effect; int gold; Aim aim; };
 extern const std::array<PolicyInfo, kPolicies> kPolicyInfo;
 // TACTICS are prepared with an order, kept, and two of them go into a battle. Those before kFirstAtStart
 // are used from the pause menu, the others work from the start.
 enum class Tactic : int { rally, dishearten, fire, reserves, poison, march, gates, longer, shorter, scouts };
 constexpr int kTactics = 10, kFirstAtStart = 6, kMostTactics = 3, kTakeAlong = 2;
-struct TacticInfo { const char *name, *about; int gold; };
+struct TacticInfo { const char *name, *effect; int gold; };
 extern const std::array<TacticInfo, kTactics> kTacticInfo;
 inline bool at_start(Tactic t) { return static_cast<int>(t) >= kFirstAtStart; }
 struct Advice { int officer = 0; std::array<Policy, 2> what{Policy::none, Policy::none}; std::array<int, 2> aim{-1, -1}; };  // aim: a territory or an officer
@@ -210,7 +210,7 @@ std::vector<int> people_in(int land);          // his territory's officers, the 
 int men_in(int land);
 // The rules count a squad as ten men, whatever its size; what the player reads is how many there really are.
 int real_men(int men);
-std::string real_men_in(std::string text);  // the same for "50 men" and "100 more men" in a text
+std::string real_men_in(std::string text);  // the same for "50 troops" and "100 reserve troops" in a text
 int men_of(const std::vector<int> &who);
 std::vector<int> ready_in(int land);           // those who have not fought
 std::vector<int> free_in(int land);            // those who can be stationed elsewhere
@@ -233,7 +233,9 @@ void make_truce(int a, int b);
 void answer_offer(bool yes);
 int who_is_provoked(int kingdom, int land);  // from which territory, -1: nobody would come
 int recruits_of(int kingdom);           // men for one order
-std::string mood_of(int kingdom);       // in a word
+int mood_of(int kingdom);               // 0 to 100
+std::string mood_text(int kingdom);     // the number, and what it does
+std::string policy_effect(Policy what);  // exactly, with today's numbers
 int place_for(int kingdom, int near);   // a territory with room for one more, -1: none
 bool hire_captive();                    // the first of them; false: he will not
 void free_captive();                    // home, or wherever he likes

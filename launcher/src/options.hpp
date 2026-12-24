@@ -48,16 +48,13 @@ inline setup::Values with_effects(setup::Values v, int preset) {
 inline std::vector<Row> rows(const setup::Values &defaults) {
     std::vector<Row> all;
     setup::Values balanced;
-    for (const char *key : {"scale", "unit_limit", "view_distance", "soldier_distance", "squad_size", "ee_rate", "battle_size", "soldier_activity", "soldier_fighters", "widescreen", "fsr", "soldier_models", "fov", "battle_sounds"})
+    for (const char *key : {"scale", "unit_limit", "view_distance", "soldier_distance", "squad_size", "ee_rate", "battle_size", "soldier_fighters", "widescreen", "fsr", "soldier_models", "fov", "battle_sounds"})
         if (const auto it = defaults.find(key); it != defaults.end()) balanced[key] = it->second;
     all.push_back({"Preset", "Sets everything below at once. Balanced suits most PCs.", {
-        {"Original", with_effects({{"scale", "1"}, {"unit_limit", "22"}, {"view_distance", "1"}, {"soldier_distance", "1"}, {"squad_size", "1"}, {"ee_rate", "100"}, {"battle_size", "128"}, {"soldier_activity", "0"},
-                                   {"soldier_fighters", "5"}, {"widescreen", "0"}, {"fsr", "0"}, {"soldier_models", "0"}, {"fov", "41.5"}, {"battle_sounds", "0"}}, 0)},
+        {"Original", with_effects({{"scale", "1"}, {"unit_limit", "22"}, {"view_distance", "1"}, {"soldier_distance", "1"}, {"squad_size", "1"}, {"ee_rate", "100"}, {"battle_size", "128"}, {"soldier_fighters", "5"}, {"widescreen", "0"}, {"fsr", "0"}, {"soldier_models", "0"}, {"fov", "41.5"}, {"battle_sounds", "0"}}, 0)},
         {"Balanced", with_effects(balanced, 0)},
-        {"Big battles", with_effects({{"scale", "3"}, {"unit_limit", "0"}, {"view_distance", "3"}, {"soldier_distance", "0"}, {"squad_size", "3"}, {"ee_rate", "600"}, {"battle_size", "600"}, {"soldier_activity", "6"},
-                                      {"soldier_fighters", "10"}, {"widescreen", "1"}, {"fsr", "1"}, {"soldier_models", "2"}, {"fov", "55"}, {"battle_sounds", "1"}}, 2)},
-        {"Everything", with_effects({{"scale", "5"}, {"unit_limit", "1000"}, {"view_distance", "5"}, {"soldier_distance", "0"}, {"squad_size", "5"}, {"ee_rate", "600"}, {"battle_size", "1000"}, {"soldier_activity", "6"},
-                                     {"soldier_fighters", "0"}, {"widescreen", "1"}, {"fsr", "1"}, {"soldier_models", "0"}, {"fov", "55"}, {"battle_sounds", "1"}}, 4)},
+        {"Big battles", with_effects({{"scale", "3"}, {"unit_limit", "0"}, {"view_distance", "3"}, {"soldier_distance", "0"}, {"squad_size", "3"}, {"ee_rate", "600"}, {"battle_size", "600"}, {"soldier_fighters", "10"}, {"widescreen", "1"}, {"fsr", "1"}, {"soldier_models", "2"}, {"fov", "55"}, {"battle_sounds", "1"}}, 2)},
+        {"Everything", with_effects({{"scale", "5"}, {"unit_limit", "1000"}, {"view_distance", "5"}, {"soldier_distance", "0"}, {"squad_size", "5"}, {"ee_rate", "600"}, {"battle_size", "1000"}, {"soldier_fighters", "0"}, {"widescreen", "1"}, {"fsr", "1"}, {"soldier_models", "0"}, {"fov", "55"}, {"battle_sounds", "1"}}, 4)},
     }});
     const auto list = [&](const char *key, const char *label, const char *help, std::initializer_list<std::pair<const char *, const char *>> choices) {
         Row row{label, help, {}};

@@ -89,6 +89,8 @@ const Territory &territory(int i) { return kTerritories[static_cast<std::size_t>
 int owner_of(int i) { return g_campaign.owner[static_cast<std::size_t>(i)]; }
 const Person &person(int p) { return g_campaign.people[static_cast<std::size_t>(p)]; }
 std::string levels_of(const Campaign &c);
+// Smaller when it would not fit into `most`.
+void text_in(float x, float y, const std::string &s, float size, float most, Colour c) { text(x, y, s, std::min(size, size * most / std::max(1.0f, text_width(s, size))), c); }
 std::string count_of(int n, const std::string &what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
 
 // Whether the chosen policy can be done there, for the place or for somebody who lives there.
@@ -149,8 +151,8 @@ void draw_panel(int land) {
     box(kX + 1, kY + 124, kX + 47, kY + 182, r.colour, 0.45f);
     put(face(r.face), 0, 0, 64, 80, kX + 1, kY + 124, 46, 58);
     put(force_names(), 0, static_cast<float>(r.forces) * 32, 184, 32, kX + 53, kY + 122, 128, 22.3f);
-    text(kX + 53, kY + 142, std::to_string(real_men(men_in(land))) + " men", 0.72f, kGold);
-    text(kX + 53, kY + 157, count_of(static_cast<int>(people_in(land).size()), "officer") + ", walls " + std::to_string(g_campaign.walls[static_cast<std::size_t>(land)]), 0.6f, kPale);
+    text(kX + 53, kY + 142, std::to_string(real_men(men_in(land))) + " troops", 0.72f, kGold);
+    text(kX + 53, kY + 157, count_of(static_cast<int>(people_in(land).size()), "officer") + ", fortify " + std::to_string(g_campaign.walls[static_cast<std::size_t>(land)]) + "/5", 0.6f, kPale);
     text(kX + 53, kY + 170, t.today, 0.6f, kDim);
     text(kX + 53, kY + 183, t.second.stage >= 0 ? std::to_string(f.year) + (g_side ? " A.D., field 2 of 2" : " A.D., field 1 of 2") : std::to_string(f.year) + " A.D.", 0.6f, kDim);
 }
@@ -171,7 +173,7 @@ void draw_kingdom(int k) {
     int lands = 0;
     for (const Territory &t : kTerritories) lands += t.owner == k;
     text_centred(kX + 94, kY + 138, std::string(r.ruler) + ", " + std::to_string(lands) + " territories", 0.72f, kPale);
-    text_centred(kX + 94, kY + 158, "Unite all " + std::to_string(kLands) + " to win.", 0.66f, kDim);
+    text_centred(kX + 94, kY + 158, "Goal: all " + std::to_string(kLands) + " territories", 0.66f, kDim);
 }
 
 // A battle is about to be fought: who, where, and with how many.
@@ -189,7 +191,7 @@ void draw_battle() {
         box(x, 284, x + 60, 359, r.colour, 0.45f);
         put(face(r.face), 0, 0, 64, 80, x, 284, 60, 75);
         const std::vector<int> who = side ? people_in(to) : g_attack.who;
-        const std::string men = std::to_string(real_men(men_of(who))) + " men", people = count_of(static_cast<int>(who.size()), "officer"), role = side ? "defends" : "attacks";
+        const std::string men = std::to_string(real_men(men_of(who))) + " troops", people = count_of(static_cast<int>(who.size()), "officer"), role = side ? "defends" : "attacks";
         const float tx = side ? 448 - text_width(men, 0.9f) : 192.0f;
         text(side ? 448 - text_width(r.name, 0.9f) : 192.0f, 284, r.name, 0.9f, kPale);
         text(side ? 448 - text_width(role, 0.7f) : 192.0f, 306, role, 0.7f, kDim);
@@ -219,10 +221,10 @@ void draw_people() {
     const float tall = 66 + 46 * static_cast<float>(shown), top = (426 - tall) / 2;
     window(70, top, 570, top + tall);
     const std::string where = territory(g_at).name;
-    text(84, top + 5, g_list == List::march ? where + ": who goes elsewhere?" : g_list == List::invade ? "Who invades " + where + "?" : g_list == List::delegate ? "Who gives all the orders?" : g_list == List::policy ? g_policy == Policy::persuade ? where + ": who shall come over?" : std::string(kPolicyInfo[static_cast<std::size_t>(g_policy)].name) + ": whose men?" : g_list == List::lead ? "Who do you play?" : where, 0.95f, kPale);
+    text(84, top + 5, g_list == List::march ? where + ": select who moves" : g_list == List::invade ? "Invade " + where + ": select officers" : g_list == List::delegate ? "Delegate: select an officer" : g_list == List::policy ? g_policy == Policy::persuade ? where + ": select an officer" : std::string(kPolicyInfo[static_cast<std::size_t>(g_policy)].name) + ": select an officer" : g_list == List::lead ? "Select your officer" : where, 0.95f, kPale);
     int men = 0;
     for (std::size_t i = 0; i < g_people.size(); ++i) men += !ticks || g_goes[i] ? person(g_people[i]).men : 0;
-    const std::string sum = std::to_string(real_men(men)) + " men";
+    const std::string sum = std::to_string(real_men(men)) + " troops";
     text(556 - text_width(sum, 0.78f), top + 8, sum, 0.78f, kGold);
     for (std::size_t i = first; i < first + shown; ++i) {
         const Person &p = person(g_people[i]);
@@ -236,14 +238,14 @@ void draw_people() {
         const float x = ticks ? 106.0f : 82.0f;
         portrait(g_people[i], x, y + 1, 34, 42, here);
         text(x + 44, y + 3, person_name(who_of(g_people[i])), 0.84f, here ? kGold : tired ? kDim : kPale);
-        text(x + 44, y + 24, tired ? p.marched ? "Has fought this season" : "Has moved this season" : g_list == List::invade ? "From " + std::string(territory(p.land).name) + ", rank " + std::to_string(rank_of(g_people[i])) : g_list == List::policy && g_policy == Policy::persuade ? (persuade_chance(g_campaign.you, g_people[i]) ? "Rank " + std::to_string(rank_of(g_people[i])) + ", comes over: " + std::to_string(persuade_chance(g_campaign.you, g_people[i])) + "%" : "Will never leave") : "Rank " + std::to_string(rank_of(g_people[i])) + ", drill " + std::to_string(p.drill), 0.66f, kDim);
+        text(x + 44, y + 24, tired ? p.marched ? "Already fought this turn" : "Already moved this turn" : g_list == List::invade ? "From " + std::string(territory(p.land).name) + ", rank " + std::to_string(rank_of(g_people[i])) : g_list == List::policy && g_policy == Policy::persuade ? (persuade_chance(g_campaign.you, g_people[i]) ? "Rank " + std::to_string(rank_of(g_people[i])) + ", success: " + std::to_string(persuade_chance(g_campaign.you, g_people[i])) + "%" : "Cannot be persuaded") : "Rank " + std::to_string(rank_of(g_people[i])) + ", drill " + std::to_string(p.drill) + "/5 (+" + std::to_string(p.drill * 6) + "%)", 0.66f, kDim);
         // As the game's TROOPS bar.
         box(330, y + 18, 470, y + 28, {40, 36, 46});
         box(330, y + 18, 330 + 0.14f * static_cast<float>(p.men), y + 28, {80, 200, 80});
-        const std::string n = std::to_string(real_men(p.men)) + " men";
+        const std::string n = std::to_string(real_men(p.men)) + " troops";
         text(552 - text_width(n, 0.78f), y + 12, n, 0.78f, kGold);
     }
-    const std::string foot = g_people.empty() ? "Nobody is here." : g_list == List::march ? "Soldiers go where their officer goes." : g_list == List::invade ? count_of(static_cast<int>(std::count(g_goes.begin(), g_goes.end(), true)), "officer") + " chosen, six at most." + (g_people.size() > shown ? " There are more below or above." : "") : g_list == List::delegate ? "One policy for each order that is left." : g_list == List::lead ? "You lead this officer's own men." : "";
+    const std::string foot = g_people.empty() ? "No officers here." : g_list == List::march ? "Troops move with their officer. Max 6 officers per territory." : g_list == List::invade ? std::to_string(std::count(g_goes.begin(), g_goes.end(), true)) + " of 6 officers selected" + (g_people.size() > shown ? " (scroll for more)" : "") : g_list == List::delegate ? "Uses all remaining orders: 1 policy per order" : g_list == List::lead ? "You play as this officer, with the officer's own troops." : "";
     text_centred(320, top + tall - 24, g_note.empty() ? foot : g_note, 0.7f, g_note.empty() ? kDim : kGold);
 }
 
@@ -261,13 +263,13 @@ void draw_council() {
         text(140, y + 2, person_name(who), 0.8f, i == g_row ? kGold : kPale);
         const bool can = can_pay(g_campaign.you, a) && g_campaign.orders > 0;
         for (std::size_t k = 0; k < 2; ++k)
-            if (a.what[k] != Policy::none) text(140, y + 22 + static_cast<float>(k) * 18, say_policy(g_campaign.you, a.what[k], a.aim[k]), 0.74f, can ? kPale : kDim);
+            if (a.what[k] != Policy::none) text_in(140, y + 22 + static_cast<float>(k) * 18, say_policy(g_campaign.you, a.what[k], a.aim[k]), 0.74f, 414, can ? kPale : kDim);
         const std::string cost = price(a) ? std::to_string(price(a)) + " gold" : std::string("free");
         text(552 - text_width(cost, 0.74f), y + 2, cost, 0.74f, can ? kGold : Colour{235, 90, 90});
     }
     if (g_row == 4) chosen_row(76, 356, 564, 378);
-    text_centred(320, 358, "Choose a policy yourself", 0.78f, g_row == 4 ? kGold : kPale);
-    text_centred(320, 382, g_note.empty() ? "Both of an officer's ideas are done for one order." : g_note, 0.7f, g_note.empty() ? kDim : kGold);
+    text_centred(320, 358, "Choose a policy manually", 0.78f, g_row == 4 ? kGold : kPale);
+    text_centred(320, 382, g_note.empty() ? "1 order: both policies of 1 officer" : g_note, 0.7f, g_note.empty() ? kDim : kGold);
 }
 
 void draw_policies() {
@@ -280,11 +282,11 @@ void draw_policies() {
         if (i == g_row) chosen_row(76, y, 564, y + 24);
         const bool can = gold() >= p.gold;
         text(86, y + 1, p.name, 0.76f, i == g_row ? kGold : can ? kPale : kDim);
-        text(180, y + 4, real_men_in(p.about), 0.58f, i == g_row ? kPale : kDim);
-        const std::string cost = p.aim == Aim::tactic ? "100 to 800 gold" : p.gold ? std::to_string(p.gold) + " gold" : i == static_cast<int>(Policy::levy) ? std::string("+400 gold") : "+" + std::to_string(trade_gain(g_campaign.you)) + " gold";
+        const std::string cost = p.aim == Aim::tactic ? "100-800 gold" : p.gold ? std::to_string(p.gold) + " gold" : i == static_cast<int>(Policy::levy) ? std::string("+400 gold") : "+" + std::to_string(trade_gain(g_campaign.you)) + " gold";
         text(556 - text_width(cost, 0.7f), y + 2, cost, 0.7f, can ? kGold : Colour{235, 90, 90});
+        text_in(176, y + 4, policy_effect(static_cast<Policy>(i)), 0.6f, 556 - text_width(cost, 0.7f) - 186, i == g_row ? kPale : kDim);
     }
-    text_centred(320, 386, g_note.empty() ? "One policy for one order." : g_note, 0.7f, g_note.empty() ? kDim : kGold);
+    text_centred(320, 386, g_note.empty() ? "1 order: 1 policy" : g_note, 0.7f, g_note.empty() ? kDim : kGold);
 }
 
 int stock(Tactic t) { return g_campaign.tactics[static_cast<std::size_t>(g_campaign.you)][static_cast<std::size_t>(t)]; }
@@ -300,7 +302,7 @@ void draw_tactics() {
     const std::vector<Tactic> list = tactics_shown();
     const float each = 33, tall = 62 + each * static_cast<float>(list.size()), top = (426 - tall) / 2;
     window(70, top, 570, top + tall);
-    text(84, top + 4, g_taking ? "Take two tactics along" : "Prepare a tactic", 0.95f, kPale);
+    text(84, top + 4, g_taking ? "Select 2 tactics for this battle" : "Store a tactic", 0.95f, kPale);
     if (!g_taking) purse(556, top + 8);
     for (std::size_t i = 0; i < list.size(); ++i) {
         const Tactic t = list[i];
@@ -315,12 +317,12 @@ void draw_tactics() {
             x = 106;
         }
         text(x, y, info.name, 0.76f, here ? kGold : can ? kPale : kDim);
-        text(x, y + 17, real_men_in(info.about) + (at_start(t) ? " (from the start)" : ""), 0.58f, kDim);
-        const std::string cost = std::to_string(info.gold) + " gold", have = stock(t) ? "in store: " + std::to_string(stock(t)) : "";
+        text_in(x, y + 17, real_men_in(info.effect) + (at_start(t) ? ". Active from the start" : ". Use from the pause menu"), 0.58f, (g_taking ? 474 : 488) - x, kDim);
+        const std::string cost = std::to_string(info.gold) + " gold", have = stock(t) ? "stored: " + std::to_string(stock(t)) : "";
         if (!g_taking) text(552 - text_width(cost, 0.72f), y, cost, 0.72f, can ? kGold : Colour{235, 90, 90});
         text(552 - text_width(have, 0.58f), y + (g_taking ? 9 : 17), have, 0.58f, kPale);
     }
-    const std::string foot = g_taking ? "What is not used comes back." : "One tactic for one order; three of a kind at most.";
+    const std::string foot = g_taking ? "Unused tactics are returned after the battle" : "1 order: 1 tactic. Max 3 of each";
     text_centred(320, top + tall - 24, g_note.empty() ? foot : g_note, 0.7f, g_note.empty() ? kDim : kGold);
 }
 
@@ -345,7 +347,7 @@ void draw_summary() {
         if (you) chosen_row(26, y, 614, y + 42);
         portrait(l.person, 32, y + 1, 32, 40, true);
         text(72, y + 2, person_name(who_of(l.person)), 0.8f, you ? kGold : kPale);
-        text(72, y + 22, person(l.person).lord < 0 ? std::string("Captured") : (l.fell ? std::string("Beaten, ") : std::string()) + std::to_string(real_men(person(l.person).men)) + " men", 0.62f, l.fell || person(l.person).lord < 0 ? Colour{235, 90, 90} : kDim);
+        text(72, y + 22, person(l.person).lord < 0 ? std::string("Captured") : (l.fell ? std::string("Beaten, ") : std::string()) + std::to_string(real_men(person(l.person).men)) + " troops", 0.62f, l.fell || person(l.person).lord < 0 ? Colour{235, 90, 90} : kDim);
         const auto number = [&](float right, int n, Colour c) { const std::string s = std::to_string(n); text(right - text_width(s, 0.8f), y + 10, s, 0.8f, c); };
         number(248, l.squads, kPale), number(312, l.officers, kPale), number(362, l.gates, kPale);
         const int got = g_report.points[static_cast<std::size_t>(g_report.side)][i], before = g_report.before[static_cast<std::size_t>(g_report.side)][i], now = rank_of(l.person);
@@ -364,12 +366,12 @@ void draw_summary() {
         for (const Battle::Leader &l : army)
             if (l.person == b.player) {
                 std::size_t i = static_cast<std::size_t>(&l - army.data());
-                if (const int up = rank_of(l.person) - g_report.before[0][i]; up > 0) foot = "You: life +" + std::to_string(up * kARank.life) + ", musou +" + std::to_string(up * kARank.musou) + ", attack +" + std::to_string(up * kARank.attack) + ", defence +" + std::to_string(up * kARank.defence);
+                if (const int up = rank_of(l.person) - g_report.before[0][i]; up > 0) foot = "You: max life +" + std::to_string(up * kARank.life) + ", musou +" + std::to_string(up * kARank.musou) + ", attack +" + std::to_string(up * kARank.attack) + ", defense +" + std::to_string(up * kARank.defence);
             }
         for (std::size_t i = 0; i < b.new_weapons.size() && i < 2; ++i) foot += (foot.empty() ? "" : "   ") + std::string("New weapon: ") + weapon_name(b.new_weapons[i]);
     }
-    if (foot.empty()) foot = "A higher rank makes an officer and the men stronger.";
-    text_centred(320, 398, foot, 0.72f, foot[0] == 'A' ? kDim : kGold);
+    if (foot.empty()) foot = "Each rank: officer +5%, troops +2% (HP, attack, defense)";
+    text_centred(320, 398, foot, 0.72f, foot[0] == 'E' ? kDim : kGold);
 }
 
 std::vector<int> rivals() {
@@ -381,7 +383,7 @@ std::vector<int> rivals() {
 // Whom to ask for a truce.
 void draw_realms() {
     window(110, 110, 530, 326);
-    text(124, 115, "A truce with whom?", 0.95f, kPale);
+    text(124, 115, "Alliance: select a rival", 0.95f, kPale);
     const std::vector<int> list = rivals();
     for (std::size_t i = 0; i < list.size(); ++i) {
         const Realm &r = realm(list[i]);
@@ -393,9 +395,9 @@ void draw_realms() {
         text(186, y + 6, std::string(r.name) + ", " + r.ruler, 0.86f, here ? kGold : kPale);
         text(186, y + 28, count_of(lands_of(list[i]), "territory").replace(0, std::string::npos, std::to_string(lands_of(list[i])) + (lands_of(list[i]) == 1 ? " territory" : " territories")), 0.7f, kDim);
         const int chance = truce_chance(g_campaign.you, list[i]);
-        text(186, y + 46, chance ? "Agrees: " + std::to_string(chance) + "%" : g_campaign.truce_with[static_cast<std::size_t>(list[i])] == g_campaign.you ? "We have a truce" : "Not now", 0.74f, chance ? kGold : kDim);
+        text(186, y + 46, chance ? "Success: " + std::to_string(chance) + "%" : g_campaign.truce_with[static_cast<std::size_t>(list[i])] == g_campaign.you ? "Allied with you" : "Not possible", 0.74f, chance ? kGold : kDim);
     }
-    text_centred(320, 300, g_note.empty() ? "Four seasons of peace; one truce at a time." : g_note, 0.66f, g_note.empty() ? kDim : kGold);
+    text_centred(320, 300, g_note.empty() ? "4 turns, 1 alliance at a time. On refusal the gold is lost." : g_note, 0.66f, g_note.empty() ? kDim : kGold);
 }
 void draw_offer() {
     if (g_campaign.offer < 0) return;
@@ -404,10 +406,10 @@ void draw_offer() {
     box(146, 142, 226, 242, r.colour, 0.45f);
     put(face(r.face), 0, 0, 64, 80, 146, 142, 80, 100);
     text(242, 146, r.ruler, 0.95f, kGold);
-    text(242, 172, std::string(r.name) + " asks for a truce", 0.8f, kPale);
-    text(242, 194, "of four seasons, and sends", 0.8f, kPale);
-    text(242, 216, std::to_string(kTruceGold) + " gold.", 0.8f, kPale);
-    text_centred(320, 260, "Neither side attacks the other meanwhile.", 0.68f, kDim);
+    text(242, 172, std::string(r.name) + " offers an alliance:", 0.8f, kPale);
+    text(242, 194, "no attacks for 4 turns.", 0.8f, kPale);
+    text(242, 216, "You receive " + std::to_string(kTruceGold) + " gold.", 0.8f, kPale);
+    text_centred(320, 260, "You can have 1 alliance at a time.", 0.68f, kDim);
 }
 
 // A captured officer, and what to do with him.
@@ -424,12 +426,12 @@ void draw_captive() {
     put(face_in(face_of(who_of(c.person)), c.lord), 0, 0, 64, 80, 146, 136, 80, 100);
     text(242, 136, person_name(who_of(c.person)), 1, kGold);
     text(242, 162, std::string("Served ") + realm(c.lord).name + ", rank " + std::to_string(rank_of(c.person)), 0.76f, kPale);
-    if (person(c.person).thanks) text(242, 184, "Was let go before.", 0.72f, kDim);
+    if (person(c.person).thanks) text(242, 184, "Released before: hire chance +" + std::to_string(20 * person(c.person).thanks) + "%", 0.72f, kDim);
     const bool room = place_for(g_campaign.you, -1) >= 0;
     if (g_captive_said.empty()) {
-        text(242, 212, room ? "Would serve us: " + std::to_string(hire_chance(g_campaign.you, c.person, c.lord)) + "%" : "We have no place left.", 0.8f, kGold);
-        text_centred(320, 262, "Who refuses serves nobody, and may be found again.", 0.68f, kDim);
-        text_centred(320, 284, "Who is let go returns home, and thinks better of us.", 0.68f, kDim);
+        text(242, 212, room ? "Hire: " + std::to_string(hire_chance(g_campaign.you, c.person, c.lord)) + "% success" : "Hire: no territory has room", 0.8f, kGold);
+        text_centred(320, 262, real_men_in("Hire: joins with 100 troops. If it fails: becomes a free officer"), 0.68f, kDim);
+        text_centred(320, 284, "Release: returns home. People +3, next hire chance +20%", 0.68f, kDim);
     } else text_centred(320, 272, g_captive_said, 0.86f, kGold);
 }
 
@@ -495,21 +497,21 @@ void draw_fusion() {
     }
     const std::string places = std::to_string(places_needed()) + " of 5 places";
     text(596 - text_width(places, 0.7f), 318, places, 0.7f, kDim);
-    text_centred(320, 338, g_note.empty() ? "The same effect on both becomes one, a step stronger." : g_note, 0.72f, g_note.empty() ? kDim : kGold);
+    text_centred(320, 338, g_note.empty() ? "Same effect on both weapons: merged, +1 step" : g_note, 0.72f, g_note.empty() ? kDim : kGold);
 }
 
 // The two menus: rows on the left as in the game's pause menu, the land small on the right.
 struct Row { const char *name, *about; };
-constexpr std::array<Row, 7> kMenuRows{{{"COUNCIL", "Four officers propose two policies each. One order pays for both."},
-                                        {"DELEGATE", "One officer gives all the orders of this season."},
-                                        {"POLICIES", "Give an order of your own choice."},
-                                        {"STATION", "Send officers from one of our territories to another."},
-                                        {"INFO", "The whole map, everybody's officers, and the kingdoms."},
-                                        {"QUIT", "To New Game and Load Game. This campaign is saved."},
-                                        {"PROCEED", "On to the battle phase."}}};
-constexpr std::array<Row, 3> kFightRows{{{"INVADE", "Attack a territory next to ours. One invasion a season."},
-                                         {"INFO", "The whole map, everybody's officers, and the kingdoms."},
-                                         {"END SEASON", "No invasion. The others make their moves."}}};
+constexpr std::array<Row, 7> kMenuRows{{{"COUNCIL", "1 order: 2 policies of 1 officer. Pick from 4 officers."},
+                                        {"DELEGATE", "1 officer uses all remaining orders for you."},
+                                        {"POLICIES", "1 order: 1 policy of your choice."},
+                                        {"STATION", "Move officers and their troops between your territories."},
+                                        {"INFO", "Map, all officers and kingdom stats."},
+                                        {"QUIT", "Save and return to New Game / Load Game."},
+                                        {"PROCEED", "Go to the battle phase. Unused orders are lost."}}};
+constexpr std::array<Row, 3> kFightRows{{{"INVADE", "Attack 1 bordering territory. Max 1 invasion per turn."},
+                                         {"INFO", "Map, all officers and kingdom stats."},
+                                         {"END TURN", "End your turn. Rivals act, then the next turn starts."}}};
 
 std::vector<int> targets() {
     std::vector<int> out;
@@ -531,12 +533,12 @@ void draw_phase(bool fight, bool behind) {
     put(plate(), 0, 0, 248, 56, 6, 4, 205, 46);
     put(g_words, 0, 8 * 32, 160, 32, 22, 6, 172, 40);
     window(228, 10, 632, 56);
-    text(238, 11, fight ? "BATTLE PHASE" : "STRATEGY PHASE", 0.95f, kGold);
-    text(622 - text_width(date(), 0.86f), 13, date(), 0.86f, kPale);
+    text(238, 11, fight ? "BATTLE PHASE" : "STRATEGY PHASE", 0.9f, kGold);
+    text(622 - text_width(date(), 0.8f), 13, date(), 0.8f, kPale);
     const int with = g_campaign.truce_with[static_cast<std::size_t>(g_campaign.you)];
-    text(238, 35, "People: " + mood_of(g_campaign.you) + (with >= 0 ? std::string(", truce with ") + realm(with).name + ": " + std::to_string(g_campaign.truce_left[static_cast<std::size_t>(g_campaign.you)]) : ""), 0.66f, kPale);
     const std::string purse_now = std::to_string(gold()) + " gold (+" + std::to_string(income_of(g_campaign.you)) + ")";
     text(622 - text_width(purse_now, 0.7f), 34, purse_now, 0.7f, kGold);
+    text_in(238, 35, "People: " + (with >= 0 ? std::to_string(mood_of(g_campaign.you)) + "/100" : mood_text(g_campaign.you)) + (with >= 0 ? std::string(". Allied with ") + realm(with).name + ": " + count_of(g_campaign.truce_left[static_cast<std::size_t>(g_campaign.you)], "turn") : ""), 0.66f, 374 - text_width(purse_now, 0.7f), kPale);
 
     const std::size_t n = fight ? kFightRows.size() : kMenuRows.size();
     const int at = fight ? g_fight_row : g_menu_row;
@@ -560,7 +562,7 @@ void draw_phase(bool fight, bool behind) {
         text(x + 16, 371, std::string(realm(k).name) + " " + std::to_string(lands_of(k)), 0.7f, k == g_campaign.you ? kGold : kPale);
         x += 56;
     }
-    const std::string about = !g_note.empty() ? g_note : fight && at == 0 && targets().empty() ? "Nobody can invade: no officers are ready beside an enemy." : (fight ? kFightRows[static_cast<std::size_t>(at)] : kMenuRows[static_cast<std::size_t>(at)]).about;
+    const std::string about = !g_note.empty() ? g_note : fight && at == 0 && targets().empty() ? "Not possible: no ready officers next to a rival." : (fight ? kFightRows[static_cast<std::size_t>(at)] : kMenuRows[static_cast<std::size_t>(at)]).about;
     text(246, 394, about, std::min(0.7f, 0.7f * 376 / std::max(1.0f, text_width(about, 0.7f))), g_note.empty() ? kDim : kGold);
 }
 
@@ -579,25 +581,25 @@ void draw_kingdoms() {
         put(face(r.face), 0, 0, 64, 80, 82, y + 3, 54, 68, lands_of(k) ? 1.0f : 0.4f);
         text(150, y + 4, std::string(r.name) + ", " + r.ruler, 0.88f, k == g_campaign.you ? kGold : kPale);
         if (!lands_of(k)) {
-            text(150, y + 28, "Has lost everything", 0.74f, kDim);
+            text(150, y + 28, "Defeated", 0.74f, kDim);
             continue;
         }
-        text(150, y + 27, std::to_string(lands_of(k)) + (lands_of(k) == 1 ? " territory, " : " territories, ") + count_of(officers, "officer") + ", " + std::to_string(real_men(men)) + " men", 0.74f, kPale);
+        text(150, y + 27, std::to_string(lands_of(k)) + (lands_of(k) == 1 ? " territory, " : " territories, ") + count_of(officers, "officer") + ", " + std::to_string(real_men(men)) + " troops", 0.74f, kPale);
         const int with = g_campaign.truce_with[static_cast<std::size_t>(k)];
-        text(150, y + 48, std::to_string(g_campaign.gold[static_cast<std::size_t>(k)]) + " gold, people: " + mood_of(k) + (with >= 0 ? std::string(", truce with ") + realm(with).name : ""), 0.7f, kDim);
+        text(150, y + 48, std::to_string(g_campaign.gold[static_cast<std::size_t>(k)]) + " gold, people " + std::to_string(mood_of(k)) + "/100" + (with >= 0 ? std::string(", allied with ") + realm(with).name + ": " + count_of(g_campaign.truce_left[static_cast<std::size_t>(k)], "turn") : ""), 0.7f, kDim);
     }
 }
 
 constexpr std::size_t kLines = 7;
 void draw_news() {
     window(70, 130, 570, 330);
-    text_centred(320, 136, winner() >= 0 ? std::string("The land is one") : g_news_title.empty() ? "News of the season" : g_news_title, 1, kPale);
+    text_centred(320, 136, winner() >= 0 ? std::string("All territories united") : g_news_title.empty() ? "Turn report" : g_news_title, 1, kPale);
     const auto &news = g_campaign.news;
     for (std::size_t i = 0; i < kLines && g_line + i < news.size(); ++i) {
         const std::string &s = news[g_line + i];
         text(86, 168 + static_cast<float>(i) * 21, s, std::min(0.76f, 0.76f * 468 / std::max(1.0f, text_width(s, 0.76f))), s.find('!') != std::string::npos ? kGold : kPale);  // (a long one smaller, so that it fits)
     }
-    if (news.empty()) text_centred(320, 218, "A quiet season.", 0.85f, kDim);
+    if (news.empty()) text_centred(320, 218, "No events", 0.85f, kDim);
 }
 
 bool g_hold = false;  // only into g_picture: it comes out of the dark later (show_go_on)
@@ -620,7 +622,7 @@ void draw_outside() {
     box(0, 426, 640, 448, {10, 6, 24}, 0.88f);
     if (g_page == Page::title) {
         static constexpr const char *kNames[] = {"NEW GAME", "LOAD GAME", "BACK"};
-        static constexpr const char *kAbout[] = {"Choose the difficulty and a kingdom, and unite the land.", "Go on with a campaign.", "To the main menu."};
+        static constexpr const char *kAbout[] = {"Select difficulty, squad size and kingdom.", "Continue a saved campaign.", "To the main menu."};
         for (int i = 0; i < 3; ++i) {
             const float y = 160 + static_cast<float>(i) * 58 + (i == 2 ? 14.0f : 0.0f);
             const bool here = i == g_title_row, can = i != 1 || any_campaign();
@@ -650,7 +652,7 @@ void draw_outside() {
         button(x, 427, '+', "Select"), button(x, 427, 'x', "Enter"), button(x, 427, 't', "Back");
     } else {
         window(110, 116, 530, 400);
-        text_centred(320, 121, g_replacing ? "Which campaign is replaced?" : "Load game", 1, kPale);
+        text_centred(320, 121, g_replacing ? "Select a campaign to overwrite" : "Load game", 1, kPale);
         for (int i = 0; i < kSlots; ++i) {
             const Campaign &c = g_slots[static_cast<std::size_t>(i)];
             const float y = 152 + static_cast<float>(i) * 74;
@@ -668,7 +670,7 @@ void draw_outside() {
             text(192, y + 27, date_of(c.season) + ", " + std::to_string(lands) + (lands == 1 ? " territory" : " territories"), 0.74f, kPale);
             text(192, y + 47, levels_of(c), 0.7f, kDim);
         }
-        text_centred(320, 376, !g_note.empty() ? g_note : g_replacing ? "The new campaign takes its place, for good." : "A campaign saves itself after every decision.", 0.7f, g_note.empty() ? kDim : kGold);
+        text_centred(320, 376, !g_note.empty() ? g_note : g_replacing ? "The selected campaign is deleted permanently." : "Saved automatically after every action.", 0.7f, g_note.empty() ? kDim : kGold);
         button(x, 427, '+', "Select"), button(x, 427, 'x', g_replacing ? "Replace" : "Load"), button(x, 427, 't', "Back");
     }
 }
@@ -744,16 +746,16 @@ void draw() {
         window(396, 8, 632, plain ? 74.0f : 54.0f);
         if (plain) {
             const int with = g_campaign.truce_with[static_cast<std::size_t>(g_campaign.you)];
-            text(405, 52, "People: " + mood_of(g_campaign.you), 0.68f, g_campaign.mood[static_cast<std::size_t>(g_campaign.you)] < 25 ? Colour{235, 90, 90} : kPale);
+            text(405, 52, "People: " + std::to_string(mood_of(g_campaign.you)) + (with >= 0 ? "" : "/100"), 0.68f, g_campaign.mood[static_cast<std::size_t>(g_campaign.you)] < 25 ? Colour{235, 90, 90} : kPale);
             if (with >= 0) {
-                const std::string truce = std::string("Truce: ") + realm(with).name + ", " + std::to_string(g_campaign.truce_left[static_cast<std::size_t>(g_campaign.you)]);
+                const std::string truce = std::string("Allied: ") + realm(with).name + ", " + count_of(g_campaign.truce_left[static_cast<std::size_t>(g_campaign.you)], "turn");
                 text(626 - text_width(truce, 0.68f), 52, truce, 0.68f, kPale);
             }
         }
         text(405, 31, count_of(g_campaign.orders, "order"), 0.72f, g_campaign.orders ? kGold : kDim);
         const std::string purse_now = std::to_string(gold()) + " gold (+" + std::to_string(income_of(g_campaign.you)) + ")";
         text(626 - text_width(purse_now, 0.72f), 31, purse_now, 0.72f, kGold);
-        text(405, 10, date(), 0.8f, kPale);
+        text_in(405, 11, date(), 0.76f, 140, kPale);
         float x = 552;
         for (int k = 0; k < kKingdoms; ++k) {
             put(ball(), 0, 0, 16, 16, x, 15, 12, 12, 1, &realm(k).colour);
@@ -795,8 +797,8 @@ void draw() {
     case Page::policy: button(x, 427, '+', "Select"), button(x, 427, 'x', "Order it"), button(x, 427, 't', "Back"); break;
     case Page::people:
         if (g_list != List::look) button(x, 427, '+', "Select");
-        if (g_list == List::march) button(x, 427, 'x', "Goes or stays"), button(x, 427, 'S', "Where to");
-        else if (g_list == List::invade) button(x, 427, 'x', "Goes or stays"), button(x, 427, 'S', "Invade");
+        if (g_list == List::march) button(x, 427, 'x', "Select"), button(x, 427, 'S', "Where to");
+        else if (g_list == List::invade) button(x, 427, 'x', "Select"), button(x, 427, 'S', "Invade");
         else if (g_list == List::delegate) button(x, 427, 'x', "Choose");
         else if (g_list == List::policy) button(x, 427, 'x', kPolicyInfo[static_cast<std::size_t>(g_policy)].name);
         else if (g_list == List::lead) button(x, 427, 'x', "Choose");
@@ -805,19 +807,19 @@ void draw() {
     case Page::realms: button(x, 427, '+', "Select"), button(x, 427, 'x', "Ask"), button(x, 427, 't', "Back"); break;
     case Page::offer: button(x, 427, 'x', "Accept"), button(x, 427, 't', "Refuse"); break;
     case Page::captives:
-        if (g_captive_said.empty()) button(x, 427, 'x', "Offer service"), button(x, 427, 't', "Let go");
+        if (g_captive_said.empty()) button(x, 427, 'x', "Hire"), button(x, 427, 't', "Release");
         else button(x, 427, 'x', "Continue");
         break;
     case Page::summary: button(x, 427, 'x', "Continue"), button(x, 427, '+', g_report.side ? "Our army" : "The enemy's army"); break;
-    case Page::fusion: button(x, 427, '+', "Select"), button(x, 427, 'x', "Take or leave"), button(x, 427, 'S', "Fuse"), button(x, 427, 'q', "Use the found one"), button(x, 427, 't', "Keep yours"); break;
+    case Page::fusion: button(x, 427, '+', "Select"), button(x, 427, 'x', "Select"), button(x, 427, 'S', "Fuse"), button(x, 427, 'q', "Use the found one"), button(x, 427, 't', "Keep yours"); break;
     case Page::tactics:
         button(x, 427, '+', "Select");
-        if (g_taking) button(x, 427, 'x', "Take or leave"), button(x, 427, 'S', "To battle");
-        else button(x, 427, 'x', "Prepare it");
+        if (g_taking) button(x, 427, 'x', "Select"), button(x, 427, 'S', "To battle");
+        else button(x, 427, 'x', "Store");
         button(x, 427, 't', "Back");
         break;
     case Page::place: button(x, 427, '+', "Select"), button(x, 427, 'x', kPolicyInfo[static_cast<std::size_t>(g_policy)].name), button(x, 427, 't', "Back"); break;
-    case Page::target: button(x, 427, '+', "Select"), button(x, 427, 'x', "Send " + std::to_string(real_men(men_of(g_who))) + " men"), button(x, 427, 't', "Back"); break;
+    case Page::target: button(x, 427, '+', "Select"), button(x, 427, 'x', "Send " + std::to_string(real_men(men_of(g_who))) + " troops"), button(x, 427, 't', "Back"); break;
     case Page::news: button(x, 427, 'x', g_line + kLines < g_campaign.news.size() ? "More" : "Continue"); break;
     case Page::battle:
         button(x, 427, 'x', owner_of(g_attack.from) == g_campaign.you ? "Lead the attack" : "Lead the defence"), button(x, 427, 'o', "Leave it to the officers");
@@ -1138,7 +1140,7 @@ void to_news() {
 void to_orders() {
     if (owner_of(g_at) != g_campaign.you) g_at = home(g_campaign.you);
     g_menu_row = g_campaign.orders ? 0 : static_cast<int>(kMenuRows.size()) - 1, g_fight_row = 0, g_row = 0;
-    g_page = g_campaign.fighting ? Page::fight : g_campaign.orders ? Page::council : Page::menu;
+    g_page = g_campaign.fighting ? Page::fight : Page::menu;  // (a turn begins with the whole menu, not in the council)
 }
 // The season's card, then its council.
 void season_begins() {
@@ -1217,7 +1219,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             return kTurnBack;
         }
         if (g_title_row == 1 && !any_campaign()) {
-            g_note = "There is no campaign yet.";
+            g_note = "No saved campaign.";
             return kTurnBack;
         }
         if (g_title_row == 0) g_page = Page::level, g_levels = {kNormal, kNormal, usual_squad() - 1}, g_level_column = 0;
@@ -1303,7 +1305,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
         if (!(pressed & (kCross | kStart))) return -1;
         if (pressed & kStart) g_menu_row = n - 1;
         if (g_menu_row < 3 && !g_campaign.orders) {
-            g_note = "No orders are left this season.";
+            g_note = "No orders left this turn.";
             return kTurnBack;
         }
         g_row = 0;
@@ -1375,7 +1377,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             if (g_errand == Errand::look) open_list(List::look, people_in(g_at));
             else if (g_errand == Errand::invade) open_list(List::invade, invaders(g_campaign.you, g_at));
             else if (free_in(g_at).empty()) {
-                g_note = people_in(g_at).empty() ? "Nobody is here." : "Everybody here has moved this season.";
+                g_note = people_in(g_at).empty() ? "No officers here." : "All officers here already moved this turn.";
                 return kTurnBack;
             } else open_list(List::march, people_in(g_at));
             return kDone;
@@ -1411,7 +1413,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
                 return kTurnBack;
             }
             take_advice(g_campaign.you, a);
-            order_given(person_name(who_of(a.officer)) + " sees to it.");
+            order_given(person_name(who_of(a.officer)) + ": both policies done.");
             return kDone;
         }
         if (dy == 0) return -1;
@@ -1430,7 +1432,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             for (int i = 0; i < kLands; ++i)
                 if (g_policy = p; can_be_for(i) && (first < 0 || i == g_at)) first = i;
             if (gold() < info.gold) g_note = "Not enough gold.";
-            else if (info.aim == Aim::all ? !can_do(g_campaign.you, p, -1) : info.aim != Aim::tactic && info.aim != Aim::realm && first < 0) g_note = "There is no need for that anywhere.";
+            else if (info.aim == Aim::all ? !can_do(g_campaign.you, p, -1) : info.aim != Aim::tactic && info.aim != Aim::realm && first < 0) g_note = "Not possible right now.";
             else if (info.aim == Aim::tactic) {
                 g_page = Page::tactics, g_taking = false, g_row = 0;
                 return kDone;
@@ -1483,7 +1485,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             for (int i = 0; i < kLands; ++i)
                 if (owner_of(i) == g_campaign.you && can_march(g_at, i, static_cast<int>(g_who.size())) && first < 0) first = i;
             if (first < 0 || g_who.empty()) {
-                g_note = g_who.empty() ? "Choose who goes first." : "No territory of ours next to it has room for them.";
+                g_note = g_who.empty() ? "Select at least 1 officer." : "No bordering territory of yours has room.";
                 return kTurnBack;
             }
             g_from = g_at, g_at = first, g_side = 0;
@@ -1495,7 +1497,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             for (std::size_t i = 0; i < g_people.size(); ++i)
                 if (g_goes[i]) g_who.push_back(g_people[i]);
             if (g_who.empty()) {
-                g_note = "Choose who goes first.";
+                g_note = "Select at least 1 officer.";
                 return kTurnBack;
             }
             const March m{person(g_who.front()).land, g_at, g_who};
@@ -1519,7 +1521,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             }
             if (g_list == List::invade) {
                 if (!g_goes[static_cast<std::size_t>(g_row)] && std::count(g_goes.begin(), g_goes.end(), true) >= kMostHere) {
-                    g_note = "Six at most. Leave somebody out first.";
+                    g_note = "Max 6 officers.";
                     return kTurnBack;
                 }
                 g_goes[static_cast<std::size_t>(g_row)] = !g_goes[static_cast<std::size_t>(g_row)];
@@ -1532,7 +1534,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             }
             if (g_list == List::policy) {
                 if (!can_do(g_campaign.you, g_policy, who)) {
-                    g_note = g_policy == Policy::persuade ? "Will never leave." : "That is as high as it goes.";
+                    g_note = g_policy == Policy::persuade ? "Cannot be persuaded." : "Already at maximum.";
                     return kTurnBack;
                 }
                 const std::string said = say_policy(g_campaign.you, g_policy, who);
@@ -1569,16 +1571,16 @@ int press(std::uint64_t pressed, std::uint64_t held) {
                 if (const auto at = std::find(g_taken.begin(), g_taken.end(), t); at != g_taken.end()) g_taken.erase(at);
                 else if (g_taken.size() < kTakeAlong) g_taken.push_back(t);
                 else {
-                    g_note = "Two at most.";
+                    g_note = "Max 2 tactics.";
                     return kTurnBack;
                 }
                 return kMove;
             }
             if (gold() < cost_of(Policy::prepare, g_row)) g_note = "Not enough gold.";
-            else if (!can_do(g_campaign.you, Policy::prepare, g_row)) g_note = "Three of a kind at most.";
+            else if (!can_do(g_campaign.you, Policy::prepare, g_row)) g_note = "Max 3 of each.";
             else {
                 do_policy(g_campaign.you, Policy::prepare, g_row);
-                order_given(std::string(kTacticInfo[static_cast<std::size_t>(t)].name) + " is ready.");
+                order_given(std::string(kTacticInfo[static_cast<std::size_t>(t)].name) + " stored.");
                 return kDone;
             }
             return kTurnBack;
@@ -1596,7 +1598,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
         const int r = list[static_cast<std::size_t>(g_row) % list.size()];
         if (pressed & kCross) {
             if (!can_do(g_campaign.you, Policy::truce, r)) {
-                g_note = list.size() < 2 ? "Only two are left: no truce any more." : "One of us has a truce already.";
+                g_note = list.size() < 2 ? "No alliances with only 2 kingdoms left." : "One side already has an alliance.";
                 return kTurnBack;
             }
             do_policy(g_campaign.you, Policy::truce, r);
@@ -1627,12 +1629,12 @@ int press(std::uint64_t pressed, std::uint64_t held) {
         if (pressed & kCross) {
             if (place_for(g_campaign.you, -1) < 0) return kTurnBack;
             const bool ours = hire_captive();
-            g_captive_said = ours ? who + " serves us now, in " + territory(person(g_campaign.captives.front().person).land).name + "." : who + " refuses, and leaves.";
+            g_captive_said = ours ? who + " joins in " + territory(person(g_campaign.captives.front().person).land).name + "." : who + " refuses: now a free officer.";
             return ours ? 2 : kTurnBack;
         }
         if (pressed & kTriangle) {
             free_captive();
-            g_captive_said = who + " thanks us, and goes.";
+            g_captive_said = who + " released. People +3.";
             return kDone;
         }
         return -1;
@@ -1656,7 +1658,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
         if (pressed & kSquare) return done(&g_fusion.found);
         if (pressed & kStart) {
             if (places_needed() > 5) {
-                g_note = "Five effects at most: leave some out.";
+                g_note = "Max 5 effects: remove some.";
                 return kTurnBack;
             }
             const Weapon out = fused();
@@ -1668,7 +1670,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             in = !in;
             if (places_needed() > 5) {
                 in = false;
-                g_note = "Five effects at most: leave another out first.";
+                g_note = "Max 5 effects: remove one first.";
                 return kTurnBack;
             }
             return kMove;
