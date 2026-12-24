@@ -78,8 +78,12 @@ struct Corner {
 const SKIN_BASE: u32 = 805306368u;
 
 fn corner(x: f32, y: f32, z: u32, c: u32, tex: vec3<f32>, tail: u32) -> Corner {
-    let px = x * f32(SCALE) + 0.5;
-    let py = y * f32(SCALE) + 0.5;
+    var px = x * f32(SCALE) + 0.5;
+    var py = y * f32(SCALE) + 0.5;
+    if (prm(12u) != 0u) {  // under the upscaler: gs.wgsl raster has the same
+        px = (x - bitcast<f32>(prm(13u))) * bitcast<f32>(prm(12u)) + 0.5;
+        py = (y - bitcast<f32>(prm(14u))) * bitcast<f32>(prm(12u)) + 0.5;
+    }
     var out: Corner;
     out.at = vec4<f32>(px / f32(prm(3u)) * 2.0 - 1.0, 1.0 - py / f32(prm(4u)) * 2.0, 0.5, 1.0);
     out.color = vec4<f32>(f32(c & 0xFFu), f32((c >> 8u) & 0xFFu), f32((c >> 16u) & 0xFFu), f32(c >> 24u));

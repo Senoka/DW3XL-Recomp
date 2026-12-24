@@ -1,3 +1,10 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#undef near
+#undef far
+#endif
 #include "ps2/settings.hpp"
 #include "gpu.hpp"
 #include "../../soldier_mesh.hpp"
@@ -35,6 +42,12 @@ extern const char kBlitShader[];
 extern const char kHwShader[];
 extern const char kSkinShader[];
 extern const char kFxShader[];
+extern const char kFsrShader[];
+namespace ps2::gs::gpu {
+std::wstring upscaler_file(const wchar_t *name);
+std::string utf8(const std::wstring &wide);
+}
+bool g_on_direct3d = false;  // (dlss.inl)
 
 namespace ps2::gs {
 void swizzle_tables(std::vector<std::uint32_t> &out);
@@ -228,7 +241,30 @@ std::uint64_t g_record_hash = 0xCBF29CE484222325ull, g_records = 0;  // PS2_RING
 
 // One batch to bin into tiles. Its raster dispatch is already queued with a placeholder size and
 // offsets (flush_batch_body); upload_job fills them in.
+// ---- The upscaler's view (fsr.inl)
+//
+// From the mark where a battle's view begins (dw3_effects.cpp) to the one where the HUD does, everything is drawn
+// into the frame's corner at `samples` a pixel, fewer than the frame has, and `x`, `y` (pixels) aside. Both ways
+// of drawing do it where a sample asks what lies there, so the primitives and their boxes stay the game's.
+struct ViewMap {
+    float samples = 0, x = 0, y = 0;  // 0: no such view now
+    bool dlss = false;                // DLSS makes the whole picture of it (dlss.inl), with `ngx` for how far aside
+    float ngx[2] = {};
+    bool on() const { return samples > 0; }
+};
+ViewMap g_view_map;
+// Each look of a person the card has made this view, to find where it was the frame before (moved_people): what it is
+// of, its vertices in g_skinned, and the first bone's place on the screen.
+struct SeenLook {
+    const void *mesh;
+    std::uint32_t look, at, count;
+    float place[4];
+};
+std::vector<SeenLook> g_seen;
+std::uint32_t g_view_ways = 8;  // how many different ways aside
+
 struct BinJob {
+    float samples = 0;                                      // ViewMap's, if one was on
     bool hw = false;                                        // a hardware batch's strips, or some of them: only to copy (copy_hw)
     const std::uint32_t *recs = nullptr;                    // prims x kPrimWords words in a PrimChunk
     std::uint32_t prims = 0, chunk = 0, chunk_offset = 0;  // which chunk of the submit, and where in it
@@ -686,10 +722,15 @@ private:
 SpanList g_spans;
 std::vector<std::uint32_t> g_span_start;
 
-void add_spans(const std::uint32_t *rec, const std::uint32_t *verts, std::uint32_t lo, std::uint32_t hi, SpanList &out = g_spans) {
+void add_spans(const std::uint32_t *rec, const std::uint32_t *verts, std::uint32_t lo, std::uint32_t hi, SpanList &out, float samples) {
     const int sc = static_cast<int>(g_scale);
-    const int tx0 = static_cast<int>(lo & 0xFFFFu) * sc / 16, ty0 = static_cast<int>(lo >> 16) * sc / 16;
-    const int tx1 = (static_cast<int>(hi & 0xFFFFu) * sc + sc - 1) / 16, ty1 = (static_cast<int>(hi >> 16) * sc + sc - 1) / 16;
+    int tx0 = static_cast<int>(lo & 0xFFFFu) * sc / 16, ty0 = static_cast<int>(lo >> 16) * sc / 16;
+    int tx1 = (static_cast<int>(hi & 0xFFFFu) * sc + sc - 1) / 16, ty1 = (static_cast<int>(hi >> 16) * sc + sc - 1) / 16;
+    if (samples > 0) {  // (a sample more on each side, for what is drawn aside)
+        const auto first = [&](std::uint32_t v) { return std::max(0, static_cast<int>(static_cast<float>(v) * samples) - 1) / 16; };
+        const auto last = [&](std::uint32_t v) { return (static_cast<int>(static_cast<float>(v + 1) * samples) + 1) / 16; };
+        tx0 = first(lo & 0xFFFFu), ty0 = first(lo >> 16), tx1 = last(hi & 0xFFFFu), ty1 = last(hi >> 16);
+    }
     Span *to = out.room(static_cast<std::size_t>(ty1 - ty0 + 1));  // at most a span a row
     const auto done = [&] { out.commit(to); };
     const auto whole = [&] {
@@ -717,7 +758,7 @@ void add_spans(const std::uint32_t *rec, const std::uint32_t *verts, std::uint32
         m[e] = kind[e] ? -cb / ca : cb;
         q[e] = kind[e] ? -cc / ca : cc;
     }
-    const double span = 16.0 / static_cast<double>(sc);
+    const double span = 16.0 / (samples > 0 ? static_cast<double>(samples) : static_cast<double>(sc));
     for (int ty = ty0; ty <= ty1; ++ty) {
         const double y0 = ty * span - 1.0, y1 = (ty + 1) * span + 1.0;
         double left = -1e30, right = 1e30;
@@ -1164,6 +1205,7 @@ struct FlushStats {
 } g_flush_stats;
 
 void flush_batch_body();
+int view_first(int v);
 
 void flush_batch() {
     static const bool stats = std::getenv("PS2_GS_STATS") != nullptr;
@@ -1312,7 +1354,7 @@ void bin_batch(const BinJob &bin) {
                 const std::size_t from = part.spans.size();
                 part.span_start[i - part.first] = static_cast<std::uint32_t>(from);
                 const std::uint32_t *rec = recs + static_cast<std::size_t>(i) * kPrimWords;
-                add_spans(rec, verts, rec[1], rec[2], part.spans);
+                add_spans(rec, verts, rec[1], rec[2], part.spans, bin.samples);
                 for (std::size_t k = from; k < part.spans.size(); ++k) {
                     const Span &sp = part.spans[k];
                     std::uint32_t t = static_cast<std::uint32_t>(sp.ty * per_row + sp.tx0);
@@ -1347,7 +1389,7 @@ void bin_batch(const BinJob &bin) {
             const std::size_t from = spans.size();
             start[i] = static_cast<std::uint32_t>(from);
             const std::uint32_t *rec = recs + static_cast<std::size_t>(i) * kPrimWords;
-            add_spans(rec, verts, rec[1], rec[2], spans);
+            add_spans(rec, verts, rec[1], rec[2], spans, bin.samples);
             const std::size_t until = spans.size();
             for (std::size_t k = from; k < until; ++k) {
                 const Span sp = spans[k];
@@ -1443,6 +1485,7 @@ void flush_hw();
 
 // The GS thread's share of a batch: decide the texture decodes, hand the primitive records over
 // for binning, and queue the batch's dispatches (decodes, snapshot, raster) in order.
+std::uint32_t view_word(int i) { return !g_view_map.on() ? 0u : f2u(i == 0 ? g_view_map.samples : i == 1 ? g_view_map.x : g_view_map.y); }
 void flush_batch_body() {
     Batch &b = g_batch;
     if (!b.count) {
@@ -1500,7 +1543,9 @@ void flush_batch_body() {
     // Words 0, 1, 3, 4 and 10 (tile table, records, tile count, tile lists, vertices) and the
     // dispatch size are filled in by upload_job, once the batch is binned and the upload layout is known.
     const std::uint32_t param = push_params({0, 0, setup_offset, 0, 0, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run, cache_pixels ? 1u : 0u, 0,
-                                             b.fine && b.zte && (b.zpsm == 0x32u || b.zpsm == 0x3Au) && b.maxx < static_cast<int>(kFineW) && b.maxy < static_cast<int>(kFineH) ? fine_base() : 0u});
+                                             b.fine && b.zte && (b.zpsm == 0x32u || b.zpsm == 0x3Au) && b.maxx < static_cast<int>(kFineW) && b.maxy < static_cast<int>(kFineH) ? fine_base() : 0u,
+                                             view_word(0), view_word(1), view_word(2)});
+    bin.samples = g_view_map.samples;
     b.fine = false;
     bin.param = param;
     bin.info = note_raster(prims, snapshot);
@@ -1519,8 +1564,8 @@ void flush_batch_body() {
         b.owners = 0;
     }
     post_bin(bin);
-    mark_rendered(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy));
-    if (b.zwrite) mark_rendered(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy));
+    mark_rendered(pages(b.fbp, b.fbw, b.fpsm, view_first(b.minx), view_first(b.miny), b.maxx, b.maxy));
+    if (b.zwrite) mark_rendered(pages(b.zbp, b.fbw, b.zpsm, view_first(b.minx), view_first(b.miny), b.maxx, b.maxy));
     b.recs = nullptr;
     b.count = 0;
     b.verts = nullptr;
@@ -1579,10 +1624,16 @@ void flush_hw() {
     h.y = static_cast<std::uint32_t>(b.miny) * g_scale;
     h.w = std::min(static_cast<std::uint32_t>(b.maxx + 1) * g_scale, h.width) - h.x;
     h.h = static_cast<std::uint32_t>(b.maxy + 1) * g_scale - h.y;
+    if (g_view_map.on()) {
+        const auto first = [&](int v) { return static_cast<std::uint32_t>(std::max(0, static_cast<int>(static_cast<float>(v) * g_view_map.samples) - 1)); };
+        h.x = first(b.minx), h.y = first(b.miny);
+        h.w = std::min(static_cast<std::uint32_t>(static_cast<float>(b.maxx + 1) * g_view_map.samples) + 2, h.width) - h.x;
+        h.h = std::min(static_cast<std::uint32_t>(static_cast<float>(b.maxy + 1) * g_view_map.samples) + 2, h.height) - h.y;
+    }
     h.ztst = b.ztst;
     h.zwrite = b.zwrite;
     // Words 0 and 1 (vertices, triangles) are filled in by upload_job.
-    h.param = push_params({0, 0, h.setup_offset, h.width, h.height, b.zpsm == 0x31u ? 1u << 24 : 1u << 16, h.x | (h.y << 16), h.w | (h.h << 16), b.zwrite ? 1u : 0u});
+    h.param = push_params({0, 0, h.setup_offset, h.width, h.height, b.zpsm == 0x31u ? 1u << 24 : 1u << 16, h.x | (h.y << 16), h.w | (h.h << 16), b.zwrite ? 1u : 0u, 0u, 0u, 0u, view_word(0), view_word(1), view_word(2)});
     if (!b.items.empty()) {
         h.items = static_cast<std::uint32_t>(b.items.size() / 4);
         h.skin_param = push_params({arena_append(b.items.data(), b.items.size() * 4), h.items, 0, b.offset[0], b.offset[1]});
@@ -1600,8 +1651,8 @@ void flush_hw() {
     g_commands.push_back({kHwBatch, static_cast<std::uint32_t>(g_hw_jobs.size()), 0, h.param});
     g_hw_jobs.push_back(std::move(h));
     post_hw_copy();
-    mark_rendered(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy));
-    if (b.zwrite) mark_rendered(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy));
+    mark_rendered(pages(b.fbp, b.fbw, b.fpsm, view_first(b.minx), view_first(b.miny), b.maxx, b.maxy));
+    if (b.zwrite) mark_rendered(pages(b.zbp, b.fbw, b.zpsm, view_first(b.minx), view_first(b.miny), b.maxx, b.maxy));
     b.hw = false;
     b.draws.clear();
     b.recs = b.verts = nullptr;
@@ -1616,15 +1667,16 @@ void flush_hw() {
     b.maxx = b.maxy = -1;
 }
 
+int view_first(int v) { return g_view_map.on() ? 0 : v; }
 void batch_ranges() {
     Batch &b = g_batch;
     if (b.rx0 == b.minx && b.ry0 == b.miny && b.rx1 == b.maxx && b.ry1 == b.maxy) return;
-    b.rx0 = b.minx;
+    b.rx0 = b.minx;  // (a view under the upscaler is drawn nearer to the corner: hence view_first)
     b.ry0 = b.miny;
     b.rx1 = b.maxx;
     b.ry1 = b.maxy;
-    b.fb_range = region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
-    b.z_range = region(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
+    b.fb_range = region(b.fbp, b.fbw, b.fpsm, view_first(b.minx), view_first(b.miny), b.maxx, b.maxy);
+    b.z_range = region(b.zbp, b.fbw, b.zpsm, view_first(b.minx), view_first(b.miny), b.maxx, b.maxy);
 }
 
 bool batch_conflict(const Range &r, bool clut) {
@@ -1901,6 +1953,11 @@ struct FxJob {
     std::uint32_t hw_from = 0, hw_to = 0;  // the hardware batches of this view
     std::uint32_t width = 0, height = 0, x = 0, y = 0, w = 0, h = 0;  // the frame and the view's box, in samples
     std::uint32_t shadow_size = 0;       // a cascade's side
+    std::uint32_t large_w = 0, large_h = 0;  // under the upscaler: the whole picture's size (w, h: that of what was drawn)
+    bool moved_on = false;               // the last picture was of the same place
+    bool dlss = false;                   // DLSS instead of FSR 2
+    float ngx[2] = {};
+    std::uint32_t moved_count = 0, skinned = 0;  // looks whose last places are known or not (moved_people); vertices the card made
     ps2::settings::Effects on{};
 };
 
@@ -2350,7 +2407,7 @@ void ensure_skinned(std::uint32_t vertices, bool facing) {
         wgpuDevicePoll(g_device, true, nullptr);
     }
     g_skinned_size = (std::max<std::uint64_t>(bytes + bytes / 2, 4u << 20) + (1u << 20) - 1) & ~((1ull << 20) - 1);
-    g_skinned = make_buffer(g_skinned_size, WGPUBufferUsage_Storage);
+    g_skinned = make_buffer(g_skinned_size, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_hw_group_old = true;
 }
 
@@ -2517,7 +2574,7 @@ void profile_job(Job &job) {
             continue;
         }
         if (c.pipeline == kFx) {
-            if (!fx_ready()) continue;
+            if (!fx_ready() || (ps2::settings::upscaler() && !fsr2_ready() && job.fx[c.x].large_w)) continue;
             WGPUComputePassEncoder after = encode_fx(enc, job, job.fx[c.x], c.x, i < n ? static_cast<int>(i * 2) : -1);
             wgpuComputePassEncoderEnd(after);
             wgpuComputePassEncoderRelease(after);
@@ -2832,7 +2889,7 @@ void execute(Job &job) {
             continue;
         }
         if (c.pipeline == kFx) {
-            if (!fx_ready()) continue;
+            if (!fx_ready() || (ps2::settings::upscaler() && !fsr2_ready() && job.fx[c.x].large_w)) continue;
             wgpuComputePassEncoderEnd(pass);
             wgpuComputePassEncoderRelease(pass);
             pass = encode_fx(enc, job, job.fx[c.x], c.x);
@@ -3335,14 +3392,50 @@ bool drawn_under(const Batch &b, const int rect[4]) {
 
 Mode mode() { return g_mode; }
 
+// What DLSS needs lies beside the program, or in PS2_UPSCALER_DIR (play.cmd). "": it is not there.
+std::wstring upscaler_file(const wchar_t *name) {
+#ifdef _WIN32
+    wchar_t folder[1024] = {};
+    if (const DWORD n = GetModuleFileNameW(nullptr, folder, 1024); n && n < 1024) {
+        const std::wstring own(folder, n), at = own.substr(0, own.find_last_of(L"\\/") + 1) + name;
+        if (GetFileAttributesW(at.c_str()) != INVALID_FILE_ATTRIBUTES) return at;
+    }
+    if (const DWORD n = GetEnvironmentVariableW(L"PS2_UPSCALER_DIR", folder, 1024); n && n < 1024) {
+        const std::wstring at = std::wstring(folder, n) + L"\\" + name;
+        if (GetFileAttributesW(at.c_str()) != INVALID_FILE_ATTRIBUTES) return at;
+    }
+#else
+    (void)name;
+#endif
+    return {};
+}
+std::string utf8(const std::wstring &wide) {
+#ifdef _WIN32
+    std::string out(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr)), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), static_cast<int>(out.size()), nullptr, nullptr);
+    return out;
+#else
+    return {wide.begin(), wide.end()};
+#endif
+}
+bool g_no_direct3d = false;
+
 bool init(Mode m) {
     if (m == Mode::off) return false;
 #ifdef __EMSCRIPTEN__
     g_instance = wgpuCreateInstance(nullptr);
 #else
+    // DLSS works with Direct3D 12 only; without it wgpu takes what it likes best (PS2_GPU_BACKEND=dx12 or vulkan: that one).
+    const char *const asked = std::getenv("PS2_GPU_BACKEND");
+    const bool direct3d = asked ? !std::strcmp(asked, "dx12") : ps2::settings::dlss() && !upscaler_file(L"dw3_dlss.dll").empty();
+again:
     WGPUInstanceExtras extras = {};
     extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
-    extras.backends = WGPUInstanceBackend_Primary;
+    extras.backends = direct3d && !g_no_direct3d ? WGPUInstanceBackend_DX12 : asked && !std::strcmp(asked, "vulkan") ? WGPUInstanceBackend_Vulkan : WGPUInstanceBackend_Primary;
+    // Microsoft's newer shader compiler, where it is; the one that comes with Windows takes far longer over ours.
+    const std::string dxc = utf8(upscaler_file(L"dxcompiler.dll"));
+    extras.dx12ShaderCompiler = dxc.empty() ? WGPUDx12Compiler_Fxc : WGPUDx12Compiler_Dxc;
+    if (!dxc.empty()) extras.dxcPath = WGPUStringView{dxc.data(), dxc.size()};
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     id.nextInChain = &extras.chain;
     g_instance = wgpuCreateInstance(&id);
@@ -3363,13 +3456,23 @@ bool init(Mode m) {
     acb.userdata2 = &adapter_done;
     wgpuInstanceRequestAdapter(g_instance, &options, acb);
     while (!adapter_done) pump();
+#ifndef __EMSCRIPTEN__
+    if (!adapter && direct3d && !g_no_direct3d) {
+        std::fprintf(stderr, "[gpu] Direct3D 12 did not start: without it, and without DLSS\n");
+        g_no_direct3d = true;
+        wgpuInstanceRelease(g_instance);
+        goto again;
+    }
+#endif
     if (!adapter) {
         std::fprintf(stderr, "[gpu] no adapter\n");
         return false;
     }
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
-        std::fprintf(stderr, "[gpu] %.*s (%.*s)\n", static_cast<int>(info.device.length), info.device.data, static_cast<int>(info.description.length), info.description.data);
+        std::fprintf(stderr, "[gpu] %.*s (%.*s), %s\n", static_cast<int>(info.device.length), info.device.data, static_cast<int>(info.description.length), info.description.data,
+                     info.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : info.backendType == WGPUBackendType_Vulkan ? "Vulkan" : "another interface");
+        g_on_direct3d = info.backendType == WGPUBackendType_D3D12;
         wgpuAdapterInfoFreeMembers(info);
     }
     WGPULimits supported = WGPU_LIMITS_INIT;
@@ -3402,6 +3505,7 @@ bool init(Mode m) {
     g_adapter = adapter;
     if (!g_device) return false;
     g_queue = wgpuDeviceGetQueue(g_device);
+    dlss_ask();
 
     if (const char *spec = std::getenv("PS2_GPU_PROFILE")) {
         char path[512] = {};
@@ -4048,7 +4152,7 @@ Drawn draw_mesh(const State &st, const BakedRun &run) {
         g_mesh_refused.store(frame_count() + 60, std::memory_order_relaxed);
         return Drawn::no;
     }
-    if (g_skinned_used + l.vertices > kSkinnedMost) submit();
+    if (g_skinned_used + l.vertices > kSkinnedMost) submit(), g_seen.clear();
     const std::uint32_t mesh_at = place_mesh(m), slots = (pose.words + kVertexWords - 1) / kVertexWords;
     if (!hw_open(cache, box, 0, slots, offset)) return Drawn::no;
     Batch &b = g_batch;
@@ -4062,6 +4166,11 @@ Drawn draw_mesh(const State &st, const BakedRun &run) {
         taken = true;
     }
     const std::uint32_t row = hw_row(cache), out = g_skinned_used;
+    if (g_view_map.on()) {
+        SeenLook s{run.mesh, run.look, out, l.vertices, {}};
+        std::memcpy(s.place, pose.data + 32 + pose.data[28] * 4 + 12, 16);  // (skin.wgsl: header, light rows, a bone's fourth row)
+        g_seen.push_back(s);
+    }
     g_skinned_used += l.vertices;
     for (std::uint32_t at = 0; at < l.vertices; at += 64) {
         const std::uint32_t n = std::min(l.vertices - at, 64u);
@@ -4203,13 +4312,84 @@ bool draw_baked(const State &st, const std::uint32_t *recs, const std::uint16_t 
     return false;
 }
 
+int dlss_state() { return g_dlss_state.load(std::memory_order_relaxed); }
 bool effects_possible() { return g_mode != Mode::off && g_hw_on && g_fx_state >= 0; }
 bool shadows_cast() { return g_mode == Mode::primary && fx_shadows_on(); }
+
+// A battle's view begins: with the upscaler on it is drawn smaller, and a little aside, up to the mark at its end.
+void view_begins(const State &, const std::uint32_t *) {
+    flush_all();
+    g_view_map = {};
+    const std::uint32_t mode = ps2::settings::upscaler();
+    if (!mode || !g_hw_on || g_mode == Mode::off || g_fx_state != 1 || g_fsr2_state != 1) return;  // (the first end mark makes them ready)
+    static constexpr float kSmaller[5] = {1, 1, 1.5f, 1.7f, 2};
+    const float samples = std::max(1.0f, static_cast<float>(g_scale) / kSmaller[std::min(mode, 4u)]), by = static_cast<float>(g_scale) / samples;
+    static std::uint32_t turn = 0;
+    const std::uint32_t ways = static_cast<std::uint32_t>(std::ceil(8 * by * by)), i = ++turn % ways + 1;
+    static const float aside = [] { const char *e = std::getenv("PS2_FSR2_ASIDE"); return e ? static_cast<float>(std::atof(e)) : 1.0f; }();  // (test aid)
+    g_view_map = {samples, aside * halton(i, 2) / samples, aside * halton(i, 3) / samples};
+    if (ps2::settings::dlss() && dlss_ready()) {
+        // DLSS counts from the middles of the samples, the GS from their corners: with fewer samples than the whole
+        // picture has these are not the same place, and the rest of the way is added to how far aside it is drawn.
+        const float corner = 0.5f * (1.0f - samples / static_cast<float>(g_scale));
+        ViewMap &m = g_view_map;
+        m.dlss = true;
+        m.ngx[0] = aside * halton(i, 2), m.ngx[1] = aside * halton(i, 3);
+        m.x = (corner - m.ngx[0]) / samples, m.y = (corner - m.ngx[1]) / samples;
+    }
+    g_view_ways = ways;
+}
+
+// Who was where the frame before: the same look of the same mesh, nearest in the world and not far. The table for
+// fx.wgsl's vs_moved: a look's first vertex now, its first then (none: all ones), in the order they were made.
+void moved_people(FxJob &f) {
+    struct Was {
+        std::uint32_t at;
+        float x, y, z;
+        bool taken;
+    };
+    static std::unordered_map<std::uint64_t, std::vector<Was>> before;
+    std::unordered_map<std::uint64_t, std::vector<Was>> now;
+    std::vector<std::uint32_t> table;
+    table.reserve(g_seen.size() * 2);
+    constexpr float kFar = 60.0f;  // a frame's way, at most
+    for (const SeenLook &s : g_seen) {
+        float at[3];
+        for (int i = 0; i < 3; ++i) at[i] = s.place[0] * f.v[0][i] + s.place[1] * f.v[1][i] + s.place[2] * f.v[2][i] + s.place[3] * f.v[3][i];
+        const std::uint64_t key = (static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(s.mesh)) << 8) ^ s.look;
+        std::uint32_t from = ~0u;
+        if (const auto it = before.find(key); f.moved_on && it != before.end()) {
+            Was *best = nullptr;
+            float least = kFar * kFar;
+            for (Was &w : it->second) {
+                const float dx = w.x - at[0], dy = w.y - at[1], dz = w.z - at[2], d = dx * dx + dy * dy + dz * dz;
+                if (!w.taken && d < least) least = d, best = &w;
+            }
+            if (best) best->taken = true, from = best->at;
+        }
+        now[key].push_back({s.at, at[0], at[1], at[2], false});
+        table.push_back(s.at);
+        table.push_back(from);
+    }
+    static const bool log = std::getenv("PS2_FX_LOG") != nullptr;
+    if (log) {
+        std::size_t found = 0;
+        for (std::size_t i = 1; i < table.size(); i += 2) found += table[i] != ~0u;
+        std::fprintf(stderr, "[fsr] %zu looks of people, %zu known from before, %u batches\n", g_seen.size(), found, f.hw_to - f.hw_from);
+    }
+    before.swap(now);
+    f.moved_count = static_cast<std::uint32_t>(table.size() / 2);
+    f.skinned = g_skinned_used;
+    if (f.moved_count) f.v[37][0] = static_cast<float>(arena_append(table.data(), table.size() * 4));
+    f.v[37][1] = static_cast<float>(f.moved_count);
+    f.v[37][2] = f.hw_to > f.hw_from ? 1.0f : 0.0f;  // (there is a picture of it)
+}
 
 // The end of a battle's picture (dw3_effects.cpp): the effects go into the frame's work here.
 void effects(const State &s, const std::uint32_t *words) {
     if (!g_hw_on || g_mode == Mode::off) return;  // (getting the picture out and back is the hardware batches' way)
     flush_all();
+    const ViewMap map = std::exchange(g_view_map, {});
     const ps2::settings::Values set = ps2::settings::get();
     FxJob f;
     // The frame the people were drawn to; without any, that of the last primitive.
@@ -4237,14 +4417,24 @@ void effects(const State &s, const std::uint32_t *words) {
         if (say) std::fprintf(stderr, "[fx] no camera to go by\n");
         return;
     }
-    f.v[9][0] = static_cast<float>(g_scale);
-    f.v[9][1] = static_cast<float>(c.xyoffset & 0xFFFFu) / 16.0f;
-    f.v[9][2] = static_cast<float>((c.xyoffset >> 32) & 0xFFFFu) / 16.0f;
+    if (map.on()) {
+        f.large_w = f.w, f.large_h = f.h;
+        f.w = static_cast<std::uint32_t>(std::ceil(static_cast<float>(x1 + 1) * map.samples)), f.h = static_cast<std::uint32_t>(std::ceil(static_cast<float>(y1 + 1) * map.samples));
+        f.v[35][0] = map.x, f.v[35][1] = map.y, f.v[35][2] = static_cast<float>(g_scale);
+        f.v[36][0] = static_cast<float>(x1 + 1), f.v[36][1] = static_cast<float>(y1 + 1), f.v[36][2] = static_cast<float>(g_view_ways);
+        static const float sharp = [] { const char *e = std::getenv("PS2_FSR2_SHARP"); return e ? static_cast<float>(std::atof(e)) : 0.6f; }();
+        f.v[36][3] = map.dlss ? sharp * 0.4f : sharp;
+        f.dlss = map.dlss, f.ngx[0] = map.ngx[0], f.ngx[1] = map.ngx[1];
+    }
+    f.v[9][0] = map.on() ? map.samples : static_cast<float>(g_scale);
+    f.v[9][1] = static_cast<float>(c.xyoffset & 0xFFFFu) / 16.0f + map.x;
+    f.v[9][2] = static_cast<float>((c.xyoffset >> 32) & 0xFFFFu) / 16.0f + map.y;
     f.v[10][3] = static_cast<float>(steps);
     f.v[29][0] = static_cast<float>(f.x), f.v[29][1] = static_cast<float>(f.y), f.v[29][2] = static_cast<float>(f.x + f.w - 1), f.v[29][3] = static_cast<float>(f.y + f.h - 1);
     for (int i = 0; i < 3; ++i) f.v[27][i] = static_cast<float>((row[21] >> (8 * i)) & 0xFFu) / 255.0f;
     const std::uint32_t setup = arena_append(row, sizeof row);
-    f.param = push_params({0, 0, setup, f.width, f.height, steps, f.x | (f.y << 16), f.w | (f.h << 16), 0u});
+    f.param = push_params({0, 0, setup, f.width, f.height, steps, f.x | (f.y << 16), f.large_w ? f.large_w | (f.large_h << 16) : f.w | (f.h << 16), f.large_w ? 1u : 0u,
+                           0u, 0u, 0u, 0u, 0u, 0u, f.large_w ? f2u(map.samples / static_cast<float>(g_scale)) : 0u});
     if (set.effects[ps2::settings::kFxShadows] || set.effects[ps2::settings::kFxLighting]) {
         // Which way each vertex faces, worked out with the vertices (skin.wgsl).
         for (std::uint32_t i = f.hw_from; i < f.hw_to; ++i) {
@@ -4254,6 +4444,8 @@ void effects(const State &s, const std::uint32_t *words) {
             std::memcpy(record.data() + 8, f.v, 64);
         }
     }
+    if (map.on()) moved_people(f);
+    g_seen.clear();
     g_commands.push_back({kFx, static_cast<std::uint32_t>(g_fx_jobs.size()), 0, f.param});
     g_fx_jobs.push_back(f);
     mark_rendered(pages(row[1], row[2], row[3], static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x1), static_cast<int>(y1)));

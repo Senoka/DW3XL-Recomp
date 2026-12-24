@@ -87,6 +87,10 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
                  10 to start, 0 = no limit); above 5 soldiers also spread out over
                  the enemies near them, fight whoever is beside them and don't
                  pace about
+  fx_edges       anti-aliasing: 1 simple, 2 high (FSR 2). fx_upscaling draws battles smaller and
+                 makes the whole picture of several, for slower graphics cards: 1 to 3
+  fx_dlss        1: NVIDIA DLSS 4.5 does both instead. GeForce RTX, after a restart
+  button_icons   the buttons in the menus: 0 as your controller is, 1 PlayStation, 2 Xbox
   fx_...         effects on the battle's picture: shadows, lighting, glow, haze, colors and so
                  on. In the game: Options, GRAPHICS, then R1 or L1. All off to start; the
                  PRESET row sets them together. High and Ultra need a fast graphics card
@@ -158,3 +162,6 @@ Dynasty Warriors is a trademark of KOEI TECMO GAMES; PlayStation is a trademark 
 Interactive Entertainment. This project is not affiliated with or endorsed by either.
 What the setup makes in game\data is a translation of the game's own code: it is for you
 only. Do not pass it on. It all comes with no warranty.
+
+This software uses NVIDIA DLSS. (c) NVIDIA Corporation. NVIDIA, NVIDIA GeForce RTX, NVIDIA RTX and
+DLSS are trademarks of NVIDIA Corporation. Its licence is in LICENSES.

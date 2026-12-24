@@ -19,7 +19,7 @@ namespace ps2::effects {
 
 namespace {
 
-constexpr std::uint32_t kBreak = 0x0606BC00u;
+constexpr std::uint32_t kBreak = 0x0606BC00u, kViewBreak = 0x0606BF00u;
 constexpr std::uint32_t kPackets = 0x00461E00u;               // the game's packet structures, one a frame in the making
 constexpr std::uint32_t kPacket = 0x07F80000u, kPacketRoom = 0x1000u;  // free memory: a marker for each frame and view
 constexpr std::uint32_t kCamera = 0x00369BC0u, kViewStep = 0x40u;      // world to screen, a matrix a view
@@ -30,6 +30,7 @@ constexpr std::uint32_t kPlayers = 0x004B03A0u, kPlayerStep = 0x70u;   // +0x24:
 bool wanted() {
     static const bool off = [] { const char *e = std::getenv("PS2_FX"); return e && e[0] == '0'; }();
     if (off) return false;
+    if (settings::upscaler()) return true;
     const settings::Effects &e = settings::get().effects;
     return std::any_of(e.begin(), e.end(), [](std::uint8_t v) { return v != 0; });
 }
@@ -37,8 +38,10 @@ bool wanted() {
 }
 
 bool on_break(Cpu &c, std::uint32_t pc) {
-    if (pc != kBreak) return false;
+    if (pc != kBreak && pc != kViewBreak) return false;
     if (&c != &g_cpu || !wanted()) return true;
+    const bool begins = pc == kViewBreak;
+    if (begins && (!settings::upscaler() || c.r[17].w[0] != 1)) return true;  // (two players' views are drawn as ever)
     const std::uint32_t view = c.r[16].w[0] & 3u, half = ld32(0x70003FFCu) & 1u;
     const std::uint32_t packet = kPackets + half * 0x20u;
     std::uint32_t words[32] = {};
@@ -55,7 +58,8 @@ bool on_break(Cpu &c, std::uint32_t pc) {
 
     // The marker: a DIRECT of register writes, 32 bits of it in each (gs.cpp write()).
     constexpr std::uint32_t kWords = 32, kMark = 0x4658u;  // "FX"
-    std::uint32_t at = kPacket + (half * 4 + view) * kPacketRoom;
+    if (begins) std::fill(words, words + 32, 0u), words[24] = static_cast<std::uint32_t>(frame_count()), words[31] = 1;  // (31: begins)
+    std::uint32_t at = kPacket + (half * 4 + (begins ? 2 : view)) * kPacketRoom;
     const std::uint32_t start = at;
     const auto qw = [&](std::uint64_t lo, std::uint64_t hi) {
         st64(at, lo);

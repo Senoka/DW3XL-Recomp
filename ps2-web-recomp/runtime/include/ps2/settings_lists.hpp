@@ -26,7 +26,7 @@ inline constexpr std::array<std::uint32_t, 6> kFighters{5, 8, 10, 15, 20, 0};
 
 // The effects put on the battle's picture before the HUD is drawn (gs/gpu/fx.wgsl): each has steps,
 // the first of them the game as it is. `about`: what it does, for the menu.
-enum Effect { kFxShadows, kFxSun, kFxLighting, kFxShade, kFxBloom, kFxHaze, kFxBright, kFxColors, kFxDepthBlur, kFxMotion, kFxEdges, kFxSharpen, kFxVignette, kFxGrain, kEffects };
+enum Effect { kFxShadows, kFxSun, kFxLighting, kFxShade, kFxBloom, kFxHaze, kFxBright, kFxColors, kFxDepthBlur, kFxMotion, kFxEdges, kFxUpscaling, kFxDlss, kFxSharpen, kFxVignette, kFxGrain, kEffects };
 struct EffectRow {
     const char *key, *label, *about;
     int count;
@@ -43,7 +43,9 @@ inline constexpr std::array<EffectRow, kEffects> kEffectRows{{
     {"fx_colors", "COLORS", "The mood of the picture.", 7, {"Original", "Vivid", "Warm", "Cold", "Film", "Ink", "Mono"}},
     {"fx_depth_blur", "FAR BLUR", "The distance out of focus.", 3, {"Off", "Light", "Strong"}},
     {"fx_motion_blur", "MOTION BLUR", "Blur as the camera turns.", 3, {"Off", "Light", "Strong"}},
-    {"fx_edges", "SMOOTH EDGES", "Takes the steps off edges.", 2, {"Off", "On"}},
+    {"fx_edges", "ANTI-ALIASING", "Takes the steps off edges.", 3, {"Off", "Simple", "High"}},
+    {"fx_upscaling", "UPSCALING", "Draws battles smaller, for slower graphics cards.", 4, {"Off", "Quality", "Balanced", "Speed"}},
+    {"fx_dlss", "DLSS", "NVIDIA's way to do the two above. GeForce RTX.", 2, {"Off", "On"}},
     {"fx_sharpen", "SHARPEN", "Brings out fine detail.", 4, {"Off", "Low", "Medium", "High"}},
     {"fx_vignette", "DARK CORNERS", "Darkens the picture's corners.", 3, {"Off", "Light", "Strong"}},
     {"fx_grain", "FILM GRAIN", "A little noise, as on film.", 3, {"Off", "Light", "Strong"}},
@@ -52,25 +54,33 @@ using Effects = std::array<std::uint8_t, kEffects>;
 // PRESET's steps; a choice that is none of them shows as Custom.
 inline constexpr std::array<const char *, 5> kPresetNames{"Off", "Low", "Medium", "High", "Ultra"};
 inline constexpr std::array<Effects, 5> kPresets{{
-    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0},
-    {2, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0},
-    {3, 1, 2, 2, 2, 1, 1, 1, 1, 0, 1, 2, 1, 0},
-    {4, 1, 2, 3, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1},
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0},
+    {2, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0},
+    {3, 1, 2, 2, 2, 1, 1, 1, 1, 0, 2, 0, 0, 2, 1, 0},
+    {4, 1, 2, 3, 2, 1, 1, 1, 1, 1, 2, 0, 0, 2, 1, 1},
 }};
+// Upscaling and DLSS are about speed and the graphics card, not looks: presets leave them as they are.
+inline Effects preset_on(const Effects &e, int preset) {
+    Effects to = kPresets[preset];
+    to[kFxUpscaling] = e[kFxUpscaling];
+    to[kFxDlss] = e[kFxDlss];
+    return to;
+}
 // The one a choice comes closest to.
 inline int nearest_preset(const Effects &e) {
     int best = 0, least = 1 << 20;
     for (int i = 0; i < static_cast<int>(kPresets.size()); ++i) {
         int off = 0;
-        for (int k = 0; k < kEffects; ++k) off += e[k] > kPresets[i][k] ? e[k] - kPresets[i][k] : kPresets[i][k] - e[k];
+        for (int k = 0; k < kEffects; ++k)
+            if (k != kFxUpscaling && k != kFxDlss) off += e[k] > kPresets[i][k] ? e[k] - kPresets[i][k] : kPresets[i][k] - e[k];
         if (off < least) least = off, best = i;
     }
     return best;
 }
 inline int preset_of(const Effects &e) {
     for (int i = 0; i < static_cast<int>(kPresets.size()); ++i)
-        if (kPresets[i] == e) return i;
+        if (preset_on(e, i) == e) return i;
     return -1;
 }
 

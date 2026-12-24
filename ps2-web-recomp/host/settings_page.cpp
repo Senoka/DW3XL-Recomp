@@ -212,7 +212,7 @@ void change(int dir) {
         const int at = std::clamp((v.battle_sounds == 1 ? 0 : v.battle_sounds == 2 ? 1 : 2) + dir, 0, 2);
         v.battle_sounds = at == 0 ? 1u : at == 1 ? 2u : 0u;
     }
-    else if (g_row == 12) v.effects = kPresets[std::clamp(nearest_preset(v.effects) + (dir > 0 ? 1 : preset_of(v.effects) < 0 ? 0 : -1), 0, static_cast<int>(kPresets.size()) - 1)];
+    else if (g_row == 12) v.effects = preset_on(v.effects, std::clamp(nearest_preset(v.effects) + (dir > 0 ? 1 : preset_of(v.effects) < 0 ? 0 : -1), 0, static_cast<int>(kPresets.size()) - 1));
     else if (g_row == 11) v.soldier_fighters = kFighters[std::clamp(nearest(kFighters, v.soldier_fighters) + dir, 0, static_cast<int>(kFighters.size()) - 1)];
     else if (g_row == 9) {  // in the order normal, near/far, light
         const int at = std::clamp((v.soldier_models == 0 ? 0 : v.soldier_models == 2 ? 1 : 2) + dir, 0, 2);

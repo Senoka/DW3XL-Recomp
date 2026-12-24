@@ -9,6 +9,7 @@
 #include "gpu/gpu.hpp"
 #endif
 
+#include "ps2/buttons.hpp"
 #include "ps2/state.hpp"
 #include "ps2/system.hpp"
 
@@ -757,6 +758,12 @@ void write(std::uint32_t reg, std::uint64_t value) {
     case 0x05: vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu,
                       static_cast<std::uint32_t>(value >> 32), static_cast<std::uint8_t>(s.fog >> 56), true); break;
     case 0x06: case 0x07:
+        for (const buttons::Upload &u : buttons::due(value)) {  // Xbox buttons over the game's (dw3_buttons.cpp)
+            const std::uint64_t kept[4] = {s.bitbltbuf, s.trxpos, s.trxreg, s.trxdir};
+            write(0x50, u.bitbltbuf), write(0x51, u.trxpos), write(0x52, u.trxreg), write(0x53, 0);
+            feed_image(u.data, u.bytes);
+            s.bitbltbuf = kept[0], s.trxpos = kept[1], s.trxreg = kept[2], s.trxdir = kept[3];
+        }
         s.ctx[reg - 6].tex0 = value;
         load_clut(value);
         break;
@@ -788,7 +795,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
         const std::uint32_t i = static_cast<std::uint32_t>(value >> 32) & 31u;
         words[i] = static_cast<std::uint32_t>(value);
 #ifdef PS2_GPU
-        if (i == 31 && gpu_on() && !cpu_raster() && capture::g_done) gpu::effects(s, words);
+        if (i == 31 && gpu_on() && !cpu_raster() && capture::g_done) words[31] ? gpu::view_begins(s, words) : gpu::effects(s, words);
 #endif
         break;
     }
@@ -818,6 +825,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
         }
         capture::transfer(s, value);
         s.trxdir = value;
+        if ((value & 3u) == 0) buttons::uploaded(s.bitbltbuf);
         g_transfer = Transfer{};
         g_carried = 0;
 #ifdef PS2_GPU

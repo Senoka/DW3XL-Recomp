@@ -56,6 +56,7 @@ $Squads = @(@('', ''), @('2x', '-2x'), @('max', '-max'), @('4x', '-4x'), @('100'
 Run-Python @((Join-Path $Pack 'make_engine.py'), (Join-Path $Stage 'game\make'), '--llvm', $Llvm)
 Copy-File (Join-Path $Proj 'tools\SDL2-2.32.10\lib\x64\SDL2.dll') (Join-Path $Stage 'game\SDL2.dll')
 Copy-File (Join-Path $Proj 'tools\wgpu\lib\wgpu_native.dll') (Join-Path $Stage 'game\wgpu_native.dll')
+foreach ($file in 'dw3_dlss.dll', 'nvngx_dlss.dll', 'dxcompiler.dll', 'dxil.dll') { Copy-File (Join-Path $Proj "tools\upscaler\$file") (Join-Path $Stage "game\$file") }   # DLSS (dlss\README.md)
 
 # 3. For each squad size: the patch list its program applies while it runs, and the delta that
 #    rebuilds its patched executable from the one on the player's disc. program_id.txt names the
@@ -79,9 +80,12 @@ Copy-File (Join-Path $Pack 'kit\kit\settings.default.ini') (Join-Path $Stage 'ga
 $licences = Join-Path $Stage 'LICENSES'
 Copy-File (Join-Path $Proj 'ps2-web-recomp\LICENSE') (Join-Path $licences 'ps2-web-recomp-LICENSE.txt')
 Copy-File (Join-Path $Proj 'ps2-web-recomp\runtime\src\ipu\NOTICE') (Join-Path $licences 'Play-NOTICE.txt')
+Copy-File (Join-Path $Proj 'ps2-web-recomp\runtime\src\gs\gpu\FSR2-NOTICE') (Join-Path $licences 'FSR2-NOTICE.txt')
 Copy-File (Join-Path $Proj 'ps2-web-recomp\runtime\src\chd\NOTICE') (Join-Path $licences 'ps2-native-recomp-NOTICE.txt')
 Copy-File (Join-Path $Proj 'tools\SDL2-2.32.10\LICENSE.txt') (Join-Path $licences 'SDL2-LICENSE.txt')
 Copy-File (Join-Path $Pack 'licenses\Apache-2.0.txt') (Join-Path $licences 'Apache-2.0.txt')
+Copy-File (Join-Path $Pack 'licenses\nvidia-dlss.txt') (Join-Path $licences 'nvidia-dlss.txt')
+Copy-File (Join-Path $Pack 'licenses\directx-shader-compiler.txt') (Join-Path $licences 'directx-shader-compiler.txt')
 Copy-File (Join-Path $Pack 'licenses\LLVM-LICENSE.txt') (Join-Path $licences 'LLVM-LICENSE.txt')
 
 # 6. What this package was made from.

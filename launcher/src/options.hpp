@@ -39,7 +39,8 @@ inline int current(const Row &row, const setup::Values &now) {
 }
 
 inline setup::Values with_effects(setup::Values v, int preset) {
-    for (int i = 0; i < ps2::settings::kEffects; ++i) v[ps2::settings::kEffectRows[i].key] = std::to_string(ps2::settings::kPresets[preset][i]);
+    for (int i = 0; i < ps2::settings::kEffects; ++i)
+        if (i != ps2::settings::kFxUpscaling && i != ps2::settings::kFxDlss) v[ps2::settings::kEffectRows[i].key] = std::to_string(ps2::settings::kPresets[preset][i]);
     return v;
 }
 

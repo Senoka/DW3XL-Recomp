@@ -70,6 +70,7 @@ Copy-Tree (Join-Path $Proj 'launcher') (Join-Path $Stage 'launcher') @('/XD', '_
 Copy-Tree $Pack (Join-Path $Stage 'packaging') @('/XD', '__pycache__', (Join-Path $Pack 'kit'), (Join-Path $Pack 'licenses'))
 Copy-File (Join-Path $Pack 'kit\kit\settings.default.ini') (Join-Path $Stage 'packaging\kit\kit\settings.default.ini')
 Copy-File (Join-Path $Proj 'recomplauncher.json') (Join-Path $Stage 'recomplauncher.json')
+Copy-Tree (Join-Path $Proj 'dlss') (Join-Path $Stage 'dlss') @()
 
 # 4. Per-game files that are ours: the translation-only edits, the entry list, settings.
 Copy-File (Join-Path $Game 'overlays\edits.txt') (Join-Path $Stage 'ps2-web-recomp\games\dw3xl\overlays\edits.txt')

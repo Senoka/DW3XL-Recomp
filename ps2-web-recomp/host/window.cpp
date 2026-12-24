@@ -1,6 +1,7 @@
 #include "window.hpp"
 #include "settings_page.hpp"
 
+#include "ps2/buttons.hpp"
 #include "ps2/settings.hpp"
 #include "ps2/system.hpp"
 
@@ -290,6 +291,14 @@ void rumble(int port) {
     SDL_GameControllerRumble(pad, static_cast<Uint16>(strong * 65535.0), weak ? 0xFFFF : 0, strong > 0.0 || weak ? 200 : 0);
 }
 
+// Which button pictures suit the first controller (dw3_buttons.cpp).
+void note_pad() {
+    SDL_GameController *pad = g_pads[0] ? g_pads[0] : g_pads[1];
+    const SDL_GameControllerType type = pad ? SDL_GameControllerGetType(pad) : SDL_CONTROLLER_TYPE_UNKNOWN;
+    const bool sony = type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4 || type == SDL_CONTROLLER_TYPE_PS5;
+    ps2::buttons::pad_is_xbox(pad && !sony);
+}
+
 // a new controller takes the first free port, the second one plugs in player 2
 void open_pad(int device) {
     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device);
@@ -298,6 +307,7 @@ void open_pad(int device) {
     for (int port = 0; port < 2; ++port)
         if (!g_pads[port]) {
             g_pads[port] = SDL_GameControllerOpen(device);
+            note_pad();
             return;
         }
 }
@@ -409,6 +419,7 @@ void poll() {
                 if (pad && e.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))) {
                     SDL_GameControllerClose(pad);
                     pad = nullptr;
+                    note_pad();
                 }
     }
     poll_port(0);

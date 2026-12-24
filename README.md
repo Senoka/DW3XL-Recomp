@@ -5,7 +5,7 @@
 ![The setup window](docs/window.png)
 
 The PlayStation 2 game's program, translated to C++ and compiled on your PC, from your own disc. No emulator. It adds sharper resolutions, 16:9, longer
-view distances, shadows and lighting, squads of up to 50 and battles with up to 1,000 people.
+view distances, shadows and lighting, anti-aliasing and upscaling (NVIDIA DLSS 4.5 on GeForce RTX cards, FSR 2 on any), squads of up to 50 and battles with up to 1,000 people.
 
 **You need your own copy.** Nothing of the game is in the download, no code and no data. The setup makes it from your disc images:
 
@@ -53,6 +53,7 @@ scripts work with off your disc; `packaging/make_play_package.ps1 -Llvm <folder 
 | `ps2-web-recomp` | The recompiler and the runtime |
 | `dw3xl` | The game patches and what applies them |
 | `launcher` | The setup window, and the setup step RecompLauncher runs |
+| `dlss` | What connects NVIDIA DLSS (its files are not in here) |
 | `kit`, `packaging` | Building from a disc, and making the download |
 
 ## Credits and licence
@@ -61,4 +62,4 @@ Made by [Senoka](https://github.com/Senoka) with [Claude](https://claude.com/cla
 others: see [CREDITS.md](CREDITS.md). MIT, see [LICENSE](LICENSE).
 
 A fan project, not connected with or endorsed by KOEI TECMO or Sony. Dynasty Warriors is a trademark of KOEI TECMO GAMES; PlayStation is a
-trademark of Sony Interactive Entertainment.
+trademark of Sony Interactive Entertainment. NVIDIA, NVIDIA GeForce RTX™ and DLSS are trademarks of NVIDIA Corporation.

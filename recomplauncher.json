@@ -174,7 +174,7 @@
             "fx_colors": "1",
             "fx_depth_blur": "1",
             "fx_motion_blur": "1",
-            "fx_edges": "1",
+            "fx_edges": "2",
             "fx_sharpen": "2",
             "fx_vignette": "1",
             "fx_grain": "1"
@@ -432,6 +432,19 @@
       "advanced": true
     },
     {
+      "id": "button_icons",
+      "label": "Button Pictures",
+      "group": "Picture",
+      "help": "The buttons the game shows in its menus.",
+      "choices": [
+        {"label": "As Your Controller", "set": {"button_icons": "0"}},
+        {"label": "Xbox", "set": {"button_icons": "2"}},
+        {"label": "PlayStation", "set": {"button_icons": "1"}}
+      ],
+      "defaults": {"button_icons": "0"},
+      "advanced": true
+    },
+    {
       "id": "soldier_activity",
       "label": "Soldier Activity",
       "group": "Battles",
@@ -525,7 +538,7 @@
             "fx_colors": "1",
             "fx_depth_blur": "1",
             "fx_motion_blur": "0",
-            "fx_edges": "1",
+            "fx_edges": "2",
             "fx_sharpen": "2",
             "fx_vignette": "1",
             "fx_grain": "0"
@@ -544,7 +557,7 @@
             "fx_colors": "1",
             "fx_depth_blur": "1",
             "fx_motion_blur": "1",
-            "fx_edges": "1",
+            "fx_edges": "2",
             "fx_sharpen": "2",
             "fx_vignette": "1",
             "fx_grain": "1"
@@ -706,11 +719,34 @@
     },
     {
       "id": "fx_edges",
-      "label": "Smooth Edges",
+      "label": "Anti-Aliasing",
       "group": "Effects",
       "help": "Takes the steps off edges.",
-      "choices": [{"label": "Off", "set": {"fx_edges": "0"}}, {"label": "On", "set": {"fx_edges": "1"}}],
+      "choices": [{"label": "Off", "set": {"fx_edges": "0"}}, {"label": "Simple", "set": {"fx_edges": "1"}}, {"label": "High", "set": {"fx_edges": "2"}}],
       "defaults": {"fx_edges": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_upscaling",
+      "label": "Upscaling",
+      "group": "Effects",
+      "help": "Draws battles smaller, for slower graphics cards.",
+      "choices": [
+        {"label": "Off", "set": {"fx_upscaling": "0"}},
+        {"label": "Quality", "set": {"fx_upscaling": "1"}},
+        {"label": "Balanced", "set": {"fx_upscaling": "2"}},
+        {"label": "Speed", "set": {"fx_upscaling": "3"}}
+      ],
+      "defaults": {"fx_upscaling": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_dlss",
+      "label": "DLSS",
+      "group": "Effects",
+      "help": "NVIDIA's way to do the two above. GeForce RTX.",
+      "choices": [{"label": "Off", "set": {"fx_dlss": "0"}}, {"label": "On", "set": {"fx_dlss": "1"}}],
+      "defaults": {"fx_dlss": "0"},
       "advanced": true
     },
     {

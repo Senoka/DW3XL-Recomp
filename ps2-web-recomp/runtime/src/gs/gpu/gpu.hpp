@@ -65,6 +65,8 @@ bool mesh_on();
 Drawn draw_mesh(const State &s, const BakedRun &run);
 // The effects of the second GRAPHICS page on what has been drawn so far (fx.inl); `words`: dw3_effects.cpp's.
 void effects(const State &s, const std::uint32_t *words);
+void view_begins(const State &s, const std::uint32_t *words);
+int dlss_state();  // DLSS: 0 not asked for when the game started, 1 there, -1 not on this PC (dlss.inl)
 bool effects_possible();  // on this graphics card
 bool shadows_cast();  // people cast their own: the game's round ones are not wanted
 void image_begin(const State &s);

@@ -53,6 +53,13 @@ bool wide_scene();
 // FSR 1 for the final picture (the fsr setting; PS2_FSR=0/1 overrides it), and how much softer
 // than its sharpest it sharpens, in tenths of a stop (PS2_FSR_SOFT, default 2).
 bool fsr();
+// Button pictures: 0 by the controller, 1 PlayStation, 2 Xbox (PS2_BUTTONS overrides).
+std::uint32_t button_icons();
+// FSR 2 for the battle's picture (gs/gpu/fsr.wgsl): 0 off, 1 for smooth edges alone, 2 to 4 drawn 1.5, 1.7 and 2 times
+// smaller each way (upscaling, or anti-aliasing at its highest; PS2_FSR2=0-4 overrides them).
+std::uint32_t upscaler();
+// DLSS instead of FSR 2 for it, where there is one (gs/gpu/dlss.inl; PS2_DLSS=0/1 overrides). It needs Direct3D 12 from the start.
+bool dlss();
 std::uint32_t fsr_softness();
 
 inline constexpr std::uint32_t kMostSquad = 5;   // squad_size's highest: 50 men a squad
@@ -71,6 +78,7 @@ struct Values {
     std::uint32_t soldier_models = 2;    // 0 = normal, 1 = the game's lighter soldier models (its 2-player ones), 2 = normal near you, lighter far away; applies when a battle loads
     std::uint32_t widescreen = 0;        // 1 = 16:9 picture with a wider view (0 = the game's 4:3)
     std::uint32_t fsr = 0;               // 1 = FSR 1 upscaling and sharpening when the resolution is below the window's size
+    std::uint32_t button_icons = 0;      // button pictures: 0 = as the controller is, 1 = PlayStation, 2 = Xbox
     std::uint32_t soldier_drawing = 0;   // 0 = shapes and drawing by the graphics card where it can, 1 = by the processor and tile lists, 2 = the card draws, the processor makes the shapes
     std::uint32_t cpu_threads = 0;       // threads for soldier posing: 0 = automatic by core count, 1 = off (the game's own single thread), 2-16
     float fov = 41.5f;                   // battle camera field of view in degrees, 41.5 (the game) to 75

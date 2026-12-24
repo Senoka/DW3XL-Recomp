@@ -33,6 +33,7 @@
 // all but the last two scroll.
 //
 // PS2_DW3_MENU=0 leaves the menu as it was.
+#include "ps2/buttons.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/settings.hpp"
@@ -442,7 +443,7 @@ Step step_at(int i, const Values &v) {
 }
 void step_to(int i, Values &v, int at) {
     if (!g_second) set_step(kOrder[i], v, at);
-    else if (i == 0) v.effects = settings::kPresets[at];
+    else if (i == 0) v.effects = settings::preset_on(v.effects, at);
     else v.effects[i - 1] = static_cast<std::uint8_t>(at);
 }
 
@@ -509,7 +510,14 @@ About about_at(int i, const Values &v) {
         const auto &row = settings::kEffectRows[i - 1];
         const int step = v.effects[i - 1];
         a.text = std::string(row.about) + "\n" + (step == 0 ? "As in the original game." : say("%s.", row.names[step]));
-        if (i - 1 == settings::kFxSun && !v.effects[settings::kFxShadows]) a.note = "Needs SHADOWS.";
+        if (i - 1 == settings::kFxDlss) {
+            if (!step) a.text = std::string(row.about) + "\nOff: FSR 2 does them.";
+#ifdef PS2_GPU
+            else if (gs::gpu::dlss_state() == 0) a.note = "After restarting the game.";
+            else if (gs::gpu::dlss_state() < 0) a.note = "Not on this PC.";
+#endif
+        }
+        else if (i - 1 == settings::kFxSun && !v.effects[settings::kFxShadows]) a.note = "Needs SHADOWS.";
         else if ((i - 1 == settings::kFxShadows || i - 1 == settings::kFxShade) && step >= 3) a.note = "For fast graphics cards.";
     }
 #ifdef PS2_GPU
@@ -566,7 +574,7 @@ void placed(const Cpu &c, std::uint32_t page) {
     for (int i = 0; i < settings_rows(); ++i)
         if (const int spot = place_of(i); spot >= 0)
             if (const std::string text = value_at(i, v); !text.empty()) write_text(c, run++, text, 482, static_cast<int>(row_y(spot)) + 8, 110, 24, i == at ? 4 : 7);
-    write_text(c, run++, g_second ? "L1/R1: Settings  2/2" : "L1/R1: Effects  1/2", 380, 34, 220, 24, 7);
+    write_text(c, run++, g_second ? (buttons::xbox() ? "LB/RB: Settings  2/2" : "L1/R1: Settings  2/2") : (buttons::xbox() ? "LB/RB: Effects  1/2" : "L1/R1: Effects  1/2"), 380, 34, 220, 24, 7);
     const About a = about_at(at, v);
     write_text(c, run++, a.text, 238, 334, 360, 44, 7);
     if (!a.note.empty()) write_text(c, run++, a.note, 238, 376, 360, 22, 4);

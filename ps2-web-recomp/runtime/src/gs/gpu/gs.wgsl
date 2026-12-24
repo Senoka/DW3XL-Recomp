@@ -1302,7 +1302,8 @@ fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // After a hardware batch (hw.wgsl): its frame and z textures back into the emulated memory, the batch's
 // box only. Parameters: 2 the setups (the first has the frame and z buffer), 5 what a z of 1.0 stands
-// for, 6 the box's first sample (x | y << 16), 7 its size likewise, 8 whether z was written.
+// for, 6 the box's first sample (x | y << 16), 7 its size likewise, 8 whether z was written, 15 how many of the
+// depth's samples make one of the picture's (0: one), after the upscaler.
 @group(1) @binding(0) var hw_color: texture_2d<f32>;
 @group(1) @binding(1) var hw_depth: texture_depth_2d;
 
@@ -1317,7 +1318,11 @@ fn hw_store(@builtin(global_invocation_id) gid: vec3<u32>) {
     let k = (sy % SCALE) * SCALE + sx % SCALE;
     store(addr(fmt_of(s.fpsm, s.fbp, s.fbw), sx / SCALE, sy / SCALE), k, pack4x8unorm(textureLoad(hw_color, vec2<u32>(sx, sy), 0)));
     if (prm(8u) != 0u) {
-        store(addr(fmt_of(s.zpsm, s.zbp, s.fbw), sx / SCALE, sy / SCALE), k, u32(textureLoad(hw_depth, vec2<u32>(sx, sy), 0) * f32(prm(5u)) + 0.5));
+        var at = vec2<u32>(sx, sy);
+        if (prm(15u) != 0u) {
+            at = vec2<u32>(vec2<f32>(at) * bitcast<f32>(prm(15u)));
+        }
+        store(addr(fmt_of(s.zpsm, s.zbp, s.fbw), sx / SCALE, sy / SCALE), k, u32(textureLoad(hw_depth, at, 0) * f32(prm(5u)) + 0.5));
     }
 }
 
@@ -1344,8 +1349,19 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
     let x = i32(sx / SCALE);
     let y = i32(sy / SCALE);
     let k = (sy % SCALE) * SCALE + sx % SCALE;
-    let px = f32(x) + f32(sx % SCALE) / f32(SCALE);
-    let py = f32(y) + f32(sy % SCALE) / f32(SCALE);
+    var px = f32(x) + f32(sx % SCALE) / f32(SCALE);
+    var py = f32(y) + f32(sy % SCALE) / f32(SCALE);
+    // Under the upscaler the battle is drawn smaller into the frame's corner, and a part of a sample aside
+    // (gpu.cpp ViewMap): what the primitives see (vx, vy, px, py) is then not where the sample is kept (x, y, k).
+    // 12: samples a pixel, 13 and 14: how far aside.
+    var vx = x;
+    var vy = y;
+    if (prm(12u) != 0u) {
+        px = max(f32(sx) / bitcast<f32>(prm(12u)) + bitcast<f32>(prm(13u)), 0.0);
+        py = max(f32(sy) / bitcast<f32>(prm(12u)) + bitcast<f32>(prm(14u)), 0.0);
+        vx = i32(px);
+        vy = i32(py);
+    }
     let first = data[tile + 1u];
     var count = data[tile + 3u] - first;
     if (LIST_CAP != 0u) {
@@ -1396,7 +1412,7 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
         for (var j = 0u; j < n; j = j + 1u) {
             let lo = wg_lo[j];
             let hi = wg_hi[j];
-            if (x < i32(lo & 0xFFFFu) || y < i32(lo >> 16u) || x > i32(hi & 0xFFFFu) || y > i32(hi >> 16u)) {
+            if (vx < i32(lo & 0xFFFFu) || vy < i32(lo >> 16u) || vx > i32(hi & 0xFFFFu) || vy > i32(hi >> 16u)) {
                 continue;
             }
             let head = wg_head[j];
@@ -1412,7 +1428,7 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
                 last_setup = si;
             }
             if (RASTER_TEST != 1u) {
-                shade_at(wg_prim[j], head, wg_vertex[j], s, x, y, k, px, py);
+                shade_at(wg_prim[j], head, wg_vertex[j], s, vx, vy, k, px, py);
             }
         }
         workgroupBarrier();

@@ -46,6 +46,7 @@ add_library(ps2runtime STATIC
     runtime/src/dw3_sound.cpp
     runtime/src/dw3_crowd.cpp
     runtime/src/dw3_menu.cpp
+    runtime/src/dw3_buttons.cpp
     runtime/src/dw3_squads.cpp
     runtime/src/dw3_target.cpp
     runtime/src/vu_units.cpp
@@ -103,11 +104,15 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a" OR (WIN32 AND (EX
     add_custom_command(OUTPUT "${PS2_FX_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/fx.wgsl -DOUT=${PS2_FX_WGSL} -DNAME=kFxShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
         DEPENDS runtime/src/gs/gpu/fx.wgsl cmake/embed.cmake)
+    set(PS2_FSR_WGSL "${CMAKE_BINARY_DIR}/fsr_wgsl.cpp")
+    add_custom_command(OUTPUT "${PS2_FSR_WGSL}"
+        COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/fsr.wgsl -DOUT=${PS2_FSR_WGSL} -DNAME=kFsrShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+        DEPENDS runtime/src/gs/gpu/fsr.wgsl cmake/embed.cmake)
     set(PS2_HW_WGSL "${CMAKE_BINARY_DIR}/hw_wgsl.cpp")
     add_custom_command(OUTPUT "${PS2_HW_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/hw.wgsl -DOUT=${PS2_HW_WGSL} -DNAME=kHwShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
         DEPENDS runtime/src/gs/gpu/hw.wgsl cmake/embed.cmake)
-    target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_HW_WGSL}" "${PS2_SKIN_WGSL}" "${PS2_FX_WGSL}")
+    target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_HW_WGSL}" "${PS2_SKIN_WGSL}" "${PS2_FX_WGSL}" "${PS2_FSR_WGSL}")
     target_compile_definitions(ps2runtime PUBLIC PS2_GPU)
     if(EMSCRIPTEN)
         target_compile_options(ps2runtime PUBLIC --use-port=emdawnwebgpu)

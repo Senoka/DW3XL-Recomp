@@ -29,7 +29,7 @@ struct Fx {
 // haze, its height, sharpening; 27 the fog's colour, corners; 28 grain, colours, smooth edges, test;
 // 29 the view's box; 30 forward, a pixel's height by its width; 31 the player's place, if known;
 // 32 the cascades' reach; 33 pixels a unit of the world at depth 1, across and down; 34 lighting on
-// people, the main light's colour.
+// people, the main light's colour; 35, 36: the upscaler's (fsr.wgsl), 35's first two how far aside the picture is drawn.
 fn f(i: u32) -> vec4<f32> {
     return fx.v[i];
 }
@@ -101,7 +101,7 @@ fn vs_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) cascade: u3
         z = f32(data[v + 2u]);
     }
     let w = f(10u).y / (z + 0.5 - f(10u).x);
-    let at = vec4<f32>(world_at(vec2<f32>(x, y) * f(9u).x, w), 1.0);
+    let at = vec4<f32>(world_at((vec2<f32>(x, y) - f(35u).xy) * f(9u).x, w), 1.0);
     let row = 13u + cascade * 3u;
     return vec4<f32>(dot(f(row), at), dot(f(row + 1u), at), clamp(dot(f(row + 2u), at), 0.0, 1.0), 1.0);
 }
@@ -123,11 +123,77 @@ fn vs_facing(@builtin(vertex_index) i: u32) -> Facing {
         return out;
     }
     let k = end - (2u - i % 3u);
-    let at = vec2<f32>(bitcast<f32>(skinned[k * 8u]), bitcast<f32>(skinned[k * 8u + 1u])) * f(9u).x + 0.5;
+    let at = (vec2<f32>(bitcast<f32>(skinned[k * 8u]), bitcast<f32>(skinned[k * 8u + 1u])) - f(35u).xy) * f(9u).x + 0.5;
     out.at = vec4<f32>(at.x / f32(batch.v[0].w) * 2.0 - 1.0, 1.0 - at.y / f32(batch.v[1].x) * 2.0, 0.5, 1.0);
     out.normal = unpack4x8snorm(normals[k]).xyz;
     out.z = f32(skinned[k * 8u + 2u]);
     return out;
+}
+
+// --- and once more under the upscaler, for how each of their pixels has moved (fsr.wgsl)
+
+@group(1) @binding(4) var<storage, read> before: array<u32>;  // skinned, the frame before
+
+struct Moved {
+    @builtin(position) at: vec4<f32>,
+    @location(0) @interpolate(linear) by: vec2<f32>,
+    @location(1) @interpolate(linear) z: f32,
+    @location(2) @interpolate(flat) known: u32,
+}
+
+@vertex
+fn vs_moved(@builtin(vertex_index) i: u32) -> Moved {
+    var out: Moved;
+    out.at = vec4<f32>(0.0, 0.0, 0.5, 1.0);
+    if (i < SKIN_BASE) {  // from a packet: nothing is known of its past
+        let v = batch.v[0].x + (data[batch.v[0].y + i / 3u] + i % 3u) * 8u;
+        let at = (vec2<f32>(bitcast<f32>(data[v]), bitcast<f32>(data[v + 1u])) - f(35u).xy) * f(9u).x + 0.5;
+        out.at = vec4<f32>(at.x / f32(batch.v[0].w) * 2.0 - 1.0, 1.0 - at.y / f32(batch.v[1].x) * 2.0, 0.5, 1.0);
+        out.z = f32(data[v + 2u]);
+        return out;
+    }
+    let end = (i - SKIN_BASE) / 3u;
+    if ((skinned[end * 8u + 7u] >> 31u) == 0u) {
+        return out;
+    }
+    let k = end - (2u - i % 3u);
+    let place = vec2<f32>(bitcast<f32>(skinned[k * 8u]), bitcast<f32>(skinned[k * 8u + 1u]));
+    let at = (place - f(35u).xy) * f(9u).x + 0.5;
+    out.at = vec4<f32>(at.x / f32(batch.v[0].w) * 2.0 - 1.0, 1.0 - at.y / f32(batch.v[1].x) * 2.0, 0.5, 1.0);
+    out.z = f32(skinned[k * 8u + 2u]);
+    // Which look the vertex is of: the last in gpu.cpp's table (moved_people) that begins at or ahead of it.
+    let table = u32(f(37u).x);
+    var low = 0u;
+    var high = u32(f(37u).y);
+    while (high - low > 1u) {
+        let middle = (low + high) / 2u;
+        if (data[table + middle * 2u] <= end) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let first = data[table + low * 2u];
+    let was = data[table + low * 2u + 1u];
+    if (was != 0xFFFFFFFFu && first <= end) {
+        let v = (was + k - first) * 8u;
+        out.by = vec2<f32>(bitcast<f32>(before[v]), bitcast<f32>(before[v + 1u])) - place;
+        out.known = 1u;
+    }
+    return out;
+}
+
+@fragment
+fn fs_moved(in: Moved) -> @location(0) vec4<f32> {
+    let seen = textureLoad(depth_t, vec2<i32>(in.at.xy), 0) * f(10u).w;
+    if (abs(seen - floor(max(in.z + 0.002, 0.0))) > 1.5) {
+        discard;
+    }
+    // (somebody new: as the ground beneath, and little of the past)
+    if (in.known == 0u || max(abs(in.by.x), abs(in.by.y)) > 200.0) {
+        return vec4<f32>(0.0, 0.0, 0.8, 0.0);
+    }
+    return vec4<f32>(in.by, 0.0, 1.0);
 }
 
 // Only where this is what is seen: the depth is the picture's.

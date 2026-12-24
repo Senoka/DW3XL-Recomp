@@ -127,6 +127,7 @@ Values clamped(Values v) {
     if (v.soldier_fighters != 0) v.soldier_fighters = std::clamp(v.soldier_fighters, 5u, 40u);  // 0 = no limit
     v.widescreen = std::min(v.widescreen, 1u);
     v.fsr = std::min(v.fsr, 1u);
+    v.button_icons = std::min(v.button_icons, 2u);
     v.soldier_models = std::min(v.soldier_models, 2u);
     v.cpu_threads = std::min(v.cpu_threads, 16u);
     v.soldier_drawing = std::min(v.soldier_drawing, 2u);
@@ -168,6 +169,7 @@ void load(const std::string &path) {
             else if (key == "soldier_spacing") v.soldier_spacing = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "soldier_fighters") v.soldier_fighters = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "widescreen") v.widescreen = static_cast<std::uint32_t>(std::atoi(value.c_str()));
+            else if (key == "button_icons") v.button_icons = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "fsr") v.fsr = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "soldier_models") v.soldier_models = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "soldier_drawing") v.soldier_drawing = static_cast<std::uint32_t>(std::atoi(value.c_str()));
@@ -225,6 +227,8 @@ bool save() {
         << "soldier_fighters=" << g_values.soldier_fighters << "\n"
         << "# widescreen: 1 = 16:9 picture that shows more to the sides (0 = the game's 4:3; applies after restarting). The HUD is stretched in 16:9.\n"
         << "widescreen=" << g_values.widescreen << "\n"
+        << "# button_icons: the button pictures in menus: 0 = as your controller is, 1 = PlayStation, 2 = Xbox (counts from the next loading).\n"
+        << "button_icons=" << g_values.button_icons << "\n"
         << "# fsr: 1 = FSR 1 upscaling and sharpening (AMD FidelityFX Super Resolution 1.0) when the resolution chosen is below the window's size,\n"
         << "# so a lower scale looks closer to a higher one; 0 = off (plain smoothing). Takes effect at once.\n"
         << "fsr=" << g_values.fsr << "\n"
@@ -1487,6 +1491,23 @@ void apply() {
 std::uint32_t field_people() { return g_field_people; }
 std::uint32_t held_people() { return g_held_cap; }
 std::uint32_t field_people_all() { return g_field_all; }
+
+std::uint32_t upscaler() {
+    static const char *const forced = std::getenv("PS2_FSR2");
+    if (forced) return static_cast<std::uint32_t>(std::clamp(std::atoi(forced), 0, 4));
+    const std::uint32_t smaller = g_values.effects[kFxUpscaling];
+    return smaller ? smaller + 1 : g_values.effects[kFxEdges] == 2 || dlss() ? 1 : 0;
+}
+
+bool dlss() {
+    static const char *const forced = std::getenv("PS2_DLSS");
+    return forced ? std::atoi(forced) != 0 : g_values.effects[kFxDlss] != 0;
+}
+
+std::uint32_t button_icons() {
+    static const char *const forced = std::getenv("PS2_BUTTONS");
+    return forced ? static_cast<std::uint32_t>(std::clamp(std::atoi(forced), 0, 2)) : g_values.button_icons;
+}
 
 bool fsr() {
     static const char *const forced = std::getenv("PS2_FSR");

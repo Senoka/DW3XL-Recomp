@@ -350,6 +350,7 @@ unsigned long play(const Places &places, const Choices &choices, const Run &run,
     for (const std::wstring &w : words) line += (line.empty() ? L"" : L" ") + quoted(w);
 
     SetEnvironmentVariableW(L"PS2_SQUAD_BUILD", size > 5 ? std::to_wstring(size).c_str() : wide(squad.build).c_str());
+    SetEnvironmentVariableW(L"PS2_UPSCALER_DIR", places.game.c_str());  // (dw3_dlss.dll and what it needs)
     SetEnvironmentVariableW(L"PS2_WINDOW_TITLE", L"Dynasty Warriors 3 Xtreme Legends");
     SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
     const HANDLE out = CreateFileW(log(0).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

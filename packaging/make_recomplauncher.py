@@ -36,11 +36,11 @@ def steps(name):
 effects = [(key, label, about, re.findall(r'"([^"]+)"', names)) for key, label, about, count, names in re.findall(r'\{"(fx_\w+)", "([^"]+)", "([^"]+)", (\d), \{([^}]+)\}\}', text)]
 preset_names = re.findall(r'"([^"]+)"', re.search(r'kPresetNames\{([^}]+)\}', text).group(1))
 presets = [[v.strip() for v in row.split(',')] for row in re.findall(r'\{((?:\d+, )+\d+)\}', text[text.index('kPresets{{'):text.index('kPresets{{') + 900])]
-assert len(effects) == 14 and len(presets) == len(preset_names) == 5 and all(len(p) == 14 for p in presets)
+assert len(effects) == 16 and len(presets) == len(preset_names) == 5 and all(len(p) == 16 for p in presets)
 
 
 def fx(preset):
-    return {row[0]: value for row, value in zip(effects, presets[preset])}
+    return {row[0]: value for row, value in zip(effects, presets[preset]) if row[0] not in ('fx_upscaling', 'fx_dlss')}   # (about speed, not looks)
 
 
 used = set()
@@ -96,6 +96,7 @@ settings = [
             named(steps('kFighters'), {'5': 'Original (5)', '0': 'No Limit'})),
     setting('battle_sounds', 'Battle Sounds', 'Battles', "How much of a big battle's noise is heard at once. Your own hits always are.", [('Calm', '1'), ('Livelier', '2'), ('All at Once', '0')]),
     setting('soldier_models', 'Soldier Models', 'Battles', 'Lighter models far away make big battles faster.', [('Original', '0'), ('Lighter Far Away', '2'), ('Lighter Everywhere', '1')], advanced=True),
+    setting('button_icons', 'Button Pictures', 'Picture', 'The buttons the game shows in its menus.', [('As Your Controller', '0'), ('Xbox', '2'), ('PlayStation', '1')], advanced=True),
     {'id': 'soldier_activity', 'label': 'Soldier Activity', 'group': 'Battles', 'help': 'How ready soldiers are to fight each other. 0 is the original game.',
      'slider': {'key': 'soldier_activity', 'min': 0, 'max': 10, 'step': 1, 'format': '%g'}, 'defaults': {'soldier_activity': start['soldier_activity']}, 'advanced': True},
     setting('soldier_spacing', 'Soldiers Step Apart', 'Battles', 'Looser crowds, but soldiers move about more.', [('Off', '0'), ('On', '1')], advanced=True),
@@ -103,7 +104,7 @@ settings = [
 ]
 used.add('soldier_activity')
 for key, label, about, names in effects:
-    settings.append(setting(key, label.title(), 'Effects', about, [(n, str(i)) for i, n in enumerate(names)], advanced=True))
+    settings.append(setting(key, label if label == 'DLSS' else label.title(), 'Effects', about, [(n, str(i)) for i, n in enumerate(names)], advanced=True))
 settings += [
     setting('soldier_drawing', 'Soldier Drawing', 'Troubleshooting', 'If soldiers look wrong, try the others.', [('Automatic', '0'), ('Partly by the Processor', '2'), ('By the Processor', '1')], advanced=True),
     setting('cpu_threads', 'Processor Threads', 'Troubleshooting', 'How many threads move the soldiers.', [('Automatic', '0'), ('One', '1'), ('2', '2'), ('4', '4'), ('6', '6'), ('8', '8'), ('12', '12'), ('16', '16')], advanced=True),

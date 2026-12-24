@@ -521,6 +521,17 @@ EFFECTS_CODE = {
                    0x30620004],  # andi v0,v1,4
 }
 
+# And where a view begins (0x1473B0's loop, its scissor just set): from here to the mark above everything is the
+# battle's picture, which the upscaler has drawn smaller and a part of a pixel aside (gs/gpu/fsr.wgsl).
+VIEW_CAVE = 0x0606BF00
+VIEW_HOOK = {0x001474C8: (0x3C027000, 0x08000000 | (VIEW_CAVE >> 2))}   # lui v0,0x7000 -> j the cave (delay slot: ori v0,v0,0x3FFC, done again there)
+VIEW_CODE = {
+    VIEW_CAVE: [0x0000000D,   # break: the runtime's cue (s0 = the view, s1 = how many)
+                0x3C027000,   # lui v0,0x7000
+                0x08000000 | (0x001474D0 >> 2),   # j 0x1474D0
+                0x34423FFC],  # ori v0,v0,0x3FFC
+}
+
 # The local map: who gets one of its 340 dots (dw3_localmap.cpp). Between the loop that marks who is in
 # reach (0x15F878) and the one that draws, the runtime sorts the list (s3 = the HUD).
 LOCAL_PICK_CAVE = 0x0606BC20
@@ -1768,10 +1779,11 @@ def main():
             patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
     if not os.environ.get('DW3_NO_EFFECTS'):
         assert original_word(0x001475BC) == 0x30620004 and original_word(0x001475B0) == 0x0C058E50, 'unexpected code between the picture and the HUD'
-        for address, (was, now) in EFFECTS_HOOK.items():
+        assert original_word(0x001474CC) == 0x34423FFC
+        for address, (was, now) in {**EFFECTS_HOOK, **VIEW_HOOK}.items():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))
-        for base, words in EFFECTS_CODE.items():
+        for base, words in {**EFFECTS_CODE, **VIEW_CODE}.items():
             assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
             patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
     if not os.environ.get('DW3_NO_MENU'):

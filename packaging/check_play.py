@@ -24,7 +24,7 @@ import sys
 BAD_EXT = {'.iso', '.elf', '.state', '.ps2', '.irx', '.tm2', '.pss', '.bns', '.cap', '.dmp', '.wav', '.ppm', '.bin', '.img', '.cso', '.chd', '.obj', '.pdb', '.map', '.pnach', '.lib', '.a'}
 PROGRAMS = {'.exe', '.dll'}
 WINDOW = 'dynasty warriors 3 xtreme legends.exe'     # the setup window (launcher/src)
-ALLOWED_PROGRAMS = {WINDOW, 'game/sdl2.dll', 'game/wgpu_native.dll', 'game/make/bin/eerecomp.exe', 'game/make/bin/vurecomp.exe'}
+ALLOWED_PROGRAMS = {WINDOW, 'game/sdl2.dll', 'game/wgpu_native.dll', 'game/dw3_dlss.dll', 'game/nvngx_dlss.dll', 'game/dxcompiler.dll', 'game/dxil.dll', 'game/make/bin/eerecomp.exe', 'game/make/bin/vurecomp.exe'}
 COMPILER = 'game/make/llvm/'
 def common():
     """CRC-32's table and the powers of ten, which are in most programs."""
@@ -127,7 +127,7 @@ def main():
                 problems.append('%s: holds a private string (%d characters, starts "%s")' % (rel, len(text), text[:2]))
                 break
 
-        third_party = rel.startswith(COMPILER) or rel.lower() in ('game/sdl2.dll', 'game/wgpu_native.dll')
+        third_party = rel.startswith(COMPILER) or rel.lower() in ('game/sdl2.dll', 'game/wgpu_native.dll', 'game/nvngx_dlss.dll', 'game/dxcompiler.dll', 'game/dxil.dll')
         if third_party:
             continue
         hits = 0
