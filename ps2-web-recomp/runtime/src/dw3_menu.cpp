@@ -482,7 +482,7 @@ About about(Row row, const Values &v) {
         return {v.battle_size == 128 ? "Soldiers on the field at once.\n128, as in the original game." : say("Soldiers on the field at once.\n%u, originally 128.", v.battle_size), "From the next battle."};
     case kSquad: {
         About a{v.squad_size == 1 ? "Soldiers in each squad.\n10, as in the original game." : v.squad_size == 3 ? "Soldiers in each squad.\n20, and twice the squads." : say("Soldiers in each squad.\n%d, originally 10.", men_per_squad(v.squad_size)), ""};
-        if (v.squad_size >= 5 && running >= 5) a.note = battle && v.squad_size != battle ? "From the next battle." : "";
+        if (running >= 5) a.note = battle && v.squad_size != battle ? "From the next battle." : "";
         else if (v.squad_size != running) a.note = "After restarting the game.";
         return a;
     }

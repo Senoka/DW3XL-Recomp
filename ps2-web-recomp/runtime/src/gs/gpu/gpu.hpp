@@ -89,7 +89,7 @@ bool has_surface();
 // Waits (at most two seconds) until the GPU thread has nothing in flight, so no present is running.
 void park();
 // 640x448 RGBA drawn over the picture (nullptr hides it); copied, safe from any thread.
-void set_overlay(const std::uint32_t *rgba);
+void set_overlay(const std::uint32_t *rgba, std::uint32_t times = 1);
 bool present(const DisplaySource &src);
 double busy_ms();
 void stats();

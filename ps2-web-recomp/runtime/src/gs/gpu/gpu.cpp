@@ -111,7 +111,8 @@ std::uint32_t g_fsr_width = 0, g_fsr_height = 0;
 WGPUBindGroup g_blit_group = nullptr;
 WGPUBuffer g_blit_params = nullptr;
 // Host overlay (settings page): uploaded when it changes, blended by the blit shader.
-constexpr std::uint32_t kOverlayWidth = 640, kOverlayHeight = 448;
+constexpr std::uint32_t kOverlayPixels = 640 * 448, kOverlayMost = 3;  // (up to three times as fine)
+std::uint32_t g_overlay_times = 1;
 WGPUBuffer g_overlay = nullptr;
 std::mutex g_overlay_mutex;
 std::vector<std::uint32_t> g_overlay_pixels;
@@ -2738,7 +2739,7 @@ void dump_picture(const Job &job) {
     blit[6] = static_cast<std::uint32_t>(vh);
     {
         std::lock_guard<std::mutex> lock(g_overlay_mutex);
-        if (g_overlay_on) blit[7] |= 0x100u;
+        if (g_overlay_on) blit[7] |= 0x100u | g_overlay_times << 12;
     }
     wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
     WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
@@ -2913,17 +2914,17 @@ void execute(Job &job) {
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     WGPUTextureView target = nullptr;
     if (job.present) {
-        bool overlay_on;
+        std::uint32_t overlay_on;
         {
             std::lock_guard<std::mutex> lock(g_overlay_mutex);
-            if (g_overlay_dirty && g_overlay && g_overlay_pixels.size() == kOverlayWidth * kOverlayHeight)
+            if (g_overlay_dirty && g_overlay && !g_overlay_pixels.empty())
                 wgpuQueueWriteBuffer(g_queue, g_overlay, 0, g_overlay_pixels.data(), g_overlay_pixels.size() * 4);
             g_overlay_dirty = false;
-            overlay_on = g_overlay_on;
+            overlay_on = g_overlay_on ? 0x100u | g_overlay_times << 12 : 0u;
         }
         std::uint32_t blit[8];
         std::memcpy(blit, job.shown.blit, sizeof blit);
-        if (overlay_on) blit[7] |= 0x100u;
+        blit[7] |= overlay_on;
         wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
         {
             WaitTimer timer(kWaitAcquire);
@@ -4887,7 +4888,7 @@ bool attach_surface(const SurfaceTarget &target) {
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
     g_blit_params = make_buffer(32, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
-    g_overlay = make_buffer(kOverlayWidth * kOverlayHeight * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    g_overlay = make_buffer(kOverlayPixels * kOverlayMost * kOverlayMost * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     WGPUBindGroupEntry be[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
     be[2].binding = 2;
     be[2].buffer = g_overlay;
@@ -4921,11 +4922,12 @@ void park() {
     if (g_mode != Mode::off) drain(2000);
 }
 
-void set_overlay(const std::uint32_t *rgba) {
+void set_overlay(const std::uint32_t *rgba, std::uint32_t times) {
     std::lock_guard<std::mutex> lock(g_overlay_mutex);
     g_overlay_on = rgba != nullptr;
     if (rgba) {
-        g_overlay_pixels.assign(rgba, rgba + kOverlayWidth * kOverlayHeight);
+        g_overlay_times = std::min(times, kOverlayMost);
+        g_overlay_pixels.assign(rgba, rgba + kOverlayPixels * g_overlay_times * g_overlay_times);
         g_overlay_dirty = true;
     }
 }

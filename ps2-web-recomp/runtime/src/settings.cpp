@@ -1,4 +1,5 @@
 #include "ps2/settings.hpp"
+#include "ps2/empires.hpp"
 
 #include "ps2/disc.hpp"
 #include "ps2/memory.hpp"
@@ -670,7 +671,7 @@ bool widescreen() {
     return g_loaded && g_values.widescreen != 0;
 }
 
-// Whether the picture on screen now is a 3D scene with ground (a battle, its pause screen, its
+// Whether the picture on screen now is a 3D scene with ground (a battle, its
 // in-engine cutscenes): only those are drawn wide by the game. Menus, the character ring and
 // movies are 4:3 pictures, and showing them across a 16:9 window would stretch them, so they get
 // bars at the sides instead. The sign is the list of ground strips the game rebuilds for every 3D
@@ -685,7 +686,8 @@ void watch_ground() {
     // battle goes on; 0 in the battle, at the briefing and in the menus.
     constexpr std::uint32_t kPaused = 0x002D0358u;
     constexpr std::uint32_t kScene = 0x002D0580u;   // 2 in a battle, 1 at its briefing and paused, 0 in the main menu
-    if (ld32(kList) != kMark) g_ground_seen.store(30, std::memory_order_relaxed);
+    static const bool always = std::getenv("PS2_DW3_WIDE_ALWAYS") != nullptr;  // (test aid)
+    if (always || ld32(kList) != kMark) g_ground_seen.store(30, std::memory_order_relaxed);
     else if (g_ground_seen.load(std::memory_order_relaxed) > 0 && !(ld32(kPaused) == 1u && ld32(kScene))) g_ground_seen.fetch_sub(1, std::memory_order_relaxed);
     st32(kList, kMark);
     static bool was = false;
@@ -997,7 +999,7 @@ void apply() {
         // In the 100 build the cells' people counters (bytes, at most 255) cannot hold big squads, so
         // the test is off there.
         static const char *cells = std::getenv("PS2_DW3_CELLS");
-        st32(kCellFreeWord, cells ? (std::atoi(cells) != 0 ? 1u : 0u) : running_squad_size() >= 5 ? 1u : 0u);
+        st32(kCellFreeWord, cells ? (std::atoi(cells) != 0 ? 1u : 0u) : running_squad_size() >= 5 && g_battle_members.load() != 10u ? 1u : 0u);
         // Members a squad in the 100 build, from squad_size 5 (PS2_DW3_SQUAD_MEMBERS=<n> test aid).
         // The Squad Size section's battle-start pass (0x06060000) reads the byte once a battle, when
         // its block at 0x06061000 ("2S3D", then a flag the stage load clears) shows it has not run;
@@ -1010,8 +1012,9 @@ void apply() {
             std::uint32_t size = running_squad_size();
             if (g_loaded) {
                 std::lock_guard<std::mutex> lock(g_mutex);
-                if (g_values.squad_size >= 5) size = g_values.squad_size;
+                size = g_values.squad_size == 3 ? 2u : g_values.squad_size;
             }
+            if (const std::uint32_t campaign = empires::battle_squad()) size = campaign;   // Empires: the campaign's own
             std::uint32_t members = size * 10;
             static const char *forced = std::getenv("PS2_DW3_SQUAD_MEMBERS");
             if (forced) members = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(forced)), 10u, 100u);
@@ -1131,6 +1134,7 @@ void apply() {
     std::memcpy(&bits, &soldier, 4);
     st32(kSoldierRangeWord, bits);
     dw3bot::step();
+    empires::step();
     // PS2_DW3_AI_PLAYER=<n>: test aid, hands player 1 to the game's AI by giving its character
     // record the CPU flag the game tests (byte +0x232: 0 = human, nonzero = CPU). Records are the
     // 0x290-byte soldier pool from the pointer at gp-0x7B30 (0x2D0640); +0x238 0x4A = empty.

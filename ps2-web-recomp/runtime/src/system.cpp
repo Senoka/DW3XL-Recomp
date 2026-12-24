@@ -104,14 +104,17 @@ void refill(Cpu &c) {
 std::uint64_t frame_cycles() { return kEeClock / (g_options.pal ? 50u : 60u); }
 
 std::mutex g_overlay_copy_mutex;
-std::vector<std::uint32_t> g_overlay_copy;  // for frame dumps (headless screenshots)
+std::vector<std::uint32_t> g_overlay_copy;  // what shows, for frame dumps (headless screenshots)
+std::vector<std::uint32_t> g_screen;        // set_screen's, and whether set_overlay's is over it
+bool g_overlay_over = false;
+std::uint32_t g_screen_times = 1, g_overlay_copy_times = 1;
 
 void composite_overlay(std::vector<std::uint32_t> &rgba, std::uint32_t w, std::uint32_t h) {
     std::lock_guard<std::mutex> lock(g_overlay_copy_mutex);
     if (g_overlay_copy.empty() || !w || !h) return;
     for (std::uint32_t y = 0; y < h; ++y)
         for (std::uint32_t x = 0; x < w; ++x) {
-            const std::uint32_t o = g_overlay_copy[(y * 448 / h) * 640 + x * 640 / w], a = o >> 24;
+            const std::uint32_t t = g_overlay_copy_times, o = g_overlay_copy[(y * 448 * t / h) * 640 * t + x * 640 * t / w], a = o >> 24;
             if (!a) continue;
             std::uint32_t &d = rgba[y * w + x];
             std::uint32_t out = 0;
@@ -625,17 +628,26 @@ int run() {
 
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return gs::display(rgba, width, height); }
 void cycle_disc_tray() { iop::kernel::cycle_tray(); }
-void set_overlay(const std::uint32_t *rgba) {
-    {
-        std::lock_guard<std::mutex> lock(g_overlay_copy_mutex);
-        if (rgba) g_overlay_copy.assign(rgba, rgba + 640 * 448);
-        else g_overlay_copy.clear();
-    }
+static void show_overlay(const std::uint32_t *rgba, std::uint32_t times) {  // (with the mutex held)
+    g_overlay_copy_times = times;
+    if (rgba) g_overlay_copy.assign(rgba, rgba + 640 * 448 * times * times);
+    else g_overlay_copy.clear();
 #ifdef PS2_GPU
-    gs::gpu::set_overlay(rgba);
-#else
-    (void)rgba;
+    gs::gpu::set_overlay(rgba, times);
 #endif
+}
+void set_overlay(const std::uint32_t *rgba) {
+    std::lock_guard<std::mutex> lock(g_overlay_copy_mutex);
+    g_overlay_over = rgba != nullptr;
+    if (rgba) show_overlay(rgba, 1);
+    else show_overlay(g_screen.empty() ? nullptr : g_screen.data(), g_screen_times);
+}
+void set_screen(const std::uint32_t *rgba, std::uint32_t times) {
+    std::lock_guard<std::mutex> lock(g_overlay_copy_mutex);
+    g_screen_times = times;
+    if (rgba) g_screen.assign(rgba, rgba + 640 * 448 * times * times);
+    else g_screen.clear();
+    if (!g_overlay_over) show_overlay(rgba, times);
 }
 bool attach_window(const WindowTarget &t) { return gs::attach_window(static_cast<int>(t.kind), t.display, t.window, t.surface, t.selector, t.width, t.height, t.wait_for_refresh); }
 void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_window(width, height); }

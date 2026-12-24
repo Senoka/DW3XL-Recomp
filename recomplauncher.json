@@ -39,7 +39,7 @@
     "program": ["Dynasty Warriors 3 Xtreme Legends.exe"],
     "args": ["--play", "--game={input:game}", "--original={input:original}", "--data={data}"]
   },
-  "saves": ["{data}/saves/dw3xl.ps2", "{data}/settings.ini"],
+  "saves": ["{data}/saves/dw3xl.ps2", "{data}/saves/empires.sav", "{data}/saves/empires2.sav", "{data}/saves/empires3.sav", "{data}/settings.ini"],
   "config": [{"id": "main", "format": "ini", "file": [{"path": "{data}/settings.ini"}]}],
   "settings": [
     {
@@ -822,7 +822,12 @@
     "logs": [{"path": "{data}/logs"}]
   },
   "actions": [
-    {"id": "saves", "label": "Open Saves Folder", "help": "Your memory card, as a PlayStation 2 memory card file.", "open": "saves"},
+    {
+      "id": "saves",
+      "label": "Open Saves Folder",
+      "help": "Your memory card, as a PlayStation 2 memory card file, and your Empires campaigns.",
+      "open": "saves"
+    },
     {"id": "logs", "label": "Open Logs Folder", "help": "For a report when something goes wrong.", "open": "logs"}
   ],
   "exit_codes": {

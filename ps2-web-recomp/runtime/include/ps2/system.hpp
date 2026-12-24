@@ -123,6 +123,8 @@ bool attach_window(const WindowTarget &target);
 void cycle_disc_tray();
 // Host overlay over the game picture: 640x448 RGBA, or nullptr to hide (GPU presentation only).
 void set_overlay(const std::uint32_t *rgba);
+// The same for a screen of a game mode (Empires), `times` as fine (1 to 3): the overlay hides it while it shows.
+void set_screen(const std::uint32_t *rgba, std::uint32_t times = 1);
 void resize_window(std::uint32_t width, std::uint32_t height);
 // Waits (at most a couple of seconds) until no frame is on its way to the window any more. Call
 // before destroying the window: presents run on the GPU thread.

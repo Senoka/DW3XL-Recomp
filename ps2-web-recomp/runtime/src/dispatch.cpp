@@ -206,6 +206,7 @@ namespace sound { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace settings { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace target { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace menu { bool on_break(Cpu &c, std::uint32_t pc); }
+namespace empires { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace squads { bool on_break(Cpu &c, std::uint32_t pc); }
 
 void breakpoint(Cpu &c, std::uint32_t pc) {
@@ -219,6 +220,7 @@ void breakpoint(Cpu &c, std::uint32_t pc) {
     if (target::on_break(c, pc)) return;
     if (squads::on_break(c, pc)) return;
     if (menu::on_break(c, pc)) return;
+    if (empires::on_break(c, pc)) return;
     std::fprintf(stderr, "[ee] break at 0x%08X (ra 0x%08X)\n", pc, c.r[31].w[0]);
 }
 

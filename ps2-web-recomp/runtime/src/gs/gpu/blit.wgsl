@@ -107,13 +107,28 @@ fn edge_aa(uv: vec2<f32>, center: vec3<f32>) -> vec3<f32> {
     return select(b, a, lb < low || lb > high);
 }
 
+// The overlay is 640x448 times bits 12-15 of the options.
+fn overlay_texel(x: i32, y: i32, w: i32, h: i32) -> vec4<f32> {
+    return unpack4x8unorm(overlay[u32(clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1))]);
+}
+fn overlay_at(uv: vec2<f32>) -> vec4<f32> {
+    let times = i32((blit.options >> 12u) & 15u);
+    if (times <= 1) { return overlay_texel(i32(uv.x * 640.0), i32(uv.y * 448.0), 640, 448); }
+    let w = 640 * times;
+    let h = 448 * times;
+    let p = uv * vec2<f32>(f32(w), f32(h)) - 0.5;
+    let x = i32(floor(p.x));
+    let y = i32(floor(p.y));
+    let f = fract(p);
+    return mix(mix(overlay_texel(x, y, w, h), overlay_texel(x + 1, y, w, h), f.x), mix(overlay_texel(x, y + 1, w, h), overlay_texel(x + 1, y + 1, w, h), f.x), f.y);
+}
+
 @fragment
 fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     var c = scene(in.uv);
     if ((blit.options & 1u) != 0u) { c = edge_aa(in.uv, c); }
     if ((blit.options & 0x100u) != 0u) {
-        let p = vec2<u32>(min(u32(in.uv.x * 640.0), 639u), min(u32(in.uv.y * 448.0), 447u));
-        let o = unpack4x8unorm(overlay[p.y * 640u + p.x]);
+        let o = overlay_at(in.uv);
         c = mix(c, o.rgb, o.a);
     }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
@@ -274,8 +289,7 @@ fn fs_rcas(in: VertexOut) -> @location(0) vec4<f32> {
     let lobe = max(-0.1875, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * sharpness;
     var c = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
     if ((blit.options & 0x100u) != 0u) {
-        let q = vec2<u32>(min(u32(in.uv.x * 640.0), 639u), min(u32(in.uv.y * 448.0), 447u));
-        let o = unpack4x8unorm(overlay[q.y * 640u + q.x]);
+        let o = overlay_at(in.uv);
         c = mix(c, o.rgb, o.a);
     }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
