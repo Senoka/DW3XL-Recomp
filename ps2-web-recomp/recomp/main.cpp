@@ -240,8 +240,19 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> checks_for_window(const Snr
     return checks;
 }
 
+// What lies between translated code and was not taken for code, unless it is only zeros: to look at by hand.
+void list_gaps(std::FILE *f, const char *what, const Image &image, const Program &p, std::uint32_t begin, std::uint32_t end) {
+    for (std::uint32_t at = begin; at < end; at += 4) {
+        if (p.is_code(at) || image.word(at).value_or(0) == 0) continue;
+        std::uint32_t stop = at;
+        while (stop < end && !p.is_code(stop)) stop += 4;
+        std::fprintf(f, "%s %08X %08X\n", what, at, stop);
+        at = stop;
+    }
+}
+
 int usage() {
-    std::fprintf(stderr, "usage: eerecomp <elf> [--entries file] [--modules dir] [--overlays dir] [--probes file] [--out dir] [--stats]\n");
+    std::fprintf(stderr, "usage: eerecomp <elf> [--entries file] [--modules dir] [--overlays dir] [--probes file] [--gaps file] [--out dir] [--stats]\n");
     return 2;
 }
 
@@ -249,7 +260,7 @@ int usage() {
 
 int main(int argc, char **argv) {
     if (argc < 2) return usage();
-    std::string elf_path = argv[1], entries_path, out, probes_path, modules_dir, overlays_dir;
+    std::string elf_path = argv[1], entries_path, out, probes_path, modules_dir, overlays_dir, gaps_path;
     bool stats = false;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -257,6 +268,7 @@ int main(int argc, char **argv) {
         else if (arg == "--stats") stats = true;
         else if (arg == "--out" && i + 1 < argc) out = argv[++i];
         else if (arg == "--probes" && i + 1 < argc) probes_path = argv[++i];
+        else if (arg == "--gaps" && i + 1 < argc) gaps_path = argv[++i];
         else if (arg == "--modules" && i + 1 < argc) modules_dir = argv[++i];
         else if (arg == "--overlays" && i + 1 < argc) overlays_dir = argv[++i];
         else return usage();
@@ -382,6 +394,18 @@ int main(int argc, char **argv) {
                         std::count_if(overlays.begin(), overlays.end(), [&](const Snr2Module &o) { return representatives.count(o.name) != 0; }),
                         overlays.size(), overlay_code, overlay_code * 4 / 1024, called_entries);
         }
+
+        if (!gaps_path.empty())
+            if (std::FILE *f = std::fopen(gaps_path.c_str(), "w")) {
+                for (const Translation &t : translations) {
+                    std::uint32_t begin = t.program->end, end = t.program->base;
+                    for (std::uint32_t pc = t.program->base; pc < t.program->end; pc += 4)
+                        if (t.program->is_code(pc)) begin = std::min(begin, pc), end = pc + 4;
+                    if (t.image->text().second > t.image->text().first) begin = std::min(begin, t.image->text().first), end = std::min(std::max(end, t.image->text().second), t.program->end);
+                    list_gaps(f, t.program == &program ? "main" : t.prefix.c_str(), *t.image, *t.program, begin, end);
+                }
+                std::fclose(f);
+            }
 
         if (!out.empty()) {
             CodegenOptions options;

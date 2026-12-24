@@ -125,6 +125,14 @@ If the title bar shows under 60 fps in big fights, lower unit_limit or scale, or
 unit_limit to 0 (Auto).
 
 
+SHADERS
+-------
+All of the graphics card's programs are made ready when the game starts. The first start, or
+the first after a new graphics driver, can take a few seconds longer; the title bar shows how
+far it is. After that they come from your driver's cache and from shader_cache.bin, beside
+settings.ini. That file can be deleted at any time: it is made again.
+
+
 UPDATING FROM AN OLDER VERSION
 ------------------------------
 Close the game and unpack the new download over the old folder. Saves, settings and the

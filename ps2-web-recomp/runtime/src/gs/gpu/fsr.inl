@@ -51,26 +51,20 @@ bool fsr2_ready() {
     source.code = view(kFsrShader);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
-    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+    WGPUShaderModule module = new_module(md);
     if (!module) return false;
-    bool good = true;
-    for (int i = 0; i < kFsrPasses; ++i) {
-        WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-        cd.layout = g_fsr2_pipes;
-        cd.compute.module = module;
-        cd.compute.entryPoint = view(kFsrEntries[i]);
-        g_fsr2_pipelines[i] = wgpuDeviceCreateComputePipeline(g_device, &cd);
-        good = good && g_fsr2_pipelines[i];
-    }
-    wgpuShaderModuleRelease(module);
+    for (int i = 0; i < kFsrPasses; ++i) compute_later(g_fsr2_pipelines[i], g_fsr2_pipes, module, kFsrEntries[i]);
     fsr_wide(kTexDummyOut32, 1, 1);
     fx_float(kTexFsrDummyB, 1, 1);
-    if (!good || g_errors != errors) {
-        std::fprintf(stderr, "[gpu] FSR 2: not possible on this graphics card\n");
-        return false;
-    }
-    g_fsr2_state = 1;
-    return true;
+    shaders_after([errors, module] {
+        wgpuShaderModuleRelease(module);
+        bool good = g_errors == errors;
+        for (const WGPUComputePipeline p : g_fsr2_pipelines) good = good && p;
+        if (!good) std::fprintf(stderr, "[gpu] FSR 2: not possible on this graphics card\n");
+        g_fsr2_state = good ? 1 : -1;
+    });
+    shaders_run();
+    return g_fsr2_state > 0;
 }
 
 // Room for the distances and the locks, emptied. Outside of any pass.

@@ -45,12 +45,6 @@ void fault(const char *reason);
 std::uint32_t fetch_special(std::uint32_t pc);
 void syscall(Cpu &c, std::uint32_t pc);
 void set_status(Cpu &c, std::uint32_t value);
-// Whether the interpreter must stop after this instruction: a thread switch is due, or a guest call
-// made from inside an interrupt (nesting) has returned. Asked after every instruction, so inline.
-extern bool g_switch;
-extern int g_nesting;
-extern bool g_nested_done;
-inline bool switch_pending() { return g_switch || (g_nesting && g_nested_done); }
 
 std::uint64_t now();
 std::uint64_t usec_to_cycles(std::uint64_t usec);

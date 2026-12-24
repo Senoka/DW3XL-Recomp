@@ -161,7 +161,7 @@ struct Part {
 
 }
 
-std::string make(const setup::Places &places, const Bytes &slus, const Bytes &overlays, const std::vector<Version> &versions, const std::function<void(double, const std::string &)> &progress) {
+std::string make(const setup::Places &places, const Bytes &slus, const Bytes &overlays, const std::map<std::string, Bytes> &modules, const std::vector<Version> &versions, const std::function<void(double, const std::string &)> &progress) {
     const fs::path kit = places.game / L"make", work = places.programs / L"work", parts = places.programs / L"parts", log = places.logs / L"build.log";
     const std::string full = "The game could not be written. Is the drive full? It needs about 1 GB while it is made.";
     const std::string look = " The details are in " + setup::narrow(log.wstring());
@@ -176,6 +176,8 @@ std::string make(const setup::Places &places, const Bytes &slus, const Bytes &ov
 
     progress(0.01, "Reading the game from your disc");
     if (!write_overlays(overlays, work / L"overlays") || !write_vu(text_of(kit / L"recipe" / L"vu.txt"), slus, overlays, work)) return "This disc image is damaged, or the drive is full.";
+    for (const auto &[name, data] : modules)
+        if (!store(work / L"irx" / (name + ".IRX"), data)) return full;
     fs::copy_file(kit / L"recipe" / L"edits.txt", work / L"overlays" / L"edits.txt", error);
     fs::copy_file(kit / L"recipe" / L"entries.txt", work / L"entries.txt", error);
 
@@ -205,7 +207,8 @@ std::string make(const setup::Places &places, const Bytes &slus, const Bytes &ov
         fs::create_directories(work / n, e);
         fs::copy_file(versions[i].program, work / (n + L".elf"), e);
         // (short names without a folder: these tools take only plain letters)
-        if (runner.run(kit / L"bin" / L"eerecomp.exe", n + L".elf --entries entries.txt --overlays overlays --out " + n) != 0 || runner.run(kit / L"bin" / L"vurecomp.exe", L"vu1 " + n + L" vu0") != 0) ++failed;
+        if (runner.run(kit / L"bin" / L"eerecomp.exe", n + L".elf --entries entries.txt --overlays overlays --out " + n) != 0 || runner.run(kit / L"bin" / L"vurecomp.exe", L"vu1 " + n + L" vu0 " + n + L".elf overlays") != 0
+            || runner.run(kit / L"bin" / L"ioprecomp.exe", L"irx " + n) != 0) ++failed;
         progress(0.02 + 0.06 * ++translated / static_cast<double>(versions.size()), "Translating the game");
     });
     if (runner.blocked) return "Windows did not let the setup's tools start. Your virus scanner or Smart App Control may have blocked them.";

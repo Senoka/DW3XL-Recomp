@@ -777,6 +777,7 @@ Candidate make_candidate(std::vector<std::uint32_t> pcs) {
     return c;
 }
 std::unordered_map<std::uint64_t, ProgramFn> g_jit_programs;
+std::uint64_t g_compiled_late = 0;   // programs that were not translated ahead
 std::vector<std::uint32_t> *g_kick_log = nullptr;
 std::int64_t *g_capture = nullptr;
 
@@ -785,6 +786,7 @@ ProgramFn jit_program(std::uint64_t key, std::uint32_t address) {
     if (it != g_jit_programs.end()) return it->second;
     const ProgramFn fn = jit::compile(g_vu1_code, address & 16383u);
     g_jit_programs[key] = fn;
+    if (!g_programs.count(key)) ++g_compiled_late;
     return fn;
 }
 EntryCache g_entries[2048];
@@ -908,6 +910,10 @@ ProgramFn lookup(std::uint32_t address);
 
 std::atomic<std::uint64_t> g_interpreted_calls{0};
 
+void dump() {
+    std::fprintf(stderr, "[vu] %llu programs compiled on the spot, %llu runs interpreted\n", static_cast<unsigned long long>(g_compiled_late), static_cast<unsigned long long>(interpreted_calls()));
+}
+
 std::uint64_t interpreted_calls() { return g_interpreted_calls.load(std::memory_order_relaxed); }
 
 void check_jit(ProgramFn compiled, ProgramFn jit) {
@@ -977,7 +983,7 @@ void check_jit_against_interpreter(ProgramFn jit, std::uint32_t pc) {
     ++calls;
     if (jit_escape >= 0) ++escapes;
     else if (std::memcmp(&after, &g_vu1, sizeof after) != 0 || std::memcmp(jit_mem, g_vu1_mem, sizeof jit_mem) != 0) {
-        if (++mismatches <= 20) {
+        if (++mismatches <= 200) {
             int vf = -1, vi = -1, word = -1;
             for (int i = 0; i < 32 && vf < 0; ++i)
                 if (std::memcmp(&after.vf[i], &g_vu1.vf[i], 16) != 0) vf = i;
@@ -1083,8 +1089,14 @@ void run_entry(int unit, std::uint32_t pc) {
                 run_fast(1, pc);
                 g_reference_dry = false;
                 checking = false;
-                if (escape < 0 && (std::memcmp(&after, &g_vu1, sizeof after) != 0 || std::memcmp(run_mem, g_vu1_mem, sizeof run_mem) != 0)) {
-                    if (++mismatches <= 20) {
+                // Flags nothing reads any more are left out of translated code: only counted.
+                static std::uint64_t flags_only = 0;
+                Vu0Regs same_flags = after;
+                same_flags.mac = g_vu1.mac, same_flags.status = g_vu1.status, same_flags.clip = g_vu1.clip;
+                const bool agree = std::memcmp(&same_flags, &g_vu1, sizeof same_flags) == 0 && std::memcmp(run_mem, g_vu1_mem, sizeof run_mem) == 0;
+                if (escape < 0 && agree && std::memcmp(&after, &g_vu1, sizeof after) != 0) ++flags_only;
+                if (escape < 0 && !agree && (std::memcmp(&after, &g_vu1, sizeof after) != 0 || std::memcmp(run_mem, g_vu1_mem, sizeof run_mem) != 0)) {
+                    if (++mismatches <= 200) {
                         int vf = -1;
                         for (int i = 0; i < 32 && vf < 0; ++i)
                             if (std::memcmp(&after.vf[i], &g_vu1.vf[i], 16) != 0) vf = i;
@@ -1097,11 +1109,16 @@ void run_entry(int unit, std::uint32_t pc) {
                                      pc & 16383u, static_cast<unsigned long long>(checked), vf, vi,
                                      after.q != g_vu1.q || after.p != g_vu1.p || after.i != g_vu1.i || after.r != g_vu1.r,
                                      after.mac != g_vu1.mac || after.status != g_vu1.status || after.clip != g_vu1.clip, word == ~0u ? -1 : static_cast<int>(word));
+                        for (int i = 14; i < 18 && std::getenv("PS2_VU_CHECK_W"); ++i)
+                            if (after.vf[i].w[3] != g_vu1.vf[i].w[3]) std::fprintf(stderr, "[vu-w] vf%d.w translated %.7f interpreted %.7f\n", i, static_cast<double>(std::bit_cast<float>(after.vf[i].w[3])), static_cast<double>(std::bit_cast<float>(g_vu1.vf[i].w[3])));
+                        if (vf >= 0)
+                            std::fprintf(stderr, "[vu-check]   vf%d %08X %08X %08X %08X, interpreted %08X %08X %08X %08X\n", vf, after.vf[vf].w[0], after.vf[vf].w[1], after.vf[vf].w[2], after.vf[vf].w[3],
+                                         g_vu1.vf[vf].w[0], g_vu1.vf[vf].w[1], g_vu1.vf[vf].w[2], g_vu1.vf[vf].w[3]);
                     }
                 }
                 ++checked;
                 if (checked == 1 || checked % 100 == 0)
-                    std::fprintf(stderr, "[vu-check-summary] sampled %llu calls, %llu mismatches\n", static_cast<unsigned long long>(checked), static_cast<unsigned long long>(mismatches));
+                    std::fprintf(stderr, "[vu-check-summary] sampled %llu calls, %llu mismatches (%llu more in unread flags)\n", static_cast<unsigned long long>(checked), static_cast<unsigned long long>(mismatches), static_cast<unsigned long long>(flags_only));
                 g_vu1 = after;
                 std::memcpy(g_vu1_mem, run_mem, sizeof g_vu1_mem);
                 if (escape >= 0) interpret(1, static_cast<std::uint32_t>(escape));
@@ -1299,7 +1316,7 @@ ProgramFn lookup(std::uint32_t address) {
     if (e.candidates.size() < 8) e.candidates.push_back(std::move(c));
     else e.candidates[e.next++ % 8] = std::move(c);
     static const char *record = std::getenv("PS2_VU_RECORD");
-    if (!e.function && (record || g_options.on_vu_program)) {
+    if (it == g_programs.end() && (record || g_options.on_vu_program)) {   // (compiled on the spot or not: next time it can be there from the start)
         char name[64];
         std::snprintf(name, sizeof name, "%016llX_%04X.bin", static_cast<unsigned long long>(key), address & 16383u);
         if (g_options.on_vu_program) {
@@ -1656,6 +1673,7 @@ void vcallms(Cpu &c, std::uint32_t address) {
 }
 
 __attribute__((weak)) void register_generated_vu() {}
+__attribute__((weak)) void register_generated_iop() {}
 
 namespace ps2::vu {
 

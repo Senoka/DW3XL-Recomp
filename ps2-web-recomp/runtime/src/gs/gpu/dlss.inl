@@ -70,14 +70,10 @@ bool dlss_pipeline() {
     source.code = view(kFsrShader);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
-    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
-    WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-    cd.layout = pipes;
-    cd.compute.module = module;
-    cd.compute.entryPoint = view("hand");
-    g_dlss_hand = wgpuDeviceCreateComputePipeline(g_device, &cd);
-    wgpuShaderModuleRelease(module);
-    wgpuPipelineLayoutRelease(pipes);
+    WGPUShaderModule module = new_module(md);
+    compute_later(g_dlss_hand, pipes, module, "hand");
+    shaders_after([module, pipes] { wgpuShaderModuleRelease(module), wgpuPipelineLayoutRelease(pipes); });
+    shaders_run();
     return g_dlss_hand != nullptr;
 }
 

@@ -2,6 +2,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <unknwn.h>  // (shader_cache.inl)
+#undef small
+#undef near
+#undef far
+#undef interface
 #undef near
 #undef far
 #endif
@@ -35,6 +40,9 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 extern const char kGsShader[];
@@ -148,6 +156,8 @@ WGPUBindGroupLayout g_layout = nullptr;
 WGPUPipelineLayout g_pipeline_layout = nullptr;
 WGPUBindGroup g_group = nullptr;
 WGPUComputePipeline g_pipelines[kPipelines] = {};
+
+#include "shader_cache.inl"
 
 struct Command {
     Pipeline pipeline;
@@ -2221,7 +2231,7 @@ WGPUPipelineLayout g_hw_pipeline_layout = nullptr;
 WGPUShaderModule g_hw_module = nullptr;
 WGPUBindGroup g_hw_group = nullptr, g_hw_store_group = nullptr;
 WGPURenderPipeline g_hw_load = nullptr, g_hw_tri[4][2][2] = {};  // by z test, z write, soft edge
-WGPUComputePipeline g_hw_store = nullptr;
+WGPUComputePipeline g_hw_store = nullptr, g_skin_pipeline = nullptr;
 WGPUTexture g_hw_color = nullptr, g_hw_depth = nullptr;
 WGPUTextureView g_hw_color_view = nullptr, g_hw_depth_view = nullptr;
 std::uint32_t g_hw_width = 0, g_hw_height = 0;
@@ -2278,7 +2288,7 @@ WGPURenderPipeline make_hw_pipeline(bool load, std::uint32_t ztst, bool zwrite, 
     rd.vertex.constants = &scale;
     rd.depthStencil = &depth;
     rd.fragment = &fragment;
-    return wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    return new_render(rd);
 }
 
 WGPURenderPipeline hw_pipeline(std::uint32_t ztst, bool zwrite, bool soft) {
@@ -2326,27 +2336,27 @@ bool init_hw(WGPUShaderModule gs_module) {
     WGPUConstantEntry scale = WGPU_CONSTANT_ENTRY_INIT;
     scale.key = view("SCALE");
     scale.value = static_cast<double>(g_scale);
-    WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-    cd.layout = store_layout;
-    cd.compute.module = gs_module;
-    cd.compute.entryPoint = view("hw_store");
-    cd.compute.constantCount = 1;
-    cd.compute.constants = &scale;
-    g_hw_store = wgpuDeviceCreateComputePipeline(g_device, &cd);
-    wgpuPipelineLayoutRelease(store_layout);
+    compute_later(g_hw_store, store_layout, gs_module, "hw_store", {scale});
+    shaders_after([store_layout] { wgpuPipelineLayoutRelease(store_layout); });
     const std::string code = hw_source();
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
     source.code = view(code.c_str());
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
-    g_hw_module = wgpuDeviceCreateShaderModule(g_device, &md);
-    if (!g_hw_module || !g_hw_store) return false;
+    g_hw_module = new_module(md);
+    if (!g_hw_module) return false;
     init_skin();
-    g_hw_load = make_hw_pipeline(true, 1, true, false);
-    const bool ok = g_hw_load && hw_pipeline(2, true, false) && hw_pipeline(2, false, true);  // the soldiers' own; others when met
-    if (!ok) g_skin_on = false;
-    std::fprintf(stderr, "[gpu] soldiers drawn by the triangle hardware: %s\n", !ok ? "not possible" : g_skin_on ? "on, their vertices worked out by it too" : "on");
-    return ok;
+    shader_later(g_hw_load, [] { return make_hw_pipeline(true, 1, true, false); });
+    for (std::uint32_t ztst = 1; ztst < 4; ++ztst)
+        for (int k = 0; k < 4; ++k) shader_later(g_hw_tri[ztst][k & 1][k >> 1], [ztst, k] { return make_hw_pipeline(false, ztst, k & 1, k >> 1); });
+    shaders_after([] {
+        g_hw_on = g_hw_store && g_hw_load;
+        for (std::uint32_t ztst = 1; ztst < 4; ++ztst)
+            for (int k = 0; k < 4; ++k) g_hw_on = g_hw_on && g_hw_tri[ztst][k & 1][k >> 1];
+        g_skin_on = g_hw_on && g_skin_pipeline && g_mesh;
+        std::fprintf(stderr, "[gpu] soldiers drawn by the triangle hardware: %s\n", !g_hw_on ? "not possible" : g_skin_on ? "on, their vertices worked out by it too" : "on");
+    });
+    return true;
 }
 
 void hw_targets(std::uint32_t width, std::uint32_t height) {
@@ -2382,7 +2392,6 @@ void hw_targets(std::uint32_t width, std::uint32_t height) {
 }
 
 WGPUBindGroupLayout g_skin_layout = nullptr;
-WGPUComputePipeline g_skin_pipeline = nullptr;
 WGPUBindGroup g_skin_group = nullptr;
 std::uint64_t g_skinned_size = 0, g_normals_size = 0;
 
@@ -2456,15 +2465,9 @@ void init_skin() {
     source.code = view(kSkinShader);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
-    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
-    WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-    cd.layout = layout;
-    cd.compute.module = module;
-    cd.compute.entryPoint = view("skin");
-    g_skin_pipeline = wgpuDeviceCreateComputePipeline(g_device, &cd);
-    wgpuShaderModuleRelease(module);
-    wgpuPipelineLayoutRelease(layout);
-    if (!g_skin_pipeline) return;
+    WGPUShaderModule module = new_module(md);
+    compute_later(g_skin_pipeline, layout, module, "skin");
+    shaders_after([module, layout] { wgpuShaderModuleRelease(module), wgpuPipelineLayoutRelease(layout); });
     g_mesh = make_buffer(static_cast<std::uint64_t>(kMeshWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     g_skin_on = g_mesh != nullptr;
 }
@@ -3434,7 +3437,8 @@ again:
     extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
     extras.backends = direct3d && !g_no_direct3d ? WGPUInstanceBackend_DX12 : asked && !std::strcmp(asked, "vulkan") ? WGPUInstanceBackend_Vulkan : WGPUInstanceBackend_Primary;
     // Microsoft's newer shader compiler, where it is; the one that comes with Windows takes far longer over ours.
-    const std::string dxc = utf8(upscaler_file(L"dxcompiler.dll"));
+    const std::wstring compiler = upscaler_file(L"dxcompiler.dll");
+    const std::string dxc = compiler.empty() ? std::string() : shader_compiler_path(compiler);
     extras.dx12ShaderCompiler = dxc.empty() ? WGPUDx12Compiler_Fxc : WGPUDx12Compiler_Dxc;
     if (!dxc.empty()) extras.dxcPath = WGPUStringView{dxc.data(), dxc.size()};
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
@@ -3570,12 +3574,9 @@ again:
     source.code = view(kGsShader);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
-    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+    WGPUShaderModule module = new_module(md);
+    g_shader_batch = true;   // everything there is, in one go (shader_cache.inl)
     for (int i = 0; i < kPipelines; ++i) {
-        WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-        cd.layout = g_pipeline_layout;
-        cd.compute.module = module;
-        cd.compute.entryPoint = view(kEntryPoints[i]);
         WGPUConstantEntry constants[3] = {WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT};
         constants[0].key = view("SCALE");
         constants[0].value = static_cast<double>(g_scale);
@@ -3583,13 +3584,19 @@ again:
         constants[1].value = std::getenv("PS2_RASTER_TEST") ? std::atof(std::getenv("PS2_RASTER_TEST")) : 0.0;
         constants[2].key = view("LIST_CAP");
         constants[2].value = std::getenv("PS2_LIST_CAP") ? std::atof(std::getenv("PS2_LIST_CAP")) : 0.0;
-        cd.compute.constantCount = 3;
-        cd.compute.constants = constants;
-        g_pipelines[i] = wgpuDeviceCreateComputePipeline(g_device, &cd);
-        if (!g_pipelines[i]) return false;
+        compute_later(g_pipelines[i], g_pipeline_layout, module, kEntryPoints[i], {constants[0], constants[1], constants[2]});
     }
     if (g_hw_on && !init_hw(module)) g_hw_on = false;
+    if (g_hw_on) {   // what the effects and the upscalers need, used or not: they can be turned on in the menu
+        fx_ready();
+        fsr2_ready();
+        if (g_on_direct3d && ps2::settings::dlss()) dlss_pipeline();
+    }
+    g_shader_batch = false;
+    shaders_run();
     wgpuShaderModuleRelease(module);
+    for (const WGPUComputePipeline p : g_pipelines)
+        if (!p) return false;
     ensure_capacity(0, 0);
     g_mode = m;
     start_gpu_thread();
@@ -4325,7 +4332,7 @@ void view_begins(const State &, const std::uint32_t *) {
     if (!mode || !g_hw_on || g_mode == Mode::off || g_fx_state != 1 || g_fsr2_state != 1) return;  // (the first end mark makes them ready)
     static constexpr float kSmaller[5] = {1, 1, 1.5f, 1.7f, 2};
     const float samples = std::max(1.0f, static_cast<float>(g_scale) / kSmaller[std::min(mode, 4u)]), by = static_cast<float>(g_scale) / samples;
-    static std::uint32_t turn = 0;
+    static std::uint32_t turn = [] { const char *e = std::getenv("PS2_FSR2_TURN"); return e ? static_cast<std::uint32_t>(std::atoi(e)) : 0u; }();  // (test aid: where in the round it starts)
     const std::uint32_t ways = static_cast<std::uint32_t>(std::ceil(8 * by * by)), i = ++turn % ways + 1;
     static const float aside = [] { const char *e = std::getenv("PS2_FSR2_ASIDE"); return e ? static_cast<float>(std::atof(e)) : 1.0f; }();  // (test aid)
     g_view_map = {samples, aside * halton(i, 2) / samples, aside * halton(i, 3) / samples};
@@ -4820,7 +4827,7 @@ bool attach_surface(const SurfaceTarget &target) {
     source.code = view(kBlitShader);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
-    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+    WGPUShaderModule module = new_module(md);
     WGPUBindGroupLayoutEntry le[3] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
     le[2].binding = 2;
     le[2].visibility = WGPUShaderStage_Fragment;
@@ -4851,15 +4858,26 @@ bool attach_surface(const SurfaceTarget &target) {
     rd.vertex.module = module;
     rd.vertex.entryPoint = view("vs");
     rd.fragment = &fragment;
-    g_blit = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    // (rd and what it points at change on the way: each shader gets its own)
+    const auto to_window = [module, vertex = rd.vertex](WGPUPipelineLayout layout, const char *entry, WGPUTextureFormat format) {
+        WGPUColorTargetState own = WGPU_COLOR_TARGET_STATE_INIT;
+        own.format = format;
+        WGPUFragmentState f = WGPU_FRAGMENT_STATE_INIT;
+        f.module = module;
+        f.entryPoint = view(entry);
+        f.targetCount = 1;
+        f.targets = &own;
+        WGPURenderPipelineDescriptor d = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+        d.layout = layout;
+        d.vertex = vertex;
+        d.fragment = &f;
+        return new_render(d);
+    };
+    shader_later(g_blit, [=] { return to_window(pipeline_layout, "fs", g_surface_format); });
     {
         // FSR: the upscale pass has the blit's own inputs and a 16-bit float target; the sharpen
         // pass has the parameters, the overlay and the upscaled texture, and draws to the window.
-        WGPUColorTargetState wide = WGPU_COLOR_TARGET_STATE_INIT;
-        wide.format = WGPUTextureFormat_RGBA16Float;
-        fragment.entryPoint = view("fs_easu");
-        fragment.targets = &wide;
-        g_fsr_easu = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+        shader_later(g_fsr_easu, [=] { return to_window(pipeline_layout, "fs_easu", WGPUTextureFormat_RGBA16Float); });
         WGPUBindGroupLayoutEntry fe[3] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
         fe[0].binding = 1;
         fe[0].visibility = WGPUShaderStage_Fragment;
@@ -4879,10 +4897,8 @@ bool attach_surface(const SurfaceTarget &target) {
         fpld.bindGroupLayoutCount = 1;
         fpld.bindGroupLayouts = &g_fsr_layout;
         WGPUPipelineLayout fsr_pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &fpld);
-        fragment.entryPoint = view("fs_rcas");
-        fragment.targets = &color;
-        rd.layout = fsr_pipeline_layout;
-        g_fsr_rcas = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+        shader_later(g_fsr_rcas, [=] { return to_window(fsr_pipeline_layout, "fs_rcas", g_surface_format); });
+        shaders_run();
         wgpuPipelineLayoutRelease(fsr_pipeline_layout);
     }
     wgpuShaderModuleRelease(module);
@@ -5054,3 +5070,8 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
 }
 
 }
+
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// What the graphics library finds when it opens this program as its shader compiler (shader_cache.inl).
+extern "C" __declspec(dllexport) HRESULT STDAPICALLTYPE DxcCreateInstance(REFCLSID what, REFIID iid, LPVOID *out) { return ps2::gs::gpu::create_compiler(what, iid, out); }
+#endif

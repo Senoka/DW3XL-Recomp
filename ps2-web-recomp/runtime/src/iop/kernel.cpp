@@ -20,6 +20,10 @@
 namespace ps2::iop {
 
 void execute(Cpu &c, std::int64_t &budget);
+bool bind_code(std::uint32_t base, std::uint32_t size);
+void unbind_code(std::uint32_t base);
+void unbind_all_code();
+void dump_code();
 
 namespace kernel {
 
@@ -442,7 +446,10 @@ std::uint32_t alloc(std::uint32_t size, int mode, std::uint32_t at) {
     return chosen;
 }
 
-void free(std::uint32_t address) { g_used.erase(phys(address)); }
+void free(std::uint32_t address) {
+    g_used.erase(phys(address));
+    unbind_code(address);
+}
 
 std::uint32_t free_total() {
     std::uint32_t used = 0;
@@ -532,6 +539,7 @@ void boot() {
     g_libraries.clear();
     g_hle_modules.clear();
     g_modules.clear();
+    unbind_all_code();
     g_module_paths.clear();
     g_threads.clear();
     g_used.clear();
@@ -636,7 +644,7 @@ void run(std::uint64_t ee_cycles) {
         if (budget <= 0) budget = 1;
         const std::int64_t given = budget;
         execute(g_cpu, budget);
-        g_now += static_cast<std::uint64_t>(std::max<std::int64_t>(1, given - std::max<std::int64_t>(0, budget)));
+        g_now += static_cast<std::uint64_t>(std::max<std::int64_t>(1, given - budget));
     }
 }
 
@@ -645,6 +653,7 @@ bool idle() { return !kernel::current() && kernel::g_events.empty(); }
 void dump() {
     using namespace kernel;
     for (const auto &[id, m] : g_modules) std::fprintf(stderr, "[iop] module %d %s at 0x%08X\n", id, m.name.c_str(), m.base);
+    dump_code();
     if (const char *dv = std::getenv("PS2_DW3_DEBUG"); dv && *dv && *dv != '0') {
         std::fprintf(stderr, "[iop] interrupts delivered by line:");
         for (unsigned k = 0; k < 64; ++k)
@@ -710,6 +719,8 @@ std::int32_t link_module(const std::vector<std::uint8_t> &data, const std::strin
     std::memcpy(ram_ptr(base), data.data() + load_off, load_size);
     relocate(elf, base, total, type == 0xFF81u);
     link_imports(base, total);
+    const bool translated = bind_code(base, total);
+    if (g_trace_modules && !translated) std::fprintf(stderr, "[iop] %s is interpreted\n", path.c_str());
 
     // a module handed over in memory has no file name, the one in its .iopmod header stands in
     std::string name = module_name_of(path);
@@ -844,7 +855,12 @@ void state(ps2::state::Stream &s) {
     s.pod(g_nested_done);
     s.pod(g_return_stub);
     s.pod(g_exit_stub);
-    if (s.loading()) relink_hle_imports();
+    if (s.loading()) {
+        relink_hle_imports();
+        unbind_all_code();
+        for (const auto &[id, m] : g_modules)
+            if (m.size) bind_code(m.base, m.size);
+    }
 }
 
 }

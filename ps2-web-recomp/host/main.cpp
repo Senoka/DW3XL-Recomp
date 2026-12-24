@@ -18,6 +18,7 @@
 
 void register_generated_code();
 void register_generated_vu();
+void register_generated_iop();
 
 #ifdef _WIN32
 // On a laptop with both integrated and dedicated graphics, NVIDIA's and AMD's drivers run a program
@@ -127,6 +128,7 @@ int main(int argc, char **argv) {
 #endif
     register_generated_code();
     register_generated_vu();
+    register_generated_iop();
     if (const char *replay = std::getenv("PS2_VU_REPLAY")) return ps2::vu_replay(replay);
     const auto emulate = [&]() -> int {
         std::uint32_t entry = 0;

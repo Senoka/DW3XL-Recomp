@@ -57,6 +57,7 @@ struct Options {
     std::function<void()> on_vblank;
     std::function<void(const std::string &name, const std::uint8_t *code, std::size_t size)> on_vu_program;
     std::string memcard_path;
+    std::function<void(int done, int all)> on_shaders;   // shaders are being made (only when it takes a while); done < 0: ready
     std::function<void()> on_memcard_saved;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;

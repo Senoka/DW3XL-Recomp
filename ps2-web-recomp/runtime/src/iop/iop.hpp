@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ps2/iop_code.hpp"
+
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -14,22 +16,10 @@ namespace ps2::iop {
 
 void state(ps2::state::Stream &s);
 
-inline constexpr std::uint32_t kRamSize = 2u << 20;
 inline constexpr std::uint32_t kClockDivider = 8;
 inline constexpr std::uint32_t kHleOpcode = 0x3Fu;
 
-extern std::uint8_t g_ram[];
-
-struct Cpu {
-    std::uint32_t r[32];
-    std::uint32_t hi, lo;
-    std::uint32_t pc, npc;
-    std::uint32_t status, cause, epc;
-};
-
 extern Cpu g_cpu;
-
-inline std::uint32_t phys(std::uint32_t a) { return a & 0x1FFFFFFFu; }
 
 inline std::uint8_t *ram_ptr(std::uint32_t a) { return g_ram + (phys(a) & (kRamSize - 1)); }
 
@@ -50,13 +40,6 @@ inline std::string ram_string(std::uint32_t a, std::size_t limit = 256) {
     }
     return s;
 }
-
-std::uint8_t read8(std::uint32_t a);
-std::uint16_t read16(std::uint32_t a);
-std::uint32_t read32(std::uint32_t a);
-void write8(std::uint32_t a, std::uint8_t v);
-void write16(std::uint32_t a, std::uint16_t v);
-void write32(std::uint32_t a, std::uint32_t v);
 
 using HleFunction = std::function<void(Cpu &)>;
 std::uint32_t register_hle(const std::string &library, std::uint32_t index, HleFunction function);

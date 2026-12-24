@@ -790,6 +790,14 @@ bool open_window(bool fullscreen) {
 }
 
 int run_window(const std::function<int()> &emulate) {
+    // The first start on a PC, or after a new graphics driver: the shaders take a moment, and the title says so.
+    ps2::g_options.on_shaders = [plain = std::string(SDL_GetWindowTitle(g_window))](int done, int all) {
+        SDL_PumpEvents();
+        static int shown = -1;
+        if (done < 0 ? shown < 0 : shown == done) return;
+        shown = done;
+        SDL_SetWindowTitle(g_window, done < 0 ? plain.c_str() : (plain + " - Preparing shaders, " + std::to_string(done * 100 / std::max(all, 1)) + "%").c_str());
+    };
     ps2::init_graphics();
     update_display_clock();
     g_gpu_present = attach_gpu();

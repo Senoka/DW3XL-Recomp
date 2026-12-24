@@ -24,7 +24,7 @@ import sys
 BAD_EXT = {'.iso', '.elf', '.state', '.ps2', '.irx', '.tm2', '.pss', '.bns', '.cap', '.dmp', '.wav', '.ppm', '.bin', '.img', '.cso', '.chd', '.obj', '.pdb', '.map', '.pnach', '.lib', '.a'}
 PROGRAMS = {'.exe', '.dll'}
 WINDOW = 'dynasty warriors 3 xtreme legends.exe'     # the setup window (launcher/src)
-ALLOWED_PROGRAMS = {WINDOW, 'game/sdl2.dll', 'game/wgpu_native.dll', 'game/dw3_dlss.dll', 'game/nvngx_dlss.dll', 'game/dxcompiler.dll', 'game/dxil.dll', 'game/make/bin/eerecomp.exe', 'game/make/bin/vurecomp.exe'}
+ALLOWED_PROGRAMS = {WINDOW, 'game/sdl2.dll', 'game/wgpu_native.dll', 'game/dw3_dlss.dll', 'game/nvngx_dlss.dll', 'game/dxcompiler.dll', 'game/dxil.dll', 'game/make/bin/eerecomp.exe', 'game/make/bin/vurecomp.exe', 'game/make/bin/ioprecomp.exe'}
 COMPILER = 'game/make/llvm/'
 def common():
     """CRC-32's table and the powers of ten, which are in most programs."""
@@ -85,7 +85,7 @@ def main():
                 for path in walk(folder):
                     if os.path.basename(path) != 'edits.txt':
                         game_hashes[digest(path)] = path
-        for rel in ('disc/SLUS_206.17', 'disc/SLUS_202.77', 'disc/LINKOVL.BNS', 'irx/KOEISND.IRX', 'art/USA_FONT.TM2'):
+        for rel in ('disc/SLUS_206.17', 'disc/SLUS_202.77', 'disc/LINKOVL.BNS', 'art/USA_FONT.TM2', *(('irx/' + n) for n in (sorted(os.listdir(os.path.join(game, 'irx'))) if os.path.isdir(os.path.join(game, 'irx')) else ()))):
             path = os.path.join(game, rel)
             if not os.path.exists(path):
                 continue

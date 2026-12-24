@@ -25,6 +25,7 @@ struct Program {
     std::uint64_t key;
     std::uint32_t entry;
     std::vector<std::uint8_t> code;
+    bool met = false;   // recorded in play: translated for speed too
 };
 
 std::uint32_t word(const std::vector<std::uint8_t> &code, std::uint32_t at) {
@@ -710,7 +711,81 @@ struct Translated {
     std::size_t count = 0, targets = 0;
 };
 
-Translated translate(const fs::path &in_dir, const fs::path &out_dir, int unit) {
+// The programs a game carries: its files hold them as VIF packets (MPG: how many instructions, to which
+// address, then the instructions), one after another when a program is longer than one packet takes.
+struct Carried {
+    std::uint32_t from = 0, to = 0;
+    std::vector<std::uint8_t> code;
+};
+
+std::vector<Carried> carried_in(const fs::path &file) {
+    std::ifstream f(file, std::ios::binary);
+    const std::vector<std::uint8_t> d((std::istreambuf_iterator<char>(f)), {});
+    const auto at32 = [&](std::size_t at) {
+        std::uint32_t v;
+        std::memcpy(&v, d.data() + at, 4);
+        return v;
+    };
+    std::vector<Carried> out;
+    std::size_t last_end = 0;
+    for (std::size_t at = 4; at + 12 <= d.size();) {     // (the instructions are 8 bytes each, and aligned)
+        const std::uint32_t w = at32(at), count = (w >> 16 & 255u) ? w >> 16 & 255u : 256u, address = (w & 0xFFFFu) * 8u;
+        const std::size_t end = at + 4 + count * 8;
+        bool fits = (w >> 24 & 0x7Fu) == 0x4Au && end <= d.size() && address + count * 8 <= 16384u;
+        // An upper instruction never has bits 25 and 26, and some of them are always nops.
+        std::uint32_t nops = 0;
+        for (std::uint32_t i = 0; fits && i < count; ++i) {
+            const std::uint32_t lo = at32(at + 4 + i * 8), hi = at32(at + 8 + i * 8);
+            fits = !(hi & 0x06000000u);
+            nops += (hi & 0x7FFu) == 0x2FFu || lo == 0x8000033Cu;
+        }
+        if (!fits || nops * 8 < count) {
+            at += 8;
+            continue;
+        }
+        if (!out.empty() && out.back().to == address && at - last_end <= 32) {
+            out.back().to += count * 8;
+        } else {
+            out.push_back({address, address + count * 8, {}});
+        }
+        out.back().code.insert(out.back().code.end(), d.begin() + static_cast<std::ptrdiff_t>(at + 4), d.begin() + static_cast<std::ptrdiff_t>(end));
+        last_end = end;
+        at = (end + 7) / 8 * 8 + 4;
+        if (at < end) at += 8;
+    }
+    return out;
+}
+
+// Where a carried program may be started: at its beginning, and wherever there is code that nothing
+// started before leads to (what goes on after an end, tables of jumps, targets of computed jumps).
+std::vector<Program> starts_of(const Carried &k, const std::vector<std::uint8_t> &around) {
+    std::vector<std::uint8_t> code = around;
+    std::copy(k.code.begin(), k.code.end(), code.begin() + k.from);
+    std::vector<Program> out;
+    std::set<std::uint32_t> seen;
+    for (std::uint32_t pc = k.from; pc < k.to; pc += 8) {
+        if (word(code, pc) == 0 && word(code, pc + 4) == 0) continue;
+        // (also where a program goes on after an end, and among the jumps a program begins with)
+        const auto upper = [&](std::uint32_t back) { return pc >= k.from + back ? word(code, pc - back + 4) : 0u; };
+        const bool goes_on = (upper(16) & 0x40000000u) != 0;
+        const auto jump_at = [&](std::uint32_t back) { return pc >= k.from + back && !(upper(back) & 0x80000000u) && ps2::vu::is_branch(word(code, pc - back)) && ps2::vu::is_unconditional(word(code, pc - back)); };
+        const bool among = pc < k.from + 0x130 && (jump_at(8) || jump_at(16));
+        if (seen.count(pc) && !goes_on && !among) continue;
+        const std::vector<std::uint32_t> pcs = ps2::vu::reachable(code.data(), kMask, pc);
+        bool ends = false, whole = true;
+        for (const std::uint32_t at : pcs) {
+            seen.insert(at);
+            const std::uint32_t lo = word(code, at), hi = word(code, at + 4);
+            ends |= (hi & 0x40000000u) != 0 || (!(hi & 0x80000000u) && ps2::vu::is_jump_register(lo));
+            whole &= !(hi & 0x06000000u);
+        }
+        if (!ends || !whole || ps2::vu::branch_in_delay_slot(code.data(), kMask, pc)) continue;
+        out.push_back(Program{ps2::vu::program_key(code.data(), pcs, pc), pc, code});
+    }
+    return out;
+}
+
+Translated translate(const fs::path &in_dir, const fs::path &out_dir, int unit, const std::vector<fs::path> &files) {
     g_unit = unit;
     kMask = unit ? 16383u : 4095u;
     Translated t;
@@ -730,10 +805,35 @@ Translated translate(const fs::path &in_dir, const fs::path &out_dir, int unit) 
                 continue;
             }
             if (ps2::vu::branch_in_delay_slot(p.code.data(), kMask, entry)) continue;
+            p.met = true;
             programs.push_back(std::move(p));
         }
     std::set<std::uint64_t> keys;
     for (const Program &p : programs) keys.insert(p.key);
+    const std::set<std::uint64_t> played = keys;
+    std::set<std::uint64_t> found;
+    // What the game's files carry. The small programs that stay in place (each a packet of its own that no
+    // other one covers) are there for all the others, which call into them.
+    std::vector<Carried> carried;
+    for (const fs::path &file : files) {
+        const std::vector<Carried> more = carried_in(file);
+        std::vector<std::uint8_t> around(kMask + 1);
+        for (const Carried &k : more)
+            if (std::none_of(more.begin(), more.end(), [&](const Carried &o) { return &o != &k && o.from < k.to && k.from < o.to; }) && k.to <= around.size()) std::copy(k.code.begin(), k.code.end(), around.begin() + k.from);
+        for (const Carried &k : more) {
+            if (k.to > kMask + 1) continue;
+            for (Program &p : starts_of(k, around)) {
+                found.insert(p.key);
+                if (keys.insert(p.key).second) programs.push_back(std::move(p));
+            }
+        }
+        carried.insert(carried.end(), more.begin(), more.end());
+    }
+    if (!files.empty()) {
+        std::size_t both = 0;
+        for (const std::uint64_t key : played) both += found.count(key);
+        std::printf("VU%d: %zu programs in the game's files, %zu starts; %zu of the %zu met in play are among them\n", unit, carried.size(), found.size(), both, played.size());
+    }
     const std::size_t recorded = programs.size();
     for (std::size_t i = 0; i < recorded; ++i) {
         std::set<std::uint32_t> targets;
@@ -747,7 +847,7 @@ Translated translate(const fs::path &in_dir, const fs::path &out_dir, int unit) 
         for (std::uint32_t target : targets) {
             const std::uint64_t key = ps2::vu::program_key(programs[i].code.data(), ps2::vu::reachable(programs[i].code.data(), kMask, target), target);
             if (ps2::vu::branch_in_delay_slot(programs[i].code.data(), kMask, target)) continue;
-            if (keys.insert(key).second) programs.push_back(Program{key, target, programs[i].code});
+            if (keys.insert(key).second) programs.push_back(Program{key, target, programs[i].code, programs[i].met});
         }
     }
     std::sort(programs.begin(), programs.end(), [](const Program &a, const Program &b) { return a.key < b.key; });
@@ -767,7 +867,7 @@ Translated translate(const fs::path &in_dir, const fs::path &out_dir, int unit) 
         for (std::size_t i = first; i < std::min(programs.size(), first + per_file); ++i) {
             std::string name;
             const std::string body = generate(programs[i], name);
-            text += unit == 1 && !std::getenv("VURECOMP_NO_FAST") ? with_fast(body, name) : body;
+            text += unit == 1 && programs[i].met && !std::getenv("VURECOMP_NO_FAST") ? with_fast(body, name) : body;
             t.declarations += std::format("void {}(ps2::Vu0Regs &r, std::uint8_t *mem);\n", name);
             t.rows += std::format("    {{0x{:016X}ull, {}}},\n", programs[i].key, name);
         }
@@ -783,13 +883,21 @@ Translated translate(const fs::path &in_dir, const fs::path &out_dir, int unit) 
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: vurecomp <recorded VU1 programs dir> <out dir> [<recorded VU0 programs dir>]\n");
+        std::fprintf(stderr, "usage: vurecomp <recorded VU1 programs dir> <out dir> [<recorded VU0 programs dir> [<file that carries VU1 programs>...]]\n");
         return 1;
     }
     const fs::path out_dir = argv[2];
     fs::create_directories(out_dir);
-    const Translated vu1 = translate(argv[1], out_dir, 1);
-    const Translated vu0 = argc > 3 ? translate(argv[3], out_dir, 0) : Translated{};
+    std::vector<fs::path> files;     // (a folder: every .bin in it)
+    for (int i = 4; i < argc; ++i) {
+        if (!fs::is_directory(argv[i])) files.push_back(argv[i]);
+        else
+            for (const auto &e : fs::directory_iterator(argv[i]))
+                if (e.path().extension() == ".bin") files.push_back(e.path());
+    }
+    std::sort(files.begin(), files.end());
+    const Translated vu1 = translate(argv[1], out_dir, 1, files);
+    const Translated vu0 = argc > 3 ? translate(argv[3], out_dir, 0, {}) : Translated{};
     std::string table = "#include \"ps2/vu_ops.hpp\"\n\nnamespace gen {\n" + vu1.declarations + vu0.declarations;
     table += "\nconst ps2::vu::Program kVuPrograms[] = {\n" + vu1.rows;
     if (!vu1.count) table += "    {0, nullptr},\n";

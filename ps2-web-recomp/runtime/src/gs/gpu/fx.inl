@@ -67,7 +67,6 @@ bool fx_ready() {
     if (g_fx_state) return g_fx_state > 0;
     g_fx_state = -1;
     const std::uint32_t errors = g_errors;
-    const auto began = std::chrono::steady_clock::now();
     WGPUBindGroupLayoutEntry e[11] = {};
     for (std::uint32_t i = 0; i < 11; ++i) {
         e[i] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
@@ -115,40 +114,38 @@ bool fx_ready() {
     source.code = view(kFxShader);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
-    g_fx_module = wgpuDeviceCreateShaderModule(g_device, &md);
+    g_fx_module = new_module(md);
     if (!g_fx_module) return false;
-    for (int i = 0; i < kFxPasses; ++i) {
-        WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-        cd.layout = g_fx_compute_layout;
-        cd.compute.module = g_fx_module;
-        cd.compute.entryPoint = view(kFxEntries[i]);
-        if (!(g_fx_pipelines[i] = wgpuDeviceCreateComputePipeline(g_device, &cd))) return false;
-    }
-    WGPUDepthStencilState depth = WGPU_DEPTH_STENCIL_STATE_INIT;
-    depth.format = WGPUTextureFormat_Depth32Float;
-    depth.depthWriteEnabled = WGPUOptionalBool_True;
-    depth.depthCompare = WGPUCompareFunction_Less;
-    WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    rd.layout = g_fx_draw_layout;
-    rd.vertex.module = g_fx_module;
-    rd.vertex.entryPoint = view("vs_shadow");
-    rd.depthStencil = &depth;
-    g_fx_shadow = wgpuDeviceCreateRenderPipeline(g_device, &rd);
-    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
-    color.format = WGPUTextureFormat_RGB10A2Unorm;
-    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
-    fragment.module = g_fx_module;
-    fragment.entryPoint = view("fs_facing");
-    fragment.targetCount = 1;
-    fragment.targets = &color;
-    rd.vertex.entryPoint = view("vs_facing");
-    rd.depthStencil = nullptr;
-    rd.fragment = &fragment;
-    g_fx_facing = wgpuDeviceCreateRenderPipeline(g_device, &rd);
-    color.format = WGPUTextureFormat_RGBA16Float;
-    rd.vertex.entryPoint = view("vs_moved");
-    fragment.entryPoint = view("fs_moved");
-    g_fx_moved = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    for (int i = 0; i < kFxPasses; ++i) compute_later(g_fx_pipelines[i], g_fx_compute_layout, g_fx_module, kFxEntries[i]);
+    shader_later(g_fx_shadow, [] {
+        WGPUDepthStencilState depth = WGPU_DEPTH_STENCIL_STATE_INIT;
+        depth.format = WGPUTextureFormat_Depth32Float;
+        depth.depthWriteEnabled = WGPUOptionalBool_True;
+        depth.depthCompare = WGPUCompareFunction_Less;
+        WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+        rd.layout = g_fx_draw_layout;
+        rd.vertex.module = g_fx_module;
+        rd.vertex.entryPoint = view("vs_shadow");
+        rd.depthStencil = &depth;
+        return new_render(rd);
+    });
+    const auto over_the_field = [](const char *vertex, const char *pixel, WGPUTextureFormat format) {
+        WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+        rd.layout = g_fx_draw_layout;
+        rd.vertex.module = g_fx_module;
+        WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+        color.format = format;
+        WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+        fragment.module = g_fx_module;
+        fragment.entryPoint = view(pixel);
+        fragment.targetCount = 1;
+        fragment.targets = &color;
+        rd.vertex.entryPoint = view(vertex);
+        rd.fragment = &fragment;
+        return new_render(rd);
+    };
+    shader_later(g_fx_facing, [=] { return over_the_field("vs_facing", "fs_facing", WGPUTextureFormat_RGB10A2Unorm); });
+    shader_later(g_fx_moved, [=] { return over_the_field("vs_moved", "fs_moved", WGPUTextureFormat_RGBA16Float); });
     g_skinned_before = make_buffer(g_skinned_before_size = 64, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
 
     WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
@@ -162,13 +159,14 @@ bool fx_ready() {
     fx_texture(kTexDummyDepth, 1, 1, WGPUTextureFormat_Depth32Float, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment);
     fx_float(kTexDummyOut16, 1, 1);
     fx_bytes(kTexDummyOut8, 1, 1);
-    if (!g_fx_shadow || !g_fx_facing || !g_fx_moved || !g_fx_params || g_errors != errors) {
-        std::fprintf(stderr, "[gpu] effects: not possible on this graphics card\n");
-        return false;
-    }
-    g_fx_state = 1;
-    std::fprintf(stderr, "[gpu] effects made ready in %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
-    return true;
+    shaders_after([errors] {
+        bool good = g_fx_shadow && g_fx_facing && g_fx_moved && g_fx_params && g_errors == errors;
+        for (const WGPUComputePipeline p : g_fx_pipelines) good = good && p;
+        if (!good) std::fprintf(stderr, "[gpu] effects: not possible on this graphics card\n");
+        g_fx_state = good ? 1 : -1;
+    });
+    shaders_run();
+    return g_fx_state > 0;
 }
 
 // ---- Carrying it out

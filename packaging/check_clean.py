@@ -56,7 +56,7 @@ def main():
                 game_hashes[digest(path)] = path
 
     needles = {}
-    for rel in ('disc/SLUS_206.17', 'disc/SLUS_202.77', 'disc/LINKOVL.BNS', 'irx/KOEISND.IRX', 'art/USA_FONT.TM2'):
+    for rel in ('disc/SLUS_206.17', 'disc/SLUS_202.77', 'disc/LINKOVL.BNS', 'art/USA_FONT.TM2', *(('irx/' + n) for n in (sorted(os.listdir(os.path.join(game, 'irx'))) if os.path.isdir(os.path.join(game, 'irx')) else ()))):
         path = os.path.join(game, rel)
         if not os.path.exists(path):
             continue

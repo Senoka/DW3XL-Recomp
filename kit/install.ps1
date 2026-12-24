@@ -379,6 +379,17 @@ function Main {
         }
     }
     Say "    $($expected.disc): ok"
+    # The I/O processor's modules (sound, controllers, memory card), all in one folder.
+    $modules = Join-Path $discDir 'modules'
+    $extract = Run-Tool $python @('-I', $discPy, 'extract', $Iso, $modules, 'MODULES/*.IRX')
+    if ($extract.Code -ne 0) { Fail ("Reading the disc image failed:`n    " + ($extract.Err + $extract.Out).Trim()) }
+    $irx = Join-Path $Game 'irx'
+    New-Item -ItemType Directory -Force -Path $irx | Out-Null
+    foreach ($file in Get-ChildItem -LiteralPath $modules -Recurse -File | Sort-Object { $_.FullName.Length }) {
+        $name = $file.BaseName
+        for ($n = 2; (Test-Path -LiteralPath (Join-Path $irx "$name.IRX")) -and (Get-FileHash -LiteralPath (Join-Path $irx "$name.IRX")).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash; $n++) { $name = "$($file.BaseName)_$n" }
+        Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $irx "$name.IRX") -Force
+    }
 
     if ($Clean) {
         Say '    Removing earlier build results (-Clean)'

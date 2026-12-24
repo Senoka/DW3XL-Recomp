@@ -233,6 +233,7 @@ Program analyse(const Image &image, const std::vector<std::uint32_t> &extra_entr
         text_end = std::max(text_end, image.text().second);
     }
 
+    const auto search = [&] {
     for (int round = 0; round < 8; ++round) {
         std::vector<std::uint32_t> candidates = address_constants(image, p);
         const std::vector<std::uint32_t> branches = computed_branches(image, p);
@@ -259,6 +260,30 @@ Program analyse(const Image &image, const std::vector<std::uint32_t> &extra_entr
         }
         explorer.drain();
         if (!added) break;
+    }
+    };
+    search();
+    // Routines nothing in the program mentions (what a library brought along): each one right after a
+    // routine that is known, valid all the way to its return. Not for an image of a code window, where
+    // every word of code is also a check that the image is in place.
+    if (!image.text().second) {
+        std::size_t swept = 0;
+        std::uint32_t last = 0;      // where known code ended last
+        for (std::uint32_t pc = text_begin; pc < text_end; pc += 4) {
+            if (p.is_code(pc)) { last = pc + 4; continue; }
+            if (image.word(pc).value_or(0) == 0 || (pc & 7u) || pc - last > 64) continue;
+            std::uint32_t stop = pc;
+            bool returns = false;
+            while (stop < text_end && !p.is_code(stop) && !returns) returns = image.word(stop) == 0x03E00008u, stop += 4;
+            if (!returns || !explorer.tentative(pc)) continue;
+            explorer.strong(pc, false);
+            explorer.drain();
+            if (p.is_code(pc)) ++swept, last = pc + 4;
+        }
+        if (swept) {
+            std::printf("%zu routines nothing mentions\n", swept);
+            search();
+        }
     }
     return p;
 }

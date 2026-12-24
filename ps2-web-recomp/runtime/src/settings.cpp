@@ -194,6 +194,11 @@ void load(const std::string &path) {
                  g_values.soldier_range > 0.0f ? "" : " (matches view)");
 }
 
+std::string file_path() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_path;
+}
+
 bool save() {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_path.empty()) return false;

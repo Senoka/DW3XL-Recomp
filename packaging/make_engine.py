@@ -6,7 +6,7 @@ No code of the game goes in: the engine is compiled here (without generated code
 (launcher/src/maker.cpp) translates the game's program from the player's own disc, compiles that with
 the small compiler collected here and links it to the engine.
 
-  bin/        eerecomp and vurecomp, the translators
+  bin/        eerecomp, vurecomp and ioprecomp, the translators
   engine/     the engine as a library and objects, the headers translated code includes
   llvm/       of llvm-mingw (https://github.com/mstorsjo/llvm-mingw) only what is used; all of it may be passed on
   recipe/     entries.txt, edits.txt, vu.txt (which bytes of the disc's files make up the vector-unit programs)
@@ -61,8 +61,8 @@ maps = ' '.join('"-ffile-prefix-map=%s=%s"' % pair for pair in ((ENGINE, 'engine
 run(['cmake', '-S', ENGINE, '-B', BUILD, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=%s/bin/clang.exe' % llvm, '-DCMAKE_CXX_COMPILER=' + CLANG, '-DCMAKE_CXX_FLAGS=' + maps,
      '-DPS2_GENERATED=%s/generated/dw3xl' % ENGINE, '-DPS2_WGPU_DIR=%s/tools/wgpu' % PROJ, '-DPS2_WGPU_SHARED=ON', '-DSDL2_DIR=%s/tools/SDL2-2.32.10/cmake' % PROJ])
 hosts = re.findall(r'^(CMakeFiles/ps2run\.dir/host[^:]*\.obj):', run(['ninja', '-C', BUILD, '-t', 'targets', 'all']), re.M)
-run(['ninja', '-C', BUILD, '-j', jobs, 'libps2runtime.a', 'eerecomp.exe', 'vurecomp.exe', *hosts])
-for name in ('eerecomp.exe', 'vurecomp.exe'):
+run(['ninja', '-C', BUILD, '-j', jobs, 'libps2runtime.a', 'eerecomp.exe', 'vurecomp.exe', 'ioprecomp.exe', *hosts])
+for name in ('eerecomp.exe', 'vurecomp.exe', 'ioprecomp.exe'):
     copy(BUILD + '/' + name, 'bin/' + name)
 copy(BUILD + '/libps2runtime.a', 'engine/libps2runtime.a')
 for path in hosts:
@@ -70,7 +70,7 @@ for path in hosts:
 
 # the headers translated code includes, asked of the compiler for one file of each kind
 found = set()
-for name in ('table.cpp', 'unit_0000.cpp', 'vu0_table.cpp', 'vu0_000.cpp', 'vu1_table.cpp', 'vu1_000.cpp', 'm_005D3800_oped_unit_0000.cpp'):
+for name in ('table.cpp', 'unit_0000.cpp', 'vu0_table.cpp', 'vu0_000.cpp', 'vu1_table.cpp', 'vu1_000.cpp', 'iop_table.cpp', 'm_005D3800_oped_unit_0000.cpp'):
     path = ENGINE + '/generated/dw3xl/' + name
     if os.path.exists(path):
         text = run([CLANG, *FLAGS, '-I' + ENGINE + '/generated/dw3xl', '-I' + ENGINE + '/runtime/include', '-M', path])

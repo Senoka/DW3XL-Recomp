@@ -31,6 +31,9 @@ if(NOT EMSCRIPTEN)
     add_executable(vurecomp recomp/vurecomp.cpp)
     target_include_directories(vurecomp PRIVATE runtime/include)
     target_compile_options(vurecomp PRIVATE -Wall -Wextra)
+    add_executable(ioprecomp recomp/ioprecomp.cpp)
+    target_include_directories(ioprecomp PRIVATE runtime/include)
+    target_compile_options(ioprecomp PRIVATE -Wall -Wextra)
 endif()
 
 add_library(ps2runtime STATIC

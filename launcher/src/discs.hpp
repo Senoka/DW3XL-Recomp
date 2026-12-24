@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@ struct Disc {
     std::string problem;                // a sentence for the player
     std::vector<std::uint8_t> program;  // Xtreme Legends' program, as it is on the disc
     std::vector<std::uint8_t> overlays;  // and LINKOVL.BNS, the parts of it that are loaded one at a time
+    std::map<std::string, std::vector<std::uint8_t>> modules;  // the programs of its I/O processor (MODULES\*.IRX), by name
 };
 
 // Reads the image's list of files and, for Xtreme Legends, its program. `wanted`: the SHA-256 the

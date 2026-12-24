@@ -44,12 +44,10 @@ std::wstring lower(std::wstring s) {
     return s;
 }
 
-// The files in the disc's first folder. Empty when it is no disc image.
-std::map<std::string, Entry> root_files(ps2::Image &image) {
+// What is in a folder of the disc: its files, or the folders in it.
+std::map<std::string, Entry> listed(ps2::Image &image, const Entry &where, bool folders) {
     std::map<std::string, Entry> files;
-    std::uint8_t volume[kSector];
-    if (image.read(16ull * kSector, volume, kSector) < kSector || std::memcmp(volume, "\x01" "CD001", 6) != 0) return files;
-    const std::uint32_t at = u32(volume + 158), size = u32(volume + 166);
+    const std::uint32_t at = where.sector, size = where.size;
     if (!size || size > (4u << 20)) return files;
     std::vector<std::uint8_t> folder(size);
     if (image.read(static_cast<std::uint64_t>(at) * kSector, folder.data(), size) < size) return files;
@@ -61,7 +59,7 @@ std::map<std::string, Entry> root_files(ps2::Image &image) {
         }
         if (length < 34 || i + length > size) break;
         const std::size_t name_length = folder[i + 32];
-        if (!(folder[i + 25] & 2) && name_length > 1 && 33 + name_length <= length) {
+        if (((folder[i + 25] & 2) != 0) == folders && name_length > 1 && 33 + name_length <= length) {
             std::string name(reinterpret_cast<const char *>(&folder[i + 33]), name_length);
             files[upper(name.substr(0, name.find(';')))] = {u32(&folder[i + 2]), u32(&folder[i + 10])};
         }
@@ -70,10 +68,37 @@ std::map<std::string, Entry> root_files(ps2::Image &image) {
     return files;
 }
 
+// The disc's first folder. Nothing in it when it is no disc image.
+Entry root_of(ps2::Image &image) {
+    std::uint8_t volume[kSector];
+    if (image.read(16ull * kSector, volume, kSector) < kSector || std::memcmp(volume, "\x01" "CD001", 6) != 0) return {0, 0};
+    return {u32(volume + 158), u32(volume + 166)};
+}
+
 std::vector<std::uint8_t> file_bytes(ps2::Image &image, const Entry &entry) {
     std::vector<std::uint8_t> data(entry.size);
     data.resize(image.read(static_cast<std::uint64_t>(entry.sector) * kSector, data.data(), data.size()));
     return data;
+}
+
+// MODULES\*.IRX and those in the folders under it: name (KOEISND, KOEISND_2, ...) -> file.
+std::map<std::string, std::vector<std::uint8_t>> modules_of(ps2::Image &image, const Entry &root) {
+    std::map<std::string, std::vector<std::uint8_t>> modules;
+    const auto top = listed(image, root, true);
+    const auto it = top.find("MODULES");
+    if (it == top.end()) return modules;
+    std::vector<Entry> folders{it->second};
+    for (const auto &[name, entry] : listed(image, it->second, true)) folders.push_back(entry);
+    for (const Entry &folder : folders)
+        for (const auto &[name, entry] : listed(image, folder, false)) {
+            if (name.size() < 5 || name.substr(name.size() - 4) != ".IRX" || entry.size > (1u << 20)) continue;
+            std::string id;
+            for (const char c : name.substr(0, name.size() - 4)) id += (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : '_';
+            std::string own = id;
+            for (int n = 2; modules.count(own); ++n) own = id + "_" + std::to_string(n);
+            modules[own] = file_bytes(image, entry);
+        }
+    return modules;
 }
 
 // The disc's serial, "SLES-51234", from the program its SYSTEM.CNF starts.
@@ -129,7 +154,8 @@ Disc read(const fs::path &path, const std::string &wanted) {
     }
     auto image = ps2::Image::open(path, disc.problem);
     if (!image) return disc;
-    const auto files = root_files(*image);
+    const Entry root = root_of(*image);
+    const auto files = listed(*image, root, false);
     if (files.empty()) {
         disc.problem = "This file is not a PlayStation 2 disc image.";
         return disc;
@@ -172,6 +198,7 @@ Disc read(const fs::path &path, const std::string &wanted) {
         disc.overlays.clear();
         return disc;
     }
+    disc.modules = modules_of(*image, root);
     disc.kind = has_dw3 && data->second.size == kDw3Data ? Kind::Both : Kind::Xl;
     return disc;
 }

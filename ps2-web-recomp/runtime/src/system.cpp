@@ -596,6 +596,7 @@ int run() {
     kernel::dump();
     dump_preempts();
     iop::dump();
+    vu::dump();
     sif::dump();
     if (const char *peek = std::getenv("PS2_PEEK")) {
         std::uint32_t at = 0, len = 0;

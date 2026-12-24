@@ -38,5 +38,6 @@ void set_tops(int unit, std::uint32_t top, std::uint32_t itop);
 void code_changed(int unit);
 Vu0Regs &regs(int unit);
 std::uint64_t interpreted_calls();
+void dump();   // how much was not translated ahead
 
 }

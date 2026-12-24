@@ -237,7 +237,7 @@ bool save_choices(const Places &places, const Choices &c) {
 std::string package_problem(const Places &places) {
     std::error_code error;
     std::vector<std::string> needed{"SDL2.dll", "wgpu_native.dll", "program_id.txt", "settings.default.ini"};
-    for (const char *name : {"make/id.txt", "make/bin/eerecomp.exe", "make/bin/vurecomp.exe", "make/engine/libps2runtime.a", "make/llvm/bin/clang++.exe", "make/llvm/bin/ld.lld.exe", "make/recipe/vu.txt"}) needed.push_back(name);
+    for (const char *name : {"make/id.txt", "make/bin/eerecomp.exe", "make/bin/vurecomp.exe", "make/bin/ioprecomp.exe", "make/engine/libps2runtime.a", "make/llvm/bin/clang++.exe", "make/llvm/bin/ld.lld.exe", "make/recipe/vu.txt"}) needed.push_back(name);
     for (const Program &s : kPrograms) needed.insert(needed.end(), {s.patches, s.list});
     for (const std::string &name : needed)
         if (!fs::exists(places.game / name, error)) return "This folder is not complete: game\\" + name + " is missing. Unpack the whole download again.";
@@ -300,7 +300,7 @@ std::string prepare(const Places &places, const discs::Disc &disc, const std::fu
         if (!store(file, made.data(), made.size())) return full;
     }
     if (const std::string problem = prepare_folders(places); !problem.empty()) return problem;
-    if (const std::string problem = maker::make(places, program, disc.overlays, versions, progress); !problem.empty()) return problem;
+    if (const std::string problem = maker::make(places, program, disc.overlays, disc.modules, versions, progress); !problem.empty()) return problem;
     if (!store(places.programs / L"ready.txt", trimmed(load_text(places.game / L"program_id.txt")) + "\r\n")) return full;
     progress(1.0, "Ready");
     return "";

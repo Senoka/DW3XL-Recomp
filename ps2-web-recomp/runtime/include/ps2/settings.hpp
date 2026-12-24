@@ -111,6 +111,7 @@ void note_program();
 // Loads the file if it exists (missing keys keep their defaults). Remembers the path for save().
 void load(const std::string &path);
 bool save();
+std::string file_path();   // empty: none was loaded
 const Values &get();
 void set(const Values &v);
 // Scale chosen at start-up, for the renderer (later changes apply after a restart).
