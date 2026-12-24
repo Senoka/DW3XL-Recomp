@@ -10,6 +10,10 @@ view distances, shadows and lighting, anti-aliasing and upscaling (NVIDIA DLSS 4
 It also has a mode the original never had: **Empires**. Choose a kingdom, hold council every season, recruit and drill, prepare tactics, and unite the
 land in battles with your own officers. It is on the main menu, and optional.
 
+> [!WARNING]
+> **Empires is a huge work in progress.** Expect bugs, rough edges, missing features and balance that is off. Big parts of it will still change, and a later
+> version may not be able to load today's campaigns. The rest of the game is finished.
+
 **You need your own copy.** Nothing of the game is in the download, no code and no data. The setup makes it from your disc images:
 
 - **Dynasty Warriors 3: Xtreme Legends**, USA, SLUS-20617, as an `.iso` or `.chd`

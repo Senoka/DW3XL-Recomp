@@ -70,8 +70,12 @@ file up to keep your progress. Empires campaigns are beside it: empires.sav, emp
 empires3.sav.
 
 
-EMPIRES
--------
+EMPIRES (A HUGE WORK IN PROGRESS)
+---------------------------------
+Expect bugs, rough edges, missing features and balance that is off. Big parts of it will
+still change, and a later version may not be able to load today's campaigns. The rest of
+the game is finished.
+
 A mode of its own, on the main menu. Choose a kingdom and unite the land: each season your
 officers bring you proposals (recruit, drill, fortify, prepare tactics and more), then you
 invade a neighbour or defend against one, in a real battle with your own officers and as
