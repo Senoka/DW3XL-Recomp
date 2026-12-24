@@ -676,8 +676,13 @@ std::atomic<int> g_ground_seen{0};
 bool wide_scene_now() { return g_ground_seen.load(std::memory_order_relaxed) > 0; }
 void watch_ground() {
     constexpr std::uint32_t kList = 0x70080000u, kMark = 0x5EEDF00Du;
+    // The pause menu draws no ground, but it opens out of a battle and closes into it: the picture keeps the battle's
+    // shape meanwhile (until 2026-12-24 it snapped to 4:3 half a second after Start). 1 from Start until the
+    // battle goes on; 0 in the battle, at the briefing and in the menus.
+    constexpr std::uint32_t kPaused = 0x002D0358u;
+    constexpr std::uint32_t kScene = 0x002D0580u;   // 2 in a battle, 1 at its briefing and paused, 0 in the main menu
     if (ld32(kList) != kMark) g_ground_seen.store(30, std::memory_order_relaxed);
-    else if (g_ground_seen.load(std::memory_order_relaxed) > 0) g_ground_seen.fetch_sub(1, std::memory_order_relaxed);
+    else if (g_ground_seen.load(std::memory_order_relaxed) > 0 && !(ld32(kPaused) == 1u && ld32(kScene))) g_ground_seen.fetch_sub(1, std::memory_order_relaxed);
     st32(kList, kMark);
     static bool was = false;
     static std::uint64_t vblanks = 0;
