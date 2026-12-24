@@ -1,0 +1,550 @@
+// Part of gpu.cpp: the effects of the second GRAPHICS page (fx.wgsl), put on the picture where
+// dw3_effects.cpp's marker is in the drawing: after the map, the people and the sparks, before the HUD.
+// The thread that draws turns the marker into a command of the frame's work (effects(), below); the
+// GPU thread carries it out (encode_fx): frame and z buffer out of the emulated memory into textures,
+// as for a hardware batch, the effects from texture to texture, and the frame back.
+//
+// Nothing here runs, and no graphics memory is taken, while every effect is off.
+
+std::vector<FxJob> g_fx_jobs;            // of the submit being built
+std::uint32_t g_fx_hw_seen = 0;          // hardware batches of it that belong to a view already closed
+
+// ---- What the GPU thread keeps
+
+enum FxPass { kFxPrep, kFxShadePass, kFxBlurX, kFxBlurY, kFxLight, kFxMotionPass, kFxBlurDown, kFxBlurDisc, kFxBlurMix, kFxGlowFirst, kFxGlowDown, kFxGlowUp, kFxGrade, kFxFinish, kFxPasses };
+constexpr const char *kFxEntries[kFxPasses] = {"prep", "shade", "blur_x", "blur_y", "light", "motion", "blur_down", "blur_disc", "blur_mix", "glow_first", "glow_down", "glow_up", "grade", "finish"};
+constexpr std::uint32_t kGlowLevels = 6;
+enum FxTexture { kTexDummy, kTexDummyDepth, kTexDummyOut16, kTexDummyOut8, kTexA, kTexB, kTexC, kTexD, kTexNormals, kTexShade, kTexShade2, kTexSoft, kTexSoft2, kTexPeople, kTexShadow, kTexGlow, kTexGlowUp = kTexGlow + kGlowLevels, kFxTextures = kTexGlowUp + kGlowLevels };
+struct FxTex {
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+    std::uint32_t w = 0, h = 0;
+};
+FxTex g_fx_tex[kFxTextures];
+WGPUShaderModule g_fx_module = nullptr;
+WGPUBindGroupLayout g_fx_layout = nullptr, g_fx_mesh_layout = nullptr;
+WGPUPipelineLayout g_fx_compute_layout = nullptr, g_fx_draw_layout = nullptr;
+WGPUComputePipeline g_fx_pipelines[kFxPasses] = {};
+WGPURenderPipeline g_fx_shadow = nullptr, g_fx_facing = nullptr;
+WGPUBuffer g_fx_params = nullptr;
+WGPUSampler g_fx_smooth = nullptr, g_fx_compare = nullptr;
+std::uint32_t g_fx_idle = 0;             // presents since an effect was last used
+std::atomic<int> g_fx_state{0};                      // 0 not tried, 1 ready, -1 not possible on this card
+
+// A texture of a size; made anew when that changes. The one before is let go first (graphics memory).
+WGPUTextureView fx_texture(int which, std::uint32_t w, std::uint32_t h, WGPUTextureFormat format, WGPUTextureUsage usage) {
+    FxTex &t = g_fx_tex[which];
+    if (t.view && t.w == w && t.h == h) return t.view;
+    if (t.view) wgpuTextureViewRelease(t.view);
+    if (t.texture) wgpuTextureRelease(t.texture);
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size = {w, h, 1};
+    td.format = format;
+    td.usage = usage;
+    t.texture = wgpuDeviceCreateTexture(g_device, &td);
+    t.view = wgpuTextureCreateView(t.texture, nullptr);
+    t.w = w;
+    t.h = h;
+    return t.view;
+}
+WGPUTextureView fx_float(int which, std::uint32_t w, std::uint32_t h) { return fx_texture(which, w, h, WGPUTextureFormat_RGBA16Float, WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding); }
+WGPUTextureView fx_bytes(int which, std::uint32_t w, std::uint32_t h) { return fx_texture(which, w, h, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding); }
+
+// The effects have been off for a while: their textures are given back.
+void fx_rest() {
+    if (g_fx_state != 1 || ++g_fx_idle != 300) return;
+    for (int i = kTexA; i < kFxTextures; ++i) {
+        FxTex &t = g_fx_tex[i];
+        if (t.view) wgpuTextureViewRelease(t.view);
+        if (t.texture) wgpuTextureRelease(t.texture);
+        t = {};
+    }
+}
+
+bool fx_ready() {
+    if (g_fx_state) return g_fx_state > 0;
+    g_fx_state = -1;
+    const std::uint32_t errors = g_errors;
+    const auto began = std::chrono::steady_clock::now();
+    WGPUBindGroupLayoutEntry e[11] = {};
+    for (std::uint32_t i = 0; i < 11; ++i) {
+        e[i] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+        e[i].binding = i;
+        e[i].visibility = WGPUShaderStage_Compute;
+        if (i >= 2 && i <= 6) e[i].texture.viewDimension = WGPUTextureViewDimension_2D;
+    }
+    e[0].visibility = WGPUShaderStage_Compute | WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    e[0].buffer.type = WGPUBufferBindingType_Uniform;
+    e[1].sampler.type = WGPUSamplerBindingType_Filtering;
+    e[2].texture.sampleType = e[3].texture.sampleType = e[4].texture.sampleType = e[10].texture.sampleType = WGPUTextureSampleType_Float;
+    e[5].texture.sampleType = e[6].texture.sampleType = WGPUTextureSampleType_Depth;
+    e[5].visibility = WGPUShaderStage_Compute | WGPUShaderStage_Fragment;
+    e[7].sampler.type = WGPUSamplerBindingType_Comparison;
+    e[8].storageTexture.access = e[9].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+    e[8].storageTexture.format = WGPUTextureFormat_RGBA16Float;
+    e[9].storageTexture.format = WGPUTextureFormat_RGBA8Unorm;
+    e[8].storageTexture.viewDimension = e[9].storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+    e[10].texture.viewDimension = WGPUTextureViewDimension_2D;
+    WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    ld.entryCount = 11;
+    ld.entries = e;
+    g_fx_layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
+    WGPUBindGroupLayoutEntry m[4] = {};
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        m[i] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+        m[i].binding = i;
+        m[i].visibility = WGPUShaderStage_Vertex;
+        m[i].buffer.type = i ? WGPUBufferBindingType_ReadOnlyStorage : WGPUBufferBindingType_Uniform;
+        m[i].buffer.hasDynamicOffset = i == 0;
+        m[i].buffer.minBindingSize = i ? 0 : kParamStride;
+    }
+    ld.entryCount = 4;
+    ld.entries = m;
+    g_fx_mesh_layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
+    const WGPUBindGroupLayout both[2] = {g_fx_layout, g_fx_mesh_layout};
+    WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pld.bindGroupLayoutCount = 1;
+    pld.bindGroupLayouts = both;
+    g_fx_compute_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+    pld.bindGroupLayoutCount = 2;
+    g_fx_draw_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+
+    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+    source.code = view(kFxShader);
+    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    md.nextInChain = &source.chain;
+    g_fx_module = wgpuDeviceCreateShaderModule(g_device, &md);
+    if (!g_fx_module) return false;
+    for (int i = 0; i < kFxPasses; ++i) {
+        WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+        cd.layout = g_fx_compute_layout;
+        cd.compute.module = g_fx_module;
+        cd.compute.entryPoint = view(kFxEntries[i]);
+        if (!(g_fx_pipelines[i] = wgpuDeviceCreateComputePipeline(g_device, &cd))) return false;
+    }
+    WGPUDepthStencilState depth = WGPU_DEPTH_STENCIL_STATE_INIT;
+    depth.format = WGPUTextureFormat_Depth32Float;
+    depth.depthWriteEnabled = WGPUOptionalBool_True;
+    depth.depthCompare = WGPUCompareFunction_Less;
+    WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    rd.layout = g_fx_draw_layout;
+    rd.vertex.module = g_fx_module;
+    rd.vertex.entryPoint = view("vs_shadow");
+    rd.depthStencil = &depth;
+    g_fx_shadow = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+    color.format = WGPUTextureFormat_RGB10A2Unorm;
+    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+    fragment.module = g_fx_module;
+    fragment.entryPoint = view("fs_facing");
+    fragment.targetCount = 1;
+    fragment.targets = &color;
+    rd.vertex.entryPoint = view("vs_facing");
+    rd.depthStencil = nullptr;
+    rd.fragment = &fragment;
+    g_fx_facing = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+
+    WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
+    sd.addressModeU = sd.addressModeV = sd.addressModeW = WGPUAddressMode_ClampToEdge;
+    sd.magFilter = sd.minFilter = WGPUFilterMode_Linear;
+    g_fx_smooth = wgpuDeviceCreateSampler(g_device, &sd);
+    sd.compare = WGPUCompareFunction_LessEqual;
+    g_fx_compare = wgpuDeviceCreateSampler(g_device, &sd);
+    g_fx_params = make_buffer(kFxSlots * kFxSlotBytes, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    fx_texture(kTexDummy, 1, 1, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_TextureBinding);
+    fx_texture(kTexDummyDepth, 1, 1, WGPUTextureFormat_Depth32Float, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment);
+    fx_float(kTexDummyOut16, 1, 1);
+    fx_bytes(kTexDummyOut8, 1, 1);
+    if (!g_fx_shadow || !g_fx_facing || !g_fx_params || g_errors != errors) {
+        std::fprintf(stderr, "[gpu] effects: not possible on this graphics card\n");
+        return false;
+    }
+    g_fx_state = 1;
+    std::fprintf(stderr, "[gpu] effects made ready in %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+    return true;
+}
+
+// ---- Carrying it out
+
+struct FxBind {
+    WGPUTextureView t0 = nullptr, t1 = nullptr, t2 = nullptr, shadow = nullptr, people = nullptr, out16 = nullptr, out8 = nullptr;
+};
+
+WGPUBindGroup fx_group(std::uint32_t slot, const FxBind &b, bool depth = true) {
+    const auto or_dummy = [](WGPUTextureView v, int which) { return v ? v : g_fx_tex[which].view; };
+    WGPUBindGroupEntry e[11] = {};
+    for (std::uint32_t i = 0; i < 11; ++i) {
+        e[i] = WGPU_BIND_GROUP_ENTRY_INIT;
+        e[i].binding = i;
+    }
+    e[0].buffer = g_fx_params;
+    e[0].offset = slot * kFxSlotBytes;
+    e[0].size = kFxWords * 16;
+    e[1].sampler = g_fx_smooth;
+    e[2].textureView = or_dummy(b.t0, kTexDummy);
+    e[3].textureView = or_dummy(b.t1, kTexDummy);
+    e[4].textureView = or_dummy(b.t2, kTexDummy);
+    e[5].textureView = depth ? g_hw_depth_view : g_fx_tex[kTexDummyDepth].view;
+    e[6].textureView = or_dummy(b.shadow, kTexDummyDepth);
+    e[7].sampler = g_fx_compare;
+    e[8].textureView = or_dummy(b.out16, kTexDummyOut16);
+    e[9].textureView = or_dummy(b.out8, kTexDummyOut8);
+    e[10].textureView = or_dummy(b.people, kTexDummy);
+    WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    d.layout = g_fx_layout;
+    d.entryCount = 11;
+    d.entries = e;
+    return wgpuDeviceCreateBindGroup(g_device, &d);
+}
+
+// The view's soldiers into a pass that is under way: `cascades` copies of each, or (0) one.
+void fx_people(WGPURenderPassEncoder pass, const std::vector<HwJob> &jobs, const FxJob &f, WGPUBindGroup mesh, bool shadow) {
+    const std::uint32_t copies = shadow ? static_cast<std::uint32_t>(f.v[22][0]) : 1;
+    for (std::uint32_t c = 0; c < copies; ++c) {
+        if (shadow) wgpuRenderPassEncoderSetViewport(pass, static_cast<float>(c * f.shadow_size), 0.0f, static_cast<float>(f.shadow_size), static_cast<float>(f.shadow_size), 0.0f, 1.0f);
+        for (std::uint32_t i = f.hw_from; i < f.hw_to && i < jobs.size(); ++i) {
+            const HwJob &h = jobs[i];
+            if (h.width != f.width) continue;  // (drawn to somewhere else)
+            const std::uint32_t offset = h.param * kParamStride;
+            wgpuRenderPassEncoderSetBindGroup(pass, 1, mesh, 1, &offset);
+            for (std::size_t k = 0; k < h.draws.size();) {
+                const std::uint32_t first = h.draws[k].first;
+                std::uint32_t end = first + h.draws[k].count;
+                const bool skinned = h.draws[k].skinned;
+                for (++k; k < h.draws.size() && h.draws[k].skinned == skinned && h.draws[k].first == end; ++k) end += h.draws[k].count;
+                if (skinned || shadow) wgpuRenderPassEncoderDraw(pass, (end - first) * 3, 1, first * 3 + (skinned ? kSkinBase : 0), c);
+            }
+        }
+    }
+}
+
+// Returns the compute pass the last of it is in, as encode_hw() does.
+WGPUComputePassEncoder encode_fx(WGPUCommandEncoder enc, const Job &job, FxJob &f, std::uint32_t index, int stamp = -1) {
+    g_fx_idle = 0;
+    hw_targets(f.width, f.height);
+    hw_group();
+    const auto &on = f.on;
+    const std::uint32_t W = g_hw_width, H = g_hw_height, slot = index % kFxSlots;
+    f.v[8][0] = static_cast<float>(W), f.v[8][1] = static_cast<float>(H), f.v[8][2] = 1.0f / static_cast<float>(W), f.v[8][3] = 1.0f / static_cast<float>(H);
+    wgpuQueueWriteBuffer(g_queue, g_fx_params, slot * kFxSlotBytes, f.v, sizeof f.v);
+
+    WGPUPassTimestampWrites begin = WGPU_PASS_TIMESTAMP_WRITES_INIT, end = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+    begin.querySet = end.querySet = g_profile_queries;
+    if (stamp >= 0) begin.beginningOfPassWriteIndex = static_cast<std::uint32_t>(stamp), end.endOfPassWriteIndex = static_cast<std::uint32_t>(stamp) + 1;
+    const std::uint32_t offset = f.param * kParamStride;
+    {
+        WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+        color.view = g_hw_color_view;
+        color.loadOp = WGPULoadOp_Clear;
+        color.storeOp = WGPUStoreOp_Store;
+        WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+        depth.view = g_hw_depth_view;
+        depth.depthLoadOp = WGPULoadOp_Clear;
+        depth.depthStoreOp = WGPUStoreOp_Store;
+        depth.depthClearValue = 0.0f;
+        WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+        rd.colorAttachmentCount = 1;
+        rd.colorAttachments = &color;
+        rd.depthStencilAttachment = &depth;
+        if (stamp >= 0) rd.timestampWrites = &begin;
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+        wgpuRenderPassEncoderSetViewport(pass, 0.0f, 0.0f, static_cast<float>(f.width), static_cast<float>(f.height), 0.0f, 1.0f);
+        wgpuRenderPassEncoderSetScissorRect(pass, f.x, f.y, f.w, f.h);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, g_hw_group, 1, &offset);
+        wgpuRenderPassEncoderSetPipeline(pass, g_hw_load);
+        wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+    }
+
+    std::vector<WGPUBindGroup> groups;
+    const auto group = [&](const FxBind &b, bool depth = true) {
+        groups.push_back(fx_group(slot, b, depth));
+        return groups.back();
+    };
+    const bool shadows = on[ps2::settings::kFxShadows] != 0 && f.shadow_size, lighting = on[ps2::settings::kFxLighting] != 0;
+    WGPUTextureView shadow_view = nullptr, people_view = nullptr;
+    if (shadows || lighting) {
+        WGPUBuffer buffers[4] = {g_params, g_data, g_skinned, g_normals};
+        WGPUBindGroupEntry e[4] = {};
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            e[i] = WGPU_BIND_GROUP_ENTRY_INIT;
+            e[i].binding = i;
+            e[i].buffer = buffers[i];
+            e[i].size = i ? WGPU_WHOLE_SIZE : kParamStride;
+        }
+        WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+        d.layout = g_fx_mesh_layout;
+        d.entryCount = 4;
+        d.entries = e;
+        WGPUBindGroup mesh = wgpuDeviceCreateBindGroup(g_device, &d);
+        groups.push_back(mesh);
+        if (shadows) {
+            shadow_view = fx_texture(kTexShadow, f.shadow_size * static_cast<std::uint32_t>(f.v[22][0]), f.shadow_size, WGPUTextureFormat_Depth32Float, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding);
+            WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+            depth.view = shadow_view;
+            depth.depthLoadOp = WGPULoadOp_Clear;
+            depth.depthStoreOp = WGPUStoreOp_Store;
+            depth.depthClearValue = 1.0f;
+            WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+            rd.depthStencilAttachment = &depth;
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+            wgpuRenderPassEncoderSetPipeline(pass, g_fx_shadow);
+            wgpuRenderPassEncoderSetBindGroup(pass, 0, group({}, false), 0, nullptr);
+            fx_people(pass, job.hw, f, mesh, true);
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
+        }
+        people_view = fx_texture(kTexPeople, W, H, WGPUTextureFormat_RGB10A2Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding);
+        WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+        color.view = people_view;
+        color.loadOp = WGPULoadOp_Clear;
+        color.storeOp = WGPUStoreOp_Store;
+        WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+        rd.colorAttachmentCount = 1;
+        rd.colorAttachments = &color;
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+        wgpuRenderPassEncoderSetPipeline(pass, g_fx_facing);
+        wgpuRenderPassEncoderSetScissorRect(pass, f.x, f.y, f.w, f.h);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, group({}), 0, nullptr);
+        for (std::uint32_t i = f.hw_from; i < f.hw_to && i < job.hw.size(); ++i) {
+            if (job.hw[i].width != f.width) continue;
+            // (each batch has a height of its own, which its places are worked out for)
+            FxJob one = f;
+            one.hw_from = i, one.hw_to = i + 1;
+            wgpuRenderPassEncoderSetViewport(pass, 0.0f, 0.0f, static_cast<float>(job.hw[i].width), static_cast<float>(job.hw[i].height), 0.0f, 1.0f);
+            fx_people(pass, job.hw, one, mesh, false);
+        }
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+    }
+
+    WGPUComputePassDescriptor cd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+    if (stamp >= 0) cd.timestampWrites = &end;
+    WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
+    const std::uint32_t right = f.x + f.w, bottom = f.y + f.h;
+    // Only the part of a texture the view is in; `dx`, `dy`: how many times smaller than the picture it is.
+    const auto run = [&](FxPass p, const FxBind &b, std::uint32_t dx = 1, std::uint32_t dy = 1) {
+        wgpuComputePassEncoderSetPipeline(pass, g_fx_pipelines[p]);
+        wgpuComputePassEncoderSetBindGroup(pass, 0, group(b), 0, nullptr);
+        wgpuComputePassEncoderDispatchWorkgroups(pass, (right / dx + 8) / 8, (bottom / dy + 8) / 8, 1);
+    };
+    WGPUTextureView now = g_hw_color_view;
+    int spare = kTexA;
+    const auto next = [&] {
+        const WGPUTextureView v = fx_float(spare, W, H);
+        spare = spare == kTexA ? kTexB : kTexA;
+        return v;
+    };
+    const bool shade = on[ps2::settings::kFxShade] != 0;
+    WGPUTextureView shade_view = nullptr, normals_view = nullptr;
+    if (shade || shadows || lighting) run(kFxPrep, {.out16 = normals_view = fx_float(kTexNormals, W / 2, H / 2)}, 2, 2);
+    if (shade) {
+        const WGPUTextureView a = fx_float(kTexShade, W / 2, H / 2), b = fx_float(kTexShade2, W / 2, H / 2);
+        run(kFxShadePass, {.t1 = normals_view, .out16 = a}, 2, 2);
+        run(kFxBlurX, {.t0 = a, .t1 = normals_view, .out16 = b}, 2, 2);
+        run(kFxBlurY, {.t0 = b, .t1 = normals_view, .out16 = a}, 2, 2);
+        shade_view = a;
+    }
+    if (shade || shadows || lighting || on[ps2::settings::kFxHaze]) {
+        const WGPUTextureView to = next();
+        run(kFxLight, {.t0 = now, .t1 = shade_view, .t2 = normals_view, .shadow = shadow_view, .people = people_view, .out16 = to});
+        now = to;
+    }
+    if (f.v[26][0] > 0.0f) {
+        const WGPUTextureView to = next();
+        run(kFxMotionPass, {.t0 = now, .out16 = to});
+        now = to;
+    }
+    if (on[ps2::settings::kFxDepthBlur]) {
+        const WGPUTextureView a = fx_float(kTexSoft, W / 2, H / 2), b = fx_float(kTexSoft2, W / 2, H / 2), to = next();
+        run(kFxBlurDown, {.t0 = now, .out16 = a}, 2, 2);
+        run(kFxBlurDisc, {.t0 = a, .out16 = b}, 2, 2);
+        run(kFxBlurMix, {.t0 = now, .t1 = b, .out16 = to});
+        now = to;
+    }
+    WGPUTextureView glow = nullptr;
+    if (on[ps2::settings::kFxBloom]) {
+        // A quarter of the width and half the height to begin with: a sample is twice as high as wide.
+        WGPUTextureView level[kGlowLevels];
+        std::uint32_t w = W / 4, h = H / 2, n = 0, dx = 4, dy = 2;
+        for (; n < kGlowLevels && w >= 8 && h >= 8; ++n, w /= 2, h /= 2, dx *= 2, dy *= 2) {
+            level[n] = fx_float(kTexGlow + static_cast<int>(n), w, h);
+            run(n ? kFxGlowDown : kFxGlowFirst, {.t0 = n ? level[n - 1] : now, .out16 = level[n]}, dx, dy);
+        }
+        glow = n ? level[n - 1] : nullptr;
+        for (std::uint32_t i = n; i-- > 1;) {
+            dx = 4u << (i - 1), dy = 2u << (i - 1);
+            const WGPUTextureView to = fx_float(kTexGlowUp + static_cast<int>(i) - 1, g_fx_tex[kTexGlow + i - 1].w, g_fx_tex[kTexGlow + i - 1].h);
+            run(kFxGlowUp, {.t0 = glow, .t1 = level[i - 1], .out16 = to}, dx, dy);
+            glow = to;
+        }
+    }
+    WGPUTextureView done = fx_bytes(kTexC, W, H);
+    run(kFxGrade, {.t0 = now, .t1 = glow, .out8 = done});
+    if (on[ps2::settings::kFxEdges] || on[ps2::settings::kFxSharpen] || on[ps2::settings::kFxGrain]) {
+        const WGPUTextureView to = fx_bytes(kTexD, W, H);
+        run(kFxFinish, {.t0 = done, .out8 = to});
+        done = to;
+    }
+
+    WGPUBindGroupEntry e[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    e[0].binding = 0;
+    e[0].textureView = done;
+    e[1].binding = 1;
+    e[1].textureView = g_hw_depth_view;
+    WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    d.layout = g_hw_store_layout;
+    d.entryCount = 2;
+    d.entries = e;
+    groups.push_back(wgpuDeviceCreateBindGroup(g_device, &d));
+    wgpuComputePassEncoderSetPipeline(pass, g_hw_store);
+    wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &offset);
+    wgpuComputePassEncoderSetBindGroup(pass, 1, groups.back(), 0, nullptr);
+    wgpuComputePassEncoderDispatchWorkgroups(pass, (f.w + 7) / 8, (f.h + 7) / 8, 1);
+    for (WGPUBindGroup g : groups) wgpuBindGroupRelease(g);
+    return pass;
+}
+
+// ---- Making the command (the thread that draws)
+
+bool fx_invert(const double m[16], double out[16]) {
+    double a[4][8];
+    for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 8; ++k) a[i][k] = k < 4 ? m[i * 4 + k] : k - 4 == i;
+    for (int c = 0; c < 4; ++c) {
+        int best = c;
+        for (int i = c + 1; i < 4; ++i)
+            if (std::fabs(a[i][c]) > std::fabs(a[best][c])) best = i;
+        if (!(std::fabs(a[best][c]) > 1e-12)) return false;
+        std::swap(a[c], a[best]);
+        const double by = 1.0 / a[c][c];
+        for (double &x : a[c]) x *= by;
+        for (int i = 0; i < 4; ++i) {
+            if (i == c) continue;
+            const double k = a[i][c];
+            for (int j = 0; j < 8; ++j) a[i][j] -= k * a[c][j];
+        }
+    }
+    for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 4; ++k) out[i * 4 + k] = a[i][k + 4];
+    return true;
+}
+
+struct FxVec {
+    double x, y, z;
+};
+double dot(const FxVec &a, const FxVec &b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+FxVec cross(const FxVec &a, const FxVec &b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+FxVec unit(const FxVec &a) {
+    const double n = std::sqrt(dot(a, a));
+    return n > 1e-9 ? FxVec{a.x / n, a.y / n, a.z / n} : FxVec{0, 1, 0};
+}
+
+// Whether people are to cast shadows of their own: then the round ones of the game are left out.
+bool fx_shadows_on() {
+    static const bool off = [] { const char *e = std::getenv("PS2_FX"); return e && e[0] == '0'; }();
+    return !off && g_hw_on && ps2::settings::get().effects[ps2::settings::kFxShadows] != 0;
+}
+
+// `words`: the marker's (dw3_effects.cpp). False: the picture stays as it is.
+bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &set) {
+    namespace S = ps2::settings;
+    const S::Effects &on = f.on = set.effects;
+    const auto real = [&](int i) { float x; std::memcpy(&x, words + i, 4); return static_cast<double>(x); };
+    const auto put = [&](int at, double a, double b, double c, double d) { f.v[at][0] = static_cast<float>(a), f.v[at][1] = static_cast<float>(b), f.v[at][2] = static_cast<float>(c), f.v[at][3] = static_cast<float>(d); };
+    double m[16], inverse[16];
+    for (int i = 0; i < 16; ++i) {
+        m[i] = real(i);
+        if (!std::isfinite(m[i])) return false;
+    }
+    const FxVec toward{m[3], m[7], m[11]};
+    const double length = std::sqrt(dot(toward, toward));
+    if (length < 1e-6 || !fx_invert(m, inverse)) return false;
+    const FxVec forward = unit(toward);
+    // z = A + B / w on the screen; the camera is where x, y and w are all nothing.
+    const double A = (m[2] * m[3] + m[6] * m[7] + m[10] * m[11]) / (length * length), B = m[14] - A * m[15];
+    if (!(B > 1.0) || A > 2.0) return false;
+    const FxVec eye{inverse[8] * B, inverse[9] * B, inverse[10] * B};
+    for (int i = 0; i < 4; ++i) put(i, inverse[i * 4], inverse[i * 4 + 1], inverse[i * 4 + 2], inverse[i * 4 + 3]);
+
+    static double before[4][16];
+    static FxVec eye_before[4], forward_before[4];
+    static std::uint32_t frame_before[4] = {};
+    const std::uint32_t view_index = words[19] & 3u, frame = words[24];
+    const FxVec step{eye.x - eye_before[view_index].x, eye.y - eye_before[view_index].y, eye.z - eye_before[view_index].z};
+    // (a cut to another place is no movement)
+    const bool moved_on = frame_before[view_index] && frame - frame_before[view_index] <= 4 && dot(step, step) < 300.0 * 300.0 && dot(forward, forward_before[view_index]) > 0.9;
+    for (int i = 0; i < 4; ++i) {
+        const double *from = moved_on ? before[view_index] : m;
+        put(4 + i, from[i * 4], from[i * 4 + 1], from[i * 4 + 2], from[i * 4 + 3]);
+    }
+    std::memcpy(before[view_index], m, sizeof m);
+    eye_before[view_index] = eye, forward_before[view_index] = forward, frame_before[view_index] = frame;
+
+    f.v[10][0] = static_cast<float>(A), f.v[10][1] = static_cast<float>(B), f.v[10][2] = static_cast<float>(length);
+    put(11, eye.x, eye.y, eye.z, 0);
+    const bool known = words[23] != 0;
+    const FxVec man = known ? FxVec{real(20), real(21), real(22)} : FxVec{eye.x + forward.x * 600, eye.y + forward.y * 600 + 120, eye.z + forward.z * 600};
+    const FxVec to_man{man.x - eye.x, man.y - eye.y, man.z - eye.z};
+    const double man_w = std::clamp(dot(to_man, forward), 200.0, 2500.0) * length;
+    put(30, forward.x, forward.y, forward.z, set.widescreen ? 640.0 / 224.0 / (16.0 / 9.0) : 640.0 / 224.0 / (4.0 / 3.0));
+    put(31, man.x, man.y, man.z, known);
+    // Pixels a unit across and down at w = 1.
+    const auto across = [&](int column) {
+        FxVec c{m[column], m[4 + column], m[8 + column]};
+        const double k = dot(c, forward);
+        c = {c.x - k * forward.x, c.y - k * forward.y, c.z - k * forward.z};
+        return std::sqrt(dot(c, c));
+    };
+    const double px = across(0), py = across(1);
+    put(33, px, py, 0, 0);
+
+    // The light: the game's own main light, and how much of what falls on a person is its.
+    FxVec way = unit({-real(16), -real(17), -real(18)});
+    const double main[3] = {real(25), real(26), real(27)}, ambient[3] = {real(28), real(29), real(30)};
+    if (!(way.y > 0.2) || !std::isfinite(way.x + way.z)) way = unit({0.35, 1.0, 0.25});
+    const FxVec flat = std::hypot(way.x, way.z) > 0.05 ? unit({way.x, 0, way.z}) : unit({0.7, 0, 0.5});
+    if (const int low = on[S::kFxSun]) {
+        const double y = low == 1 ? 0.72 : 0.50, side = std::sqrt(1 - y * y);
+        if (way.y > y) way = {flat.x * side, y, flat.z * side};
+    }
+    const double lit = std::max({main[0], main[1], main[2], 1.0}), sum = main[0] + main[1] + main[2], rest = ambient[0] + ambient[1] + ambient[2];
+    const double strength = std::isfinite(sum + rest) && sum + rest > 1 ? std::clamp(sum / (sum + rest), 0.30, 0.62) : 0.5;
+    const int shadows = g_hw_on ? on[S::kFxShadows] : 0;
+    put(12, way.x, way.y, way.z, shadows ? strength : 0.0);
+    put(34, on[S::kFxLighting], std::isfinite(lit) ? main[0] / lit : 1, std::isfinite(lit) ? main[1] / lit : 1, std::isfinite(lit) ? main[2] / lit : 1);
+
+    // Shadow maps: each covers the view up to its reach, the first the finest.
+    static constexpr struct { std::uint32_t size, count; double reach[3]; double soft; int taps; } kSteps[5] = {
+        {0, 0, {}, 0, 0}, {1024, 2, {650, 2600, 0}, 3.0, 4}, {2048, 2, {800, 3600, 0}, 5.0, 8}, {2048, 3, {550, 1700, 5200}, 6.0, 12}, {2720, 3, {550, 1800, 6500}, 6.0, 20}};
+    const auto &shape = kSteps[std::min(shadows, 4)];
+    f.shadow_size = shape.size;
+    const double tan_x = 320.0 * length / px, tan_y = 112.0 * length / py, t2 = tan_x * tan_x + tan_y * tan_y;
+    const FxVec right = unit(cross({0, 0, 1}, way)), up = cross(way, right);
+    for (std::uint32_t c = 0; c < shape.count; ++c) {
+        const double reach = shape.reach[c], ahead = t2 < 1 ? reach * (1 + t2) / 2 : reach, r = t2 < 1 ? ahead : reach * std::sqrt(t2), texel = 2 * r / shape.size, deep = r + 1200;
+        const FxVec at{eye.x + forward.x * ahead, eye.y + forward.y * ahead, eye.z + forward.z * ahead};
+        // Whole steps of the map only, or the shadows' edges would swim as the camera moves.
+        const double cx = std::floor(dot(right, at) / texel) * texel, cy = std::floor(dot(up, at) / texel) * texel, cz = dot(way, at);
+        put(13 + c * 3, right.x / r, right.y / r, right.z / r, -cx / r);
+        put(14 + c * 3, up.x / r, up.y / r, up.z / r, -cy / r);
+        put(15 + c * 3, way.x / (2 * deep), way.y / (2 * deep), way.z / (2 * deep), 0.5 - cz / (2 * deep));
+        f.v[32][c] = static_cast<float>(2 * r);
+    }
+    put(22, shape.count, shape.size ? 1.0 / shape.size : 0, shape.soft, shape.taps);
+    static constexpr double kShade[4][3] = {{0, 0, 0}, {0.6, 45, 8}, {0.85, 60, 12}, {1.0, 80, 20}};
+    const auto &shade = kShade[on[S::kFxShade]];
+    put(23, shade[0], shade[1], shade[2], shape.count ? shape.reach[shape.count - 1] : 0);
+    static constexpr double kGlow[4][2] = {{0, 1}, {0.35, 0.72}, {0.60, 0.64}, {0.95, 0.55}};
+    put(24, kGlow[on[S::kFxBloom]][0], kGlow[on[S::kFxBloom]][1], 0, 0);
+    const int far = on[S::kFxDepthBlur];
+    put(25, man_w + (far == 2 ? 1000 : 2000) * length, (far == 2 ? 2800 : 5000) * length, far == 2 ? 0.0080 : 0.0038, man_w);
+    put(26, moved_on ? on[S::kFxMotion] * 0.45 : 0.0, on[S::kFxHaze] == 2 ? 0.00032 : on[S::kFxHaze] * 0.00012, 420, on[S::kFxSharpen] * 0.055);
+    static const bool show = std::getenv("PS2_FX_SHOW") != nullptr;  // (test aid: shadows, shade and lighting alone, grey where they do nothing)
+    put(28, on[S::kFxGrain] * 0.045, on[S::kFxColors], on[S::kFxEdges], show);
+    f.v[24][2] = static_cast<float>(1.0 / (1.0 + 0.16 * on[S::kFxBright]));
+    f.v[27][3] = static_cast<float>(on[S::kFxVignette] * 0.32);
+    f.v[9][3] = static_cast<float>(frame & 1023u);
+    return true;
+}

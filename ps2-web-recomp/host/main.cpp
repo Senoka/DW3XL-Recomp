@@ -1,0 +1,155 @@
+#include "ps2/settings.hpp"
+#include "watchdog.hpp"
+#include "ps2/system.hpp"
+
+#ifdef PS2_WINDOW
+#include "window.hpp"
+#include "settings_page.hpp"
+#endif
+#ifdef PS2_PROFILE
+#include "profile.hpp"
+#endif
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+void register_generated_code();
+void register_generated_vu();
+
+#ifdef _WIN32
+// On a laptop with both integrated and dedicated graphics, NVIDIA's and AMD's drivers run a program
+// on the dedicated GPU when it exports these (the adapter request asks for high performance too, but
+// the drivers' own choice of GPU for the process goes by these).
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
+namespace {
+
+int usage() {
+    std::fprintf(stderr,
+                 "usage: ps2run <elf> [--arg text]... [--frames n] [--run n] [--ntsc] [--misses file]\n"
+                 "              [--disc image.iso] [--original-disc image.iso] [--memcard card.ps2] [--pal | --ntsc]\n"
+                 "              [--trace-syscalls] [--trace-io] [--trace-threads]\n"
+                 "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
+                 "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
+                 "              [--save-state frame:file] [--load-state file] [--widescreen] [--patches file]\n");
+    return 2;
+}
+
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) return usage();
+    watchdog::prefer_performance();
+    std::vector<std::string> args{argv[1]};
+    [[maybe_unused]] bool window = false, fullscreen = false;
+    std::string load_path;
+    std::uint64_t run_frames = 0;
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--arg" && i + 1 < argc) args.push_back(argv[++i]);
+        else if (a == "--frames" && i + 1 < argc) ps2::g_options.max_frames = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--run" && i + 1 < argc) run_frames = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--ntsc" || a == "--pal") {
+            ps2::g_options.pal = a == "--pal";
+            ps2::g_options.rate_forced = true;
+        }
+        else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
+        else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
+        else if (a == "--widescreen") ps2::g_options.widescreen = true;
+        else if (a == "--patches" && i + 1 < argc) {
+            if (!ps2::load_patches(argv[++i])) return usage();
+        }
+        else if (a == "--trace-io") ps2::g_options.trace_io = true;
+        else if (a == "--trace-threads") ps2::g_options.trace_threads = true;
+        else if (a == "--disc" && i + 1 < argc) ps2::g_options.disc_path = argv[++i];
+        else if (a == "--original-disc" && i + 1 < argc) ps2::g_options.original_disc_path = argv[++i];
+        else if (a == "--memcard" && i + 1 < argc) ps2::g_options.memcard_path = argv[++i];
+        else if (a == "--trace-iop") ps2::g_options.trace_iop_modules = true;
+        else if (a == "--trace-iop-hle") ps2::g_options.trace_iop_hle = true;
+        else if (a == "--frames-dir" && i + 1 < argc) ps2::g_options.frames_dir = argv[++i];
+        else if (a == "--press" && i + 1 < argc) {
+            ps2::Press press;
+            if (!ps2::parse_press(argv[++i], press)) return usage();
+            ps2::g_options.presses.push_back(press);
+        }
+        else if (a == "--axis" && i + 1 < argc) {
+            ps2::AxisPress press;
+            if (!ps2::parse_axis(argv[++i], press)) return usage();
+            ps2::g_options.axis_presses.push_back(press);
+        }
+#ifdef PS2_WINDOW
+        else if (a == "--window") window = true;
+        else if (a == "--fullscreen") window = fullscreen = true;
+#endif
+        else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        else if (a == "--save-state" && i + 1 < argc) {
+            const std::string spec = argv[++i];
+            const auto colon = spec.find(':');
+            if (colon == std::string::npos) return usage();
+            ps2::g_options.save_state_frame = std::strtoull(spec.substr(0, colon).c_str(), nullptr, 10);
+            ps2::g_options.save_state_path = spec.substr(colon + 1);
+        }
+        else if (a == "--load-state" && i + 1 < argc) load_path = argv[++i];
+        else if (a == "--settings" && i + 1 < argc) ps2::settings::load(argv[++i]);
+        else if (a == "--log-dir" && i + 1 < argc) watchdog::start(argv[++i]);
+        else return usage();
+    }
+    // The 16:9 setting (settings.ini widescreen=1) shapes the window and the final scaling like --widescreen.
+    if (ps2::settings::widescreen()) ps2::g_options.widescreen = true;
+
+#ifdef PS2_WINDOW
+    if (window && !open_window(fullscreen)) return 1;
+    // PS2_PAGE_KEYS="frame:KEY,...": presses settings-page keys at those frames (scripted screenshots).
+    if (const char *spec = std::getenv("PS2_PAGE_KEYS")) {
+        static std::vector<std::pair<std::uint64_t, std::string>> keys;
+        for (const char *p = spec; *p;) {
+            char *end = nullptr;
+            const unsigned long long frame = std::strtoull(p, &end, 10);
+            if (end == p || *end != ':') break;
+            const char *name = end + 1, *stop = std::strchr(name, ',');
+            keys.emplace_back(frame, std::string(name, stop ? stop - name : std::strlen(name)));
+            p = stop ? stop + 1 : name + std::strlen(name);
+        }
+        const auto previous = ps2::g_options.on_vblank;
+        ps2::g_options.on_vblank = [previous]() {
+            if (previous) previous();
+            for (const auto &[frame, name] : keys)
+                if (frame == ps2::frame_count()) settings_page::key_named(name.c_str());
+        };
+    }
+#endif
+    register_generated_code();
+    register_generated_vu();
+    if (const char *replay = std::getenv("PS2_VU_REPLAY")) return ps2::vu_replay(replay);
+    const auto emulate = [&]() -> int {
+        std::uint32_t entry = 0;
+        if (!ps2::load_elf(argv[1], entry)) {
+            std::fprintf(stderr, "cannot load %s\n", argv[1]);
+            return 1;
+        }
+        ps2::boot(entry, args);
+        if (!load_path.empty() && !ps2::load_state(load_path)) return 1;
+        if (run_frames) ps2::g_options.max_frames = ps2::frame_count() + run_frames;
+#ifdef PS2_PROFILE
+        const char *profile = std::getenv("PS2_PROFILE");
+        const char *profile_from = std::getenv("PS2_PROFILE_FROM");
+        if (profile) start_profile(profile_from ? std::strtoull(profile_from, nullptr, 10) : 0);
+        const int result = ps2::run();
+        if (profile) write_profile(profile);
+        return result;
+#else
+        return ps2::run();
+#endif
+    };
+#ifdef PS2_WINDOW
+    if (window) return run_window(emulate);
+#endif
+    return emulate();
+}

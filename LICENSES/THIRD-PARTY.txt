@@ -1,0 +1,30 @@
+What this kit includes, and under which licence
+===============================================
+
+ps2-web-recomp (recompiler and runtime, source code in ps2-web-recomp\)
+    by snuri00 and contributors, with changes for Windows and for this game
+    https://github.com/snuri00/ps2-web-recomp
+    MIT licence: ps2-web-recomp-LICENSE.txt
+    The MPEG decoder's tables are adapted from Play! (BSD 2-clause): Play-NOTICE.txt
+
+clang, lld and llvm-ar from LLVM (programs in tools\llvm\bin, headers and the builtins
+library in tools\llvm\lib\clang)
+    https://llvm.org/  -  release binaries from https://github.com/llvm/llvm-project
+    Apache License 2.0 with LLVM exceptions: LLVM-LICENSE.txt
+    (full notice, including third-party parts: https://llvm.org/LICENSE.txt)
+
+SDL2 (tools\SDL2-2.32.10)
+    https://www.libsdl.org/
+    zlib licence: SDL2-LICENSE.txt
+
+wgpu-native (tools\wgpu)
+    https://github.com/gfx-rs/wgpu-native
+    MIT or Apache License 2.0, at your choice: Apache-2.0.txt
+
+Game patch collection (dw3xl\user_SLUS-20617_C22D5152.pnach)
+    by Michael of the Musou Warriors Discord and the authors credited inside the file,
+    with further options added. The file lists who wrote each part.
+
+FSR 1 in the runtime's final scaling pass is AMD FidelityFX Super Resolution 1.0.
+
+Not included: any part of Dynasty Warriors 3 or Dynasty Warriors 3: Xtreme Legends.

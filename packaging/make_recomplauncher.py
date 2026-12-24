@@ -1,0 +1,172 @@
+"""Writes recomplauncher.json, the file RecompLauncher (and other launchers) set the game up with.
+
+  python -I make_recomplauncher.py <out file> [--check]
+
+The settings in it are the engine's own: the steps of each and the effects come from
+runtime/include/ps2/settings_lists.hpp, the values to start with from kit/kit/settings.default.ini.
+A setting that is added to the engine has to be added here (or to LEFT_OUT); the script stops when
+one is missing. --check: only compare the file with what would be written.
+
+The format: https://github.com/elripalda/RecompLauncher/blob/main/docs/DEVELOPERS.md
+"""
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LISTS = os.path.join(HERE, '..', 'ps2-web-recomp', 'runtime', 'include', 'ps2', 'settings_lists.hpp')
+DEFAULTS = os.path.join(HERE, 'kit', 'kit', 'settings.default.ini')
+EXE = 'Dynasty Warriors 3 Xtreme Legends.exe'
+REPO = 'Senoka/DW3XL-Recomp'
+
+text = open(LISTS, encoding='utf-8').read()
+start = {}
+for line in open(DEFAULTS, encoding='utf-8'):
+    if '=' in line and not line.startswith('#'):
+        key, value = line.strip().split('=', 1)
+        start[key] = value
+
+
+def steps(name):
+    body = re.search(r'\b%s\{([^}]*)\};' % name, text).group(1)
+    return ['%g' % float(v.strip().rstrip('f')) for v in body.split(',')]
+
+
+effects = [(key, label, about, re.findall(r'"([^"]+)"', names)) for key, label, about, count, names in re.findall(r'\{"(fx_\w+)", "([^"]+)", "([^"]+)", (\d), \{([^}]+)\}\}', text)]
+preset_names = re.findall(r'"([^"]+)"', re.search(r'kPresetNames\{([^}]+)\}', text).group(1))
+presets = [[v.strip() for v in row.split(',')] for row in re.findall(r'\{((?:\d+, )+\d+)\}', text[text.index('kPresets{{'):text.index('kPresets{{') + 900])]
+assert len(effects) == 14 and len(presets) == len(preset_names) == 5 and all(len(p) == 14 for p in presets)
+
+
+def fx(preset):
+    return {row[0]: value for row, value in zip(effects, presets[preset])}
+
+
+used = set()
+
+
+def setting(id_, label, group, help_, choices, advanced=False, when=None):
+    """choices: [(label, value or {key: value})]"""
+    rows = [{'label': name, 'set': dict(value) if isinstance(value, dict) else {id_: value}} for name, value in choices]
+    keys = list(dict.fromkeys(k for row in rows for k in row['set']))
+    used.update(keys)
+    out = {'id': id_, 'label': label, 'group': group, 'help': help_, 'choices': rows, 'defaults': {k: start[k] for k in keys}}
+    if advanced:
+        out['advanced'] = True
+    if when:
+        out['when'] = when
+    return out
+
+
+def named(values, special, form='%s'):
+    return [(special.get(v, form % v), v) for v in values]
+
+
+# The window's presets (launcher/src/options.hpp has the same).
+KEYS = ('scale', 'unit_limit', 'view_distance', 'soldier_distance', 'squad_size', 'ee_rate', 'battle_size', 'soldier_activity', 'soldier_fighters', 'widescreen', 'fsr', 'soldier_models', 'fov', 'battle_sounds')
+PRESETS = {
+    'Original': (('1', '22', '1', '1', '1', '100', '128', '0', '5', '0', '0', '0', '41.5', '0'), 0),
+    'Balanced': (tuple(start[k] for k in KEYS), 0),
+    'Big Battles': (('3', '0', '3', '0', '3', '600', '600', '6', '10', '1', '1', '2', '55', '1'), 2),
+    'Everything': (('5', '1000', '5', '0', '5', '600', '1000', '6', '0', '1', '1', '0', '55', '1'), 4),
+}
+
+# The launcher shows the first choice that fits: this one sets nothing, so it fits when no other does.
+OWN = ('Your Own Mix', {})
+
+settings = [
+    setting('preset', 'Preset', 'Start Here', 'Sets everything below at once. Balanced suits most PCs.', [(name, {**dict(zip(KEYS, values)), **fx(k)}) for name, (values, k) in PRESETS.items()] + [OWN]),
+    {'id': 'window', 'label': 'Window', 'group': 'Picture', 'in': 'args', 'help': 'F11 switches while you play. Big Picture mode is always full screen.',
+     'choices': [{'label': 'Window', 'args': []}, {'label': 'Full Screen', 'args': ['--fullscreen']}]},
+    setting('scale', 'Resolution', 'Picture', 'How sharp the picture is. Lower it first if the game runs slowly.',
+            named(steps('kScales'), {'1': 'Original', '2': '2x, 720p', '3': '3x, 1080p', '4': '4x, 1440p', '6': '6x, 4K'}, '%sx')),
+    setting('widescreen', 'Picture Shape', 'Picture', '16:9 shows more at the sides.', [('4:3', '0'), ('16:9', '1')]),
+    setting('fov', 'Field of View', 'Picture', 'How wide the view is in battle, in degrees.', named(steps('kFovs'), {'41.5': 'Original (41.5)'})),
+    setting('view_distance', 'View Distance', 'Picture', 'How far you can see.', named(steps('kViews'), {'1': 'Original'}, '%sx')),
+    setting('soldier_distance', 'Soldier Distance', 'Picture', 'How far away soldiers appear.', named(steps('kSoldiers'), {'1': 'Original', '0': 'Same as the View'}, '%sx'), advanced=True),
+    setting('fsr', 'FSR Upscaling', 'Picture', 'A clearer picture when the resolution is lower than your screen. Works on any card.', [('Off', '0'), ('On', '1')], advanced=True),
+    setting('squad_size', 'Squad Size', 'Battles', 'Soldiers in each squad. Bigger squads need a faster PC.',
+            [('Original', '1'), ('Up to 20', '2'), ('20, and Twice the Squads', '3'), ('Up to 40', '4'), ('50', '5')]),
+    setting('battle_size', 'People in Battle', 'Battles', 'Everyone on the field at once, both armies together. A change counts from the next battle.', named(steps('kBattleSizes'), {'128': 'Original (128)'})),
+    setting('unit_limit', 'People on Screen', 'Battles', 'Automatic shows as many as your PC can draw at 60 frames a second.',
+            [('Automatic', '0')] + named([v for v in steps('kUnits') if v != '0'], {'22': 'Original (22)'})),
+    setting('ee_rate', 'Game CPU Speed', 'Battles', 'Raise it when big battles play in slow motion.', named(steps('kCpuSpeeds'), {'100': 'Original', '600': 'As Fast as It Goes'}, '%s%%')),
+    setting('soldier_fighters', 'Fighters per Enemy', 'Battles', 'How many soldiers may go for one enemy soldier at once. Above the original they also spread out.',
+            named(steps('kFighters'), {'5': 'Original (5)', '0': 'No Limit'})),
+    setting('battle_sounds', 'Battle Sounds', 'Battles', "How much of a big battle's noise is heard at once. Your own hits always are.", [('Calm', '1'), ('Livelier', '2'), ('All at Once', '0')]),
+    setting('soldier_models', 'Soldier Models', 'Battles', 'Lighter models far away make big battles faster.', [('Original', '0'), ('Lighter Far Away', '2'), ('Lighter Everywhere', '1')], advanced=True),
+    {'id': 'soldier_activity', 'label': 'Soldier Activity', 'group': 'Battles', 'help': 'How ready soldiers are to fight each other. 0 is the original game.',
+     'slider': {'key': 'soldier_activity', 'min': 0, 'max': 10, 'step': 1, 'format': '%g'}, 'defaults': {'soldier_activity': start['soldier_activity']}, 'advanced': True},
+    setting('soldier_spacing', 'Soldiers Step Apart', 'Battles', 'Looser crowds, but soldiers move about more.', [('Off', '0'), ('On', '1')], advanced=True),
+    setting('effects', 'Effects', 'Effects', 'Shadows, light, glow and more, all at once. High and Ultra need a fast graphics card.', [(name, fx(i)) for i, name in enumerate(preset_names)] + [OWN]),
+]
+used.add('soldier_activity')
+for key, label, about, names in effects:
+    settings.append(setting(key, label.title(), 'Effects', about, [(n, str(i)) for i, n in enumerate(names)], advanced=True))
+settings += [
+    setting('soldier_drawing', 'Soldier Drawing', 'Troubleshooting', 'If soldiers look wrong, try the others.', [('Automatic', '0'), ('Partly by the Processor', '2'), ('By the Processor', '1')], advanced=True),
+    setting('cpu_threads', 'Processor Threads', 'Troubleshooting', 'How many threads move the soldiers.', [('Automatic', '0'), ('One', '1'), ('2', '2'), ('4', '4'), ('6', '6'), ('8', '8'), ('12', '12'), ('16', '16')], advanced=True),
+]
+missing = set(start) - used
+if missing:
+    sys.exit('settings without a row in recomplauncher.json: ' + ', '.join(sorted(missing)))
+
+programs = ['ps2run.exe', 'ps2run-2x.exe', 'ps2run-max.exe', 'ps2run-4x.exe', 'ps2run-100.exe']
+files = ['--game={input:game}', '--original={input:original}', '--data={data}']
+manifest = {
+    '$schema': 'https://recomplauncher.com/schema/recomplauncher.json',
+    'format': 1,
+    'name': 'Dynasty Warriors 3 Xtreme Legends',
+    'repo': REPO,
+    'inputs': [
+        {'id': 'game', 'role': 'game', 'label': 'Your disc of Dynasty Warriors 3: Xtreme Legends (.iso or .chd), USA, SLUS-20617', 'help': 'One image that holds both games works too.',
+         'formats': [{'type': 'file', 'extensions': ['iso', 'chd']}], 'check': {'ids': ['SLUS-20617']}},
+        {'id': 'original', 'role': 'dlc', 'optional': True, 'label': 'Your disc of Dynasty Warriors 3 (.iso or .chd), USA, SLUS-20277',
+         'help': 'Adds its stages and officers (ORIGINAL). Not needed when your first image holds both games.',
+         'formats': [{'type': 'file', 'extensions': ['iso', 'chd']}], 'check': {'ids': ['SLUS-20277']}},
+    ],
+    'prepare': {'program': [EXE], 'args': ['--prepare'] + files, 'label': 'Building the game from your disc', 'done': ['{data}/build/ready.txt'] + ['{data}/build/' + p for p in programs]},
+    'start': {'program': [EXE], 'args': ['--play'] + files},
+    'saves': ['{data}/saves/dw3xl.ps2', '{data}/settings.ini'],
+    'config': [{'id': 'main', 'format': 'ini', 'file': [{'path': '{data}/settings.ini'}]}],
+    'settings': settings,
+    'folders': {'saves': [{'path': '{data}/saves'}], 'logs': [{'path': '{data}/logs'}]},
+    'actions': [
+        {'id': 'saves', 'label': 'Open Saves Folder', 'help': 'Your memory card, as a PlayStation 2 memory card file.', 'open': 'saves'},
+        {'id': 'logs', 'label': 'Open Logs Folder', 'help': 'For a report when something goes wrong.', 'open': 'logs'},
+    ],
+    'exit_codes': {
+        '20': "Your Xtreme Legends disc image isn't where it was. Pick it again on the game's page.",
+        '21': "Your Dynasty Warriors 3 disc image isn't where it was. Pick it again on the game's page.",
+        '22': "The disc image can't be used any more. Pick your Xtreme Legends disc (USA, SLUS-20617) again on the game's page.",
+        '23': "Some of the game's files are missing or damaged. Reinstall the game; your saves stay.",
+        '24': "Windows didn't let the game start. Your virus scanner or Smart App Control may have blocked it.",
+    },
+    'looks': {'allowed': False, 'reason': "The game has its own: Effects, here and on the second GRAPHICS page of its options."},
+    'system': {
+        'windows': {'version': '10'},
+        'minimum': {'os': 'Windows 10 or 11, 64-bit', 'gpu': 'A graphics card with current drivers (DirectX 12 or Vulkan)'},
+        'recommended': {'cpu': '6 or more cores'},
+    },
+}
+
+
+def write(value, level=0):
+    """JSON with short things on one line."""
+    pad, line = '  ' * level, json.dumps(value, ensure_ascii=False)
+    if not isinstance(value, (dict, list)) or len(line) + 2 * level <= 150 and not (level < 2 and isinstance(value, dict)):
+        return line
+    if isinstance(value, dict):
+        return '{\n' + ',\n'.join('%s  %s: %s' % (pad, json.dumps(k), write(v, level + 1)) for k, v in value.items()) + '\n' + pad + '}'
+    return '[\n' + ',\n'.join('%s  %s' % (pad, write(v, level + 1)) for v in value) + '\n' + pad + ']'
+
+
+result = write(manifest) + '\n'
+assert json.loads(result) == manifest
+if sys.argv[2:] == ['--check']:
+    if open(sys.argv[1], encoding='utf-8').read() != result:
+        sys.exit(sys.argv[1] + ' is not what make_recomplauncher.py writes: run it again')
+else:
+    open(sys.argv[1], 'w', encoding='utf-8', newline='\n').write(result)
+print('%s: %d settings' % (os.path.basename(sys.argv[1]), len(settings)))

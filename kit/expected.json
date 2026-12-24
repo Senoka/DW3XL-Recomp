@@ -1,0 +1,13 @@
+{
+    "disc":  "Dynasty Warriors 3: Xtreme Legends (USA), SLUS-20617 v1.01, merged with Dynasty Warriors 3",
+    "files":  [
+                  {
+                      "name":  "SLUS_206.17",
+                      "sha256":  "D26695FA7769CABBDDBD89168924279CD1035EEB0BDD3744AEC95257F7CFA731"
+                  },
+                  {
+                      "name":  "LINKOVL.BNS",
+                      "sha256":  "D675AE0B1673830F2C57C239E1154524A9A42FD8FDF2D5458D43600F5CE62343"
+                  }
+              ]
+}

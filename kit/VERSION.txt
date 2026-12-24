@@ -1,0 +1,3 @@
+DW3XL recomp kit, packaged 2026-12-24
+ps2-web-recomp base commit 76554ba plus local changes
+clang 23, SDL2 2.32.10, wgpu-native v29.0.1.1

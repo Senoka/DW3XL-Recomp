@@ -1,0 +1,3 @@
+# addresses reached only through pointers the runtime writes
+# patch_elf.py MENU_CAVE: the input routine of the GRAPHICS page (runtime/src/dw3_menu.cpp)
+06069CC0

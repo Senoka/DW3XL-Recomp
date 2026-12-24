@@ -1,0 +1,9 @@
+# 4x: make_patched.py widens the complete 20-member layout to 40.
+Onscreen Limit (generated)\1000 Onscreen
+DW3XL visuals\Double scenery distance with native soldier ranges - test
+Squad Size (Claude) - Choose ONE\20 members per squad (leader included)
+Soldier Pool (Claude) - Choose ONE\240 soldiers - pool only (use with Squad Size 10/20)
+# The game shifts every other frame by half a line (interlaced TV picture); this stops it, so frames no longer shake against each other.
+Visuals\No Interlacing
+# Battle HUD at its natural proportions in 16:9 (the runtime sets its width factor to 1 in 4:3, where it then changes nothing).
+Visuals\16:9 Natural-Scale HUD\100% (natural proportions) - Choose ONE

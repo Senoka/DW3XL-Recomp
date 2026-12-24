@@ -1,0 +1,29 @@
+#include "resource.h"
+IDI_SEAL ICON "../art/icon.ico"
+IDR_SKY RCDATA "../art/sky.jpg"
+IDR_HILLS RCDATA "../art/hills.png"
+IDR_ARMY RCDATA "../art/army.png"
+IDR_MIST RCDATA "../art/mist.png"
+IDR_SEAL RCDATA "../art/seal.png"
+IDR_TORCHES RCDATA "../art/torches.txt"
+
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Dynasty Warriors 3 Xtreme Legends"
+      VALUE "ProductName", "DW3XL Recomp"
+      VALUE "FileVersion", "1.0"
+      VALUE "ProductVersion", "1.0"
+      VALUE "LegalCopyright", "A fan project, MIT licence"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -1,0 +1,160 @@
+Dynasty Warriors 3: Xtreme Legends - PC recomp, ready to play
+=============================================================
+
+A native Windows version of the PS2 game, made on your PC from your own disc. It adds
+higher resolutions, 16:9, a wider field of view, longer view distances and bigger battles.
+
+Nothing of the game is in this download: no program, no models, sound, video or text. The
+setup translates the game's program from your disc image and compiles it here, with the
+small compiler that comes along. The rest is read from the image while you play.
+
+
+HOW TO START
+------------
+1. Unpack the whole download into a folder of its own, for example C:\Games\DW3XL.
+   (Do not start it from inside the zip.)
+2. Double-click "Dynasty Warriors 3 Xtreme Legends".
+   If Windows shows "Windows protected your PC", choose More info > Run anyway.
+3. The window looks for your disc images by itself. If it does not find them, drop them
+   on it, or press Choose.
+4. It builds the game, once. That takes about a minute on a fast PC and a few minutes
+   on an older one; a bar shows how far it is.
+5. Press Play.
+
+Nothing is installed on your PC and nothing is downloaded: it all stays in this folder.
+"Desktop shortcut" in the window makes a shortcut. Play.cmd starts the game without the
+window.
+
+With RecompLauncher (https://recomplauncher.com): it asks for your discs, starts the game
+and has the settings on the game's page. Saves and settings are then in the game's
+recompdata folder, where it can back them up.
+
+
+THE DISC IMAGES
+---------------
+Images made from your own discs, USA releases, as .iso or .chd files:
+
+  Dynasty Warriors 3: Xtreme Legends (SLUS-20617, version 1.01)   the game itself
+  Dynasty Warriors 3 (SLUS-20277)                                  for ORIGINAL
+
+One merged image that holds both works too. Without Dynasty Warriors 3 the game still
+runs, but ORIGINAL (its stages and officers in Musou and Free mode) cannot load.
+
+The window checks each image and says what is wrong with one it cannot use. The images
+are not copied: the game reads them where they are, so leave them in place. If you move
+one, the window asks for it again.
+
+
+WHAT YOUR PC NEEDS
+------------------
+Windows 10 or 11, 64-bit, and a graphics card with current drivers (DirectX 12 or
+Vulkan). A processor with 6 or more cores is recommended. 1.5 GB of free space for the
+setup. No other software is needed.
+
+
+KEYS
+----
+Keyboard:  Enter = Start        Backspace = Select
+           Z = Cross   X = Circle   A = Square   S = Triangle
+           Q / W = L1 / R1      1 / 2 = L2 / R2
+           Arrow keys = D-pad and left stick     I J K L = left stick
+           F10 = settings page   F11 = fullscreen   F9 = disc tray
+Any gamepad that Windows recognises works too, in the window as well.
+
+ORIGINAL is loaded by itself when the game starts, so the main menu's ORIGINAL item is
+not needed. If you choose it anyway, it asks you to change discs: press F9 (the disc
+tray) at each prompt; both discs are already in, so that is all it takes.
+
+Saves go to a PS2 memory card file: saves\dw3xl.ps2 (the layout PCSX2 uses). Back that
+file up to keep your progress.
+
+
+SETTINGS (Options in the window, F10 in the game, or settings.ini in this folder)
+---------------------------------------------------------------------------------
+Preset in the window sets everything at once: Original, Balanced (to start), Big battles
+and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at the bottom.
+
+  scale          internal resolution, 1 to 6 times 640x448 (2 to start; 5 is 4K class)
+  unit_limit     people drawn at once (0 = Auto: as many as hold 60 fps; 22 = original)
+  view_distance  scenery distance (1 = original)
+  squad_size     1 = original squads, 2 = up to 20 per squad, 3 = 20 per squad and twice
+                 the squads, 4 = up to 40 per squad, 5 = 50 per squad
+                 (bigger squads need a faster PC; a change needs a restart)
+  battle_size    people on the field at once, both armies (128 = original)
+  ee_rate        emulated CPU speed in percent; raise it when big crowds run slow
+  soldier_fighters
+                 how many soldiers may fight one enemy soldier at once (5 = original,
+                 10 to start, 0 = no limit); above 5 soldiers also spread out over
+                 the enemies near them, fight whoever is beside them and don't
+                 pace about
+  fx_...         effects on the battle's picture: shadows, lighting, glow, haze, colors and so
+                 on. In the game: Options, GRAPHICS, then R1 or L1. All off to start; the
+                 PRESET row sets them together. High and Ultra need a fast graphics card
+  battle_sounds  how much of a big battle is heard at once: 1 = calm (to start), 2 = livelier,
+                 0 = every swing, hit and shout. What you do is always heard
+  widescreen, fov, fsr, soldier_models, cpu_threads: explained in settings.ini
+
+Resolution, widescreen and squad size apply after restarting; squad and battle sizes need
+a new battle.
+
+With 50 per squad, fewer squads fit on the field at once (battle_size 1000 holds about
+twenty), so the rest of each army waits on the map until others fall.
+
+If the title bar shows under 60 fps in big fights, lower unit_limit or scale, or set
+unit_limit to 0 (Auto).
+
+
+UPDATING FROM AN OLDER VERSION
+------------------------------
+Close the game and unpack the new download over the old folder. Saves, settings and the
+places of your discs stay. A desktop shortcut to Play.cmd keeps working.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+- ORIGINAL missing from Musou or Free mode: Dynasty Warriors 3 was not added. Do that
+  under Discs in the window.
+- The building stops: press Try again; what is done already is kept. The reason is in
+  game\logs\build.log. A virus scanner can be in the way of the compiler.
+- The game does not start, or stops: the window shows the reason and the end of the log;
+  the whole log is game\logs\play.log. Updating the graphics driver fixes most start-up
+  failures.
+- "Windows did not let the game start": a virus scanner or Windows 11's Smart App Control
+  blocks programs without a paid signature.
+- A short slowdown the first time something new happens in a battle is normal.
+- Start over: delete game\data. Your saves and settings stay.
+
+To remove it all, delete this folder and the desktop shortcut.
+
+
+WHAT IS IN THIS FOLDER
+----------------------
+  Dynasty Warriors 3 Xtreme Legends.exe   what you start
+  Play.cmd              starts the game without the window
+  recomplauncher.json   tells RecompLauncher how to set the game up
+  game\                 what the setup makes the game with (game\make), libraries (SDL2,
+                        wgpu-native) and the patch lists
+  LICENSES\             licences of everything included
+Created when you play:
+  settings.ini          your settings
+  saves\                your memory card
+  game\data\            the game, made from your disc image (do not share it)
+  game\logs\            logs of the last few starts
+
+
+CREDITS AND LEGAL
+-----------------
+- Recompiler and runtime: ps2-web-recomp by snuri00 (MIT licence),
+  https://github.com/snuri00/ps2-web-recomp, with changes for Windows and for this game.
+  Its MPEG tables are adapted from Play! (BSD 2-clause). The .chd decoders are from
+  ps2-native-recomp by exoteric33 (MIT licence).
+- Game patches: the Dynasty Warriors 3 XL patch collection by Michael of the Musou
+  Warriors Discord and the authors credited in it, with further options added.
+- SDL2 (zlib licence), wgpu-native (MIT or Apache 2.0). FSR 1 is AMD FidelityFX Super
+  Resolution 1.0.
+- The window's picture is painted by launcher\art\paint.py; nothing in it is from the game.
+
+Dynasty Warriors is a trademark of KOEI TECMO GAMES; PlayStation is a trademark of Sony
+Interactive Entertainment. This project is not affiliated with or endorsed by either.
+What the setup makes in game\data is a translation of the game's own code: it is for you
+only. Do not pass it on. It all comes with no warranty.

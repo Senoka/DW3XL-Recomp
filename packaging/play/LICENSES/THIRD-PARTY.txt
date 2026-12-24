@@ -1,0 +1,34 @@
+What this package includes, and under which licence
+===================================================
+
+ps2-web-recomp (recompiler and runtime, in game\make)
+    by snuri00 and contributors, with changes for Windows and for this game
+    https://github.com/snuri00/ps2-web-recomp
+    MIT licence: ps2-web-recomp-LICENSE.txt
+    The MPEG decoder's tables are adapted from Play! (BSD 2-clause): Play-NOTICE.txt
+
+ps2-native-recomp (the decoders that read .chd disc images, in all the programs)
+    by exoteric33, https://github.com/exoteric33/ps2-native-recomp
+    MIT licence: ps2-native-recomp-NOTICE.txt
+
+SDL2 (game\SDL2.dll)
+    https://www.libsdl.org/
+    zlib licence: SDL2-LICENSE.txt
+
+wgpu-native (game\wgpu_native.dll)
+    https://github.com/gfx-rs/wgpu-native
+    MIT or Apache License 2.0, at your choice: Apache-2.0.txt
+
+llvm-mingw (game\make\llvm), only the parts that are used, unchanged
+    https://github.com/mstorsjo/llvm-mingw
+    LLVM, clang, lld, libc++: Apache License 2.0 with LLVM exceptions: LLVM-LICENSE.txt
+    mingw-w64 headers and libraries: public domain, Zope Public License and others: game\make\llvm\LICENSE.TXT
+
+Game patch collection (applied by game\patches.txt and game\program.delta)
+    by Michael of the Musou Warriors Discord and the other authors of the collection,
+    with further options added.
+
+FSR 1 in the runtime's final scaling pass is AMD FidelityFX Super Resolution 1.0.
+
+No code and no data of Dynasty Warriors 3 are included: the setup makes the game on the player's PC, from
+their own disc image. What it makes is not for sharing.

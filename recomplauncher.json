@@ -1,0 +1,808 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Dynasty Warriors 3 Xtreme Legends",
+  "repo": "Senoka/DW3XL-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your disc of Dynasty Warriors 3: Xtreme Legends (.iso or .chd), USA, SLUS-20617",
+      "help": "One image that holds both games works too.",
+      "formats": [{"type": "file", "extensions": ["iso", "chd"]}],
+      "check": {"ids": ["SLUS-20617"]}
+    },
+    {
+      "id": "original",
+      "role": "dlc",
+      "optional": true,
+      "label": "Your disc of Dynasty Warriors 3 (.iso or .chd), USA, SLUS-20277",
+      "help": "Adds its stages and officers (ORIGINAL). Not needed when your first image holds both games.",
+      "formats": [{"type": "file", "extensions": ["iso", "chd"]}],
+      "check": {"ids": ["SLUS-20277"]}
+    }
+  ],
+  "prepare": {
+    "program": ["Dynasty Warriors 3 Xtreme Legends.exe"],
+    "args": ["--prepare", "--game={input:game}", "--original={input:original}", "--data={data}"],
+    "label": "Building the game from your disc",
+    "done": [
+      "{data}/build/ready.txt",
+      "{data}/build/ps2run.exe",
+      "{data}/build/ps2run-2x.exe",
+      "{data}/build/ps2run-max.exe",
+      "{data}/build/ps2run-4x.exe",
+      "{data}/build/ps2run-100.exe"
+    ]
+  },
+  "start": {
+    "program": ["Dynasty Warriors 3 Xtreme Legends.exe"],
+    "args": ["--play", "--game={input:game}", "--original={input:original}", "--data={data}"]
+  },
+  "saves": ["{data}/saves/dw3xl.ps2", "{data}/settings.ini"],
+  "config": [{"id": "main", "format": "ini", "file": [{"path": "{data}/settings.ini"}]}],
+  "settings": [
+    {
+      "id": "preset",
+      "label": "Preset",
+      "group": "Start Here",
+      "help": "Sets everything below at once. Balanced suits most PCs.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "scale": "1",
+            "unit_limit": "22",
+            "view_distance": "1",
+            "soldier_distance": "1",
+            "squad_size": "1",
+            "ee_rate": "100",
+            "battle_size": "128",
+            "soldier_activity": "0",
+            "soldier_fighters": "5",
+            "widescreen": "0",
+            "fsr": "0",
+            "soldier_models": "0",
+            "fov": "41.5",
+            "battle_sounds": "0",
+            "fx_shadows": "0",
+            "fx_sun_height": "0",
+            "fx_lighting": "0",
+            "fx_shade": "0",
+            "fx_bloom": "0",
+            "fx_haze": "0",
+            "fx_brightness": "0",
+            "fx_colors": "0",
+            "fx_depth_blur": "0",
+            "fx_motion_blur": "0",
+            "fx_edges": "0",
+            "fx_sharpen": "0",
+            "fx_vignette": "0",
+            "fx_grain": "0"
+          }
+        },
+        {
+          "label": "Balanced",
+          "set": {
+            "scale": "2",
+            "unit_limit": "0",
+            "view_distance": "2",
+            "soldier_distance": "0",
+            "squad_size": "1",
+            "ee_rate": "200",
+            "battle_size": "240",
+            "soldier_activity": "6",
+            "soldier_fighters": "10",
+            "widescreen": "1",
+            "fsr": "1",
+            "soldier_models": "2",
+            "fov": "55",
+            "battle_sounds": "1",
+            "fx_shadows": "0",
+            "fx_sun_height": "0",
+            "fx_lighting": "0",
+            "fx_shade": "0",
+            "fx_bloom": "0",
+            "fx_haze": "0",
+            "fx_brightness": "0",
+            "fx_colors": "0",
+            "fx_depth_blur": "0",
+            "fx_motion_blur": "0",
+            "fx_edges": "0",
+            "fx_sharpen": "0",
+            "fx_vignette": "0",
+            "fx_grain": "0"
+          }
+        },
+        {
+          "label": "Big Battles",
+          "set": {
+            "scale": "3",
+            "unit_limit": "0",
+            "view_distance": "3",
+            "soldier_distance": "0",
+            "squad_size": "3",
+            "ee_rate": "600",
+            "battle_size": "600",
+            "soldier_activity": "6",
+            "soldier_fighters": "10",
+            "widescreen": "1",
+            "fsr": "1",
+            "soldier_models": "2",
+            "fov": "55",
+            "battle_sounds": "1",
+            "fx_shadows": "2",
+            "fx_sun_height": "1",
+            "fx_lighting": "1",
+            "fx_shade": "1",
+            "fx_bloom": "1",
+            "fx_haze": "1",
+            "fx_brightness": "0",
+            "fx_colors": "1",
+            "fx_depth_blur": "0",
+            "fx_motion_blur": "0",
+            "fx_edges": "1",
+            "fx_sharpen": "1",
+            "fx_vignette": "1",
+            "fx_grain": "0"
+          }
+        },
+        {
+          "label": "Everything",
+          "set": {
+            "scale": "5",
+            "unit_limit": "1000",
+            "view_distance": "5",
+            "soldier_distance": "0",
+            "squad_size": "5",
+            "ee_rate": "600",
+            "battle_size": "1000",
+            "soldier_activity": "6",
+            "soldier_fighters": "0",
+            "widescreen": "1",
+            "fsr": "1",
+            "soldier_models": "0",
+            "fov": "55",
+            "battle_sounds": "1",
+            "fx_shadows": "4",
+            "fx_sun_height": "1",
+            "fx_lighting": "2",
+            "fx_shade": "3",
+            "fx_bloom": "2",
+            "fx_haze": "1",
+            "fx_brightness": "1",
+            "fx_colors": "1",
+            "fx_depth_blur": "1",
+            "fx_motion_blur": "1",
+            "fx_edges": "1",
+            "fx_sharpen": "2",
+            "fx_vignette": "1",
+            "fx_grain": "1"
+          }
+        },
+        {"label": "Your Own Mix", "set": {}}
+      ],
+      "defaults": {
+        "scale": "2",
+        "unit_limit": "0",
+        "view_distance": "2",
+        "soldier_distance": "0",
+        "squad_size": "1",
+        "ee_rate": "200",
+        "battle_size": "240",
+        "soldier_activity": "6",
+        "soldier_fighters": "10",
+        "widescreen": "1",
+        "fsr": "1",
+        "soldier_models": "2",
+        "fov": "55",
+        "battle_sounds": "1",
+        "fx_shadows": "0",
+        "fx_sun_height": "0",
+        "fx_lighting": "0",
+        "fx_shade": "0",
+        "fx_bloom": "0",
+        "fx_haze": "0",
+        "fx_brightness": "0",
+        "fx_colors": "0",
+        "fx_depth_blur": "0",
+        "fx_motion_blur": "0",
+        "fx_edges": "0",
+        "fx_sharpen": "0",
+        "fx_vignette": "0",
+        "fx_grain": "0"
+      }
+    },
+    {
+      "id": "window",
+      "label": "Window",
+      "group": "Picture",
+      "in": "args",
+      "help": "F11 switches while you play. Big Picture mode is always full screen.",
+      "choices": [{"label": "Window", "args": []}, {"label": "Full Screen", "args": ["--fullscreen"]}]
+    },
+    {
+      "id": "scale",
+      "label": "Resolution",
+      "group": "Picture",
+      "help": "How sharp the picture is. Lower it first if the game runs slowly.",
+      "choices": [
+        {"label": "Original", "set": {"scale": "1"}},
+        {"label": "2x, 720p", "set": {"scale": "2"}},
+        {"label": "3x, 1080p", "set": {"scale": "3"}},
+        {"label": "4x, 1440p", "set": {"scale": "4"}},
+        {"label": "5x", "set": {"scale": "5"}},
+        {"label": "6x, 4K", "set": {"scale": "6"}}
+      ],
+      "defaults": {"scale": "2"}
+    },
+    {
+      "id": "widescreen",
+      "label": "Picture Shape",
+      "group": "Picture",
+      "help": "16:9 shows more at the sides.",
+      "choices": [{"label": "4:3", "set": {"widescreen": "0"}}, {"label": "16:9", "set": {"widescreen": "1"}}],
+      "defaults": {"widescreen": "1"}
+    },
+    {
+      "id": "fov",
+      "label": "Field of View",
+      "group": "Picture",
+      "help": "How wide the view is in battle, in degrees.",
+      "choices": [
+        {"label": "Original (41.5)", "set": {"fov": "41.5"}},
+        {"label": "45", "set": {"fov": "45"}},
+        {"label": "50", "set": {"fov": "50"}},
+        {"label": "55", "set": {"fov": "55"}},
+        {"label": "60", "set": {"fov": "60"}},
+        {"label": "64", "set": {"fov": "64"}},
+        {"label": "70", "set": {"fov": "70"}},
+        {"label": "75", "set": {"fov": "75"}}
+      ],
+      "defaults": {"fov": "55"}
+    },
+    {
+      "id": "view_distance",
+      "label": "View Distance",
+      "group": "Picture",
+      "help": "How far you can see.",
+      "choices": [
+        {"label": "Original", "set": {"view_distance": "1"}},
+        {"label": "1.25x", "set": {"view_distance": "1.25"}},
+        {"label": "1.5x", "set": {"view_distance": "1.5"}},
+        {"label": "1.75x", "set": {"view_distance": "1.75"}},
+        {"label": "2x", "set": {"view_distance": "2"}},
+        {"label": "2.5x", "set": {"view_distance": "2.5"}},
+        {"label": "3x", "set": {"view_distance": "3"}},
+        {"label": "4x", "set": {"view_distance": "4"}},
+        {"label": "5x", "set": {"view_distance": "5"}}
+      ],
+      "defaults": {"view_distance": "2"}
+    },
+    {
+      "id": "soldier_distance",
+      "label": "Soldier Distance",
+      "group": "Picture",
+      "help": "How far away soldiers appear.",
+      "choices": [
+        {"label": "Original", "set": {"soldier_distance": "1"}},
+        {"label": "1.25x", "set": {"soldier_distance": "1.25"}},
+        {"label": "1.5x", "set": {"soldier_distance": "1.5"}},
+        {"label": "1.75x", "set": {"soldier_distance": "1.75"}},
+        {"label": "2x", "set": {"soldier_distance": "2"}},
+        {"label": "2.5x", "set": {"soldier_distance": "2.5"}},
+        {"label": "3x", "set": {"soldier_distance": "3"}},
+        {"label": "4x", "set": {"soldier_distance": "4"}},
+        {"label": "5x", "set": {"soldier_distance": "5"}},
+        {"label": "Same as the View", "set": {"soldier_distance": "0"}}
+      ],
+      "defaults": {"soldier_distance": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fsr",
+      "label": "FSR Upscaling",
+      "group": "Picture",
+      "help": "A clearer picture when the resolution is lower than your screen. Works on any card.",
+      "choices": [{"label": "Off", "set": {"fsr": "0"}}, {"label": "On", "set": {"fsr": "1"}}],
+      "defaults": {"fsr": "1"},
+      "advanced": true
+    },
+    {
+      "id": "squad_size",
+      "label": "Squad Size",
+      "group": "Battles",
+      "help": "Soldiers in each squad. Bigger squads need a faster PC.",
+      "choices": [
+        {"label": "Original", "set": {"squad_size": "1"}},
+        {"label": "Up to 20", "set": {"squad_size": "2"}},
+        {"label": "20, and Twice the Squads", "set": {"squad_size": "3"}},
+        {"label": "Up to 40", "set": {"squad_size": "4"}},
+        {"label": "50", "set": {"squad_size": "5"}}
+      ],
+      "defaults": {"squad_size": "1"}
+    },
+    {
+      "id": "battle_size",
+      "label": "People in Battle",
+      "group": "Battles",
+      "help": "Everyone on the field at once, both armies together. A change counts from the next battle.",
+      "choices": [
+        {"label": "Original (128)", "set": {"battle_size": "128"}},
+        {"label": "192", "set": {"battle_size": "192"}},
+        {"label": "240", "set": {"battle_size": "240"}},
+        {"label": "280", "set": {"battle_size": "280"}},
+        {"label": "320", "set": {"battle_size": "320"}},
+        {"label": "360", "set": {"battle_size": "360"}},
+        {"label": "400", "set": {"battle_size": "400"}},
+        {"label": "440", "set": {"battle_size": "440"}},
+        {"label": "480", "set": {"battle_size": "480"}},
+        {"label": "600", "set": {"battle_size": "600"}},
+        {"label": "672", "set": {"battle_size": "672"}},
+        {"label": "700", "set": {"battle_size": "700"}},
+        {"label": "800", "set": {"battle_size": "800"}},
+        {"label": "900", "set": {"battle_size": "900"}},
+        {"label": "1000", "set": {"battle_size": "1000"}}
+      ],
+      "defaults": {"battle_size": "240"}
+    },
+    {
+      "id": "unit_limit",
+      "label": "People on Screen",
+      "group": "Battles",
+      "help": "Automatic shows as many as your PC can draw at 60 frames a second.",
+      "choices": [
+        {"label": "Automatic", "set": {"unit_limit": "0"}},
+        {"label": "Original (22)", "set": {"unit_limit": "22"}},
+        {"label": "32", "set": {"unit_limit": "32"}},
+        {"label": "48", "set": {"unit_limit": "48"}},
+        {"label": "64", "set": {"unit_limit": "64"}},
+        {"label": "80", "set": {"unit_limit": "80"}},
+        {"label": "96", "set": {"unit_limit": "96"}},
+        {"label": "128", "set": {"unit_limit": "128"}},
+        {"label": "160", "set": {"unit_limit": "160"}},
+        {"label": "192", "set": {"unit_limit": "192"}},
+        {"label": "236", "set": {"unit_limit": "236"}},
+        {"label": "300", "set": {"unit_limit": "300"}},
+        {"label": "600", "set": {"unit_limit": "600"}},
+        {"label": "700", "set": {"unit_limit": "700"}},
+        {"label": "800", "set": {"unit_limit": "800"}},
+        {"label": "900", "set": {"unit_limit": "900"}},
+        {"label": "1000", "set": {"unit_limit": "1000"}}
+      ],
+      "defaults": {"unit_limit": "0"}
+    },
+    {
+      "id": "ee_rate",
+      "label": "Game CPU Speed",
+      "group": "Battles",
+      "help": "Raise it when big battles play in slow motion.",
+      "choices": [
+        {"label": "Original", "set": {"ee_rate": "100"}},
+        {"label": "150%", "set": {"ee_rate": "150"}},
+        {"label": "200%", "set": {"ee_rate": "200"}},
+        {"label": "250%", "set": {"ee_rate": "250"}},
+        {"label": "300%", "set": {"ee_rate": "300"}},
+        {"label": "350%", "set": {"ee_rate": "350"}},
+        {"label": "400%", "set": {"ee_rate": "400"}},
+        {"label": "450%", "set": {"ee_rate": "450"}},
+        {"label": "500%", "set": {"ee_rate": "500"}},
+        {"label": "As Fast as It Goes", "set": {"ee_rate": "600"}}
+      ],
+      "defaults": {"ee_rate": "200"}
+    },
+    {
+      "id": "soldier_fighters",
+      "label": "Fighters per Enemy",
+      "group": "Battles",
+      "help": "How many soldiers may go for one enemy soldier at once. Above the original they also spread out.",
+      "choices": [
+        {"label": "Original (5)", "set": {"soldier_fighters": "5"}},
+        {"label": "8", "set": {"soldier_fighters": "8"}},
+        {"label": "10", "set": {"soldier_fighters": "10"}},
+        {"label": "15", "set": {"soldier_fighters": "15"}},
+        {"label": "20", "set": {"soldier_fighters": "20"}},
+        {"label": "No Limit", "set": {"soldier_fighters": "0"}}
+      ],
+      "defaults": {"soldier_fighters": "10"}
+    },
+    {
+      "id": "battle_sounds",
+      "label": "Battle Sounds",
+      "group": "Battles",
+      "help": "How much of a big battle's noise is heard at once. Your own hits always are.",
+      "choices": [
+        {"label": "Calm", "set": {"battle_sounds": "1"}},
+        {"label": "Livelier", "set": {"battle_sounds": "2"}},
+        {"label": "All at Once", "set": {"battle_sounds": "0"}}
+      ],
+      "defaults": {"battle_sounds": "1"}
+    },
+    {
+      "id": "soldier_models",
+      "label": "Soldier Models",
+      "group": "Battles",
+      "help": "Lighter models far away make big battles faster.",
+      "choices": [
+        {"label": "Original", "set": {"soldier_models": "0"}},
+        {"label": "Lighter Far Away", "set": {"soldier_models": "2"}},
+        {"label": "Lighter Everywhere", "set": {"soldier_models": "1"}}
+      ],
+      "defaults": {"soldier_models": "2"},
+      "advanced": true
+    },
+    {
+      "id": "soldier_activity",
+      "label": "Soldier Activity",
+      "group": "Battles",
+      "help": "How ready soldiers are to fight each other. 0 is the original game.",
+      "slider": {"key": "soldier_activity", "min": 0, "max": 10, "step": 1, "format": "%g"},
+      "defaults": {"soldier_activity": "6"},
+      "advanced": true
+    },
+    {
+      "id": "soldier_spacing",
+      "label": "Soldiers Step Apart",
+      "group": "Battles",
+      "help": "Looser crowds, but soldiers move about more.",
+      "choices": [{"label": "Off", "set": {"soldier_spacing": "0"}}, {"label": "On", "set": {"soldier_spacing": "1"}}],
+      "defaults": {"soldier_spacing": "0"},
+      "advanced": true
+    },
+    {
+      "id": "effects",
+      "label": "Effects",
+      "group": "Effects",
+      "help": "Shadows, light, glow and more, all at once. High and Ultra need a fast graphics card.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "fx_shadows": "0",
+            "fx_sun_height": "0",
+            "fx_lighting": "0",
+            "fx_shade": "0",
+            "fx_bloom": "0",
+            "fx_haze": "0",
+            "fx_brightness": "0",
+            "fx_colors": "0",
+            "fx_depth_blur": "0",
+            "fx_motion_blur": "0",
+            "fx_edges": "0",
+            "fx_sharpen": "0",
+            "fx_vignette": "0",
+            "fx_grain": "0"
+          }
+        },
+        {
+          "label": "Low",
+          "set": {
+            "fx_shadows": "1",
+            "fx_sun_height": "1",
+            "fx_lighting": "1",
+            "fx_shade": "0",
+            "fx_bloom": "1",
+            "fx_haze": "0",
+            "fx_brightness": "0",
+            "fx_colors": "0",
+            "fx_depth_blur": "0",
+            "fx_motion_blur": "0",
+            "fx_edges": "1",
+            "fx_sharpen": "1",
+            "fx_vignette": "0",
+            "fx_grain": "0"
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "fx_shadows": "2",
+            "fx_sun_height": "1",
+            "fx_lighting": "1",
+            "fx_shade": "1",
+            "fx_bloom": "1",
+            "fx_haze": "1",
+            "fx_brightness": "0",
+            "fx_colors": "1",
+            "fx_depth_blur": "0",
+            "fx_motion_blur": "0",
+            "fx_edges": "1",
+            "fx_sharpen": "1",
+            "fx_vignette": "1",
+            "fx_grain": "0"
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "fx_shadows": "3",
+            "fx_sun_height": "1",
+            "fx_lighting": "2",
+            "fx_shade": "2",
+            "fx_bloom": "2",
+            "fx_haze": "1",
+            "fx_brightness": "1",
+            "fx_colors": "1",
+            "fx_depth_blur": "1",
+            "fx_motion_blur": "0",
+            "fx_edges": "1",
+            "fx_sharpen": "2",
+            "fx_vignette": "1",
+            "fx_grain": "0"
+          }
+        },
+        {
+          "label": "Ultra",
+          "set": {
+            "fx_shadows": "4",
+            "fx_sun_height": "1",
+            "fx_lighting": "2",
+            "fx_shade": "3",
+            "fx_bloom": "2",
+            "fx_haze": "1",
+            "fx_brightness": "1",
+            "fx_colors": "1",
+            "fx_depth_blur": "1",
+            "fx_motion_blur": "1",
+            "fx_edges": "1",
+            "fx_sharpen": "2",
+            "fx_vignette": "1",
+            "fx_grain": "1"
+          }
+        },
+        {"label": "Your Own Mix", "set": {}}
+      ],
+      "defaults": {
+        "fx_shadows": "0",
+        "fx_sun_height": "0",
+        "fx_lighting": "0",
+        "fx_shade": "0",
+        "fx_bloom": "0",
+        "fx_haze": "0",
+        "fx_brightness": "0",
+        "fx_colors": "0",
+        "fx_depth_blur": "0",
+        "fx_motion_blur": "0",
+        "fx_edges": "0",
+        "fx_sharpen": "0",
+        "fx_vignette": "0",
+        "fx_grain": "0"
+      }
+    },
+    {
+      "id": "fx_shadows",
+      "label": "Shadows",
+      "group": "Effects",
+      "help": "The shadows people cast.",
+      "choices": [
+        {"label": "Original", "set": {"fx_shadows": "0"}},
+        {"label": "Low", "set": {"fx_shadows": "1"}},
+        {"label": "Medium", "set": {"fx_shadows": "2"}},
+        {"label": "High", "set": {"fx_shadows": "3"}},
+        {"label": "Ultra", "set": {"fx_shadows": "4"}}
+      ],
+      "defaults": {"fx_shadows": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_sun_height",
+      "label": "Sun Height",
+      "group": "Effects",
+      "help": "A lower sun casts longer shadows.",
+      "choices": [
+        {"label": "Original", "set": {"fx_sun_height": "0"}},
+        {"label": "Lower", "set": {"fx_sun_height": "1"}},
+        {"label": "Low", "set": {"fx_sun_height": "2"}}
+      ],
+      "defaults": {"fx_sun_height": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_lighting",
+      "label": "Lighting",
+      "group": "Effects",
+      "help": "Light on people, point by point.",
+      "choices": [
+        {"label": "Original", "set": {"fx_lighting": "0"}},
+        {"label": "Soft", "set": {"fx_lighting": "1"}},
+        {"label": "Rich", "set": {"fx_lighting": "2"}}
+      ],
+      "defaults": {"fx_lighting": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_shade",
+      "label": "Depth Shade",
+      "group": "Effects",
+      "help": "Darker where things meet.",
+      "choices": [
+        {"label": "Off", "set": {"fx_shade": "0"}},
+        {"label": "Low", "set": {"fx_shade": "1"}},
+        {"label": "Medium", "set": {"fx_shade": "2"}},
+        {"label": "High", "set": {"fx_shade": "3"}}
+      ],
+      "defaults": {"fx_shade": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_bloom",
+      "label": "Glow",
+      "group": "Effects",
+      "help": "Bright things shine.",
+      "choices": [
+        {"label": "Off", "set": {"fx_bloom": "0"}},
+        {"label": "Low", "set": {"fx_bloom": "1"}},
+        {"label": "Medium", "set": {"fx_bloom": "2"}},
+        {"label": "High", "set": {"fx_bloom": "3"}}
+      ],
+      "defaults": {"fx_bloom": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_haze",
+      "label": "Haze",
+      "group": "Effects",
+      "help": "Mist that lies over the field.",
+      "choices": [{"label": "Off", "set": {"fx_haze": "0"}}, {"label": "Light", "set": {"fx_haze": "1"}}, {"label": "Thick", "set": {"fx_haze": "2"}}],
+      "defaults": {"fx_haze": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_brightness",
+      "label": "Brightness",
+      "group": "Effects",
+      "help": "Lifts the dark parts of the picture.",
+      "choices": [
+        {"label": "Original", "set": {"fx_brightness": "0"}},
+        {"label": "Light", "set": {"fx_brightness": "1"}},
+        {"label": "Medium", "set": {"fx_brightness": "2"}},
+        {"label": "Strong", "set": {"fx_brightness": "3"}}
+      ],
+      "defaults": {"fx_brightness": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_colors",
+      "label": "Colors",
+      "group": "Effects",
+      "help": "The mood of the picture.",
+      "choices": [
+        {"label": "Original", "set": {"fx_colors": "0"}},
+        {"label": "Vivid", "set": {"fx_colors": "1"}},
+        {"label": "Warm", "set": {"fx_colors": "2"}},
+        {"label": "Cold", "set": {"fx_colors": "3"}},
+        {"label": "Film", "set": {"fx_colors": "4"}},
+        {"label": "Ink", "set": {"fx_colors": "5"}},
+        {"label": "Mono", "set": {"fx_colors": "6"}}
+      ],
+      "defaults": {"fx_colors": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_depth_blur",
+      "label": "Far Blur",
+      "group": "Effects",
+      "help": "The distance out of focus.",
+      "choices": [
+        {"label": "Off", "set": {"fx_depth_blur": "0"}},
+        {"label": "Light", "set": {"fx_depth_blur": "1"}},
+        {"label": "Strong", "set": {"fx_depth_blur": "2"}}
+      ],
+      "defaults": {"fx_depth_blur": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_motion_blur",
+      "label": "Motion Blur",
+      "group": "Effects",
+      "help": "Blur as the camera turns.",
+      "choices": [
+        {"label": "Off", "set": {"fx_motion_blur": "0"}},
+        {"label": "Light", "set": {"fx_motion_blur": "1"}},
+        {"label": "Strong", "set": {"fx_motion_blur": "2"}}
+      ],
+      "defaults": {"fx_motion_blur": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_edges",
+      "label": "Smooth Edges",
+      "group": "Effects",
+      "help": "Takes the steps off edges.",
+      "choices": [{"label": "Off", "set": {"fx_edges": "0"}}, {"label": "On", "set": {"fx_edges": "1"}}],
+      "defaults": {"fx_edges": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_sharpen",
+      "label": "Sharpen",
+      "group": "Effects",
+      "help": "Brings out fine detail.",
+      "choices": [
+        {"label": "Off", "set": {"fx_sharpen": "0"}},
+        {"label": "Low", "set": {"fx_sharpen": "1"}},
+        {"label": "Medium", "set": {"fx_sharpen": "2"}},
+        {"label": "High", "set": {"fx_sharpen": "3"}}
+      ],
+      "defaults": {"fx_sharpen": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_vignette",
+      "label": "Dark Corners",
+      "group": "Effects",
+      "help": "Darkens the picture's corners.",
+      "choices": [
+        {"label": "Off", "set": {"fx_vignette": "0"}},
+        {"label": "Light", "set": {"fx_vignette": "1"}},
+        {"label": "Strong", "set": {"fx_vignette": "2"}}
+      ],
+      "defaults": {"fx_vignette": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_grain",
+      "label": "Film Grain",
+      "group": "Effects",
+      "help": "A little noise, as on film.",
+      "choices": [{"label": "Off", "set": {"fx_grain": "0"}}, {"label": "Light", "set": {"fx_grain": "1"}}, {"label": "Strong", "set": {"fx_grain": "2"}}],
+      "defaults": {"fx_grain": "0"},
+      "advanced": true
+    },
+    {
+      "id": "soldier_drawing",
+      "label": "Soldier Drawing",
+      "group": "Troubleshooting",
+      "help": "If soldiers look wrong, try the others.",
+      "choices": [
+        {"label": "Automatic", "set": {"soldier_drawing": "0"}},
+        {"label": "Partly by the Processor", "set": {"soldier_drawing": "2"}},
+        {"label": "By the Processor", "set": {"soldier_drawing": "1"}}
+      ],
+      "defaults": {"soldier_drawing": "0"},
+      "advanced": true
+    },
+    {
+      "id": "cpu_threads",
+      "label": "Processor Threads",
+      "group": "Troubleshooting",
+      "help": "How many threads move the soldiers.",
+      "choices": [
+        {"label": "Automatic", "set": {"cpu_threads": "0"}},
+        {"label": "One", "set": {"cpu_threads": "1"}},
+        {"label": "2", "set": {"cpu_threads": "2"}},
+        {"label": "4", "set": {"cpu_threads": "4"}},
+        {"label": "6", "set": {"cpu_threads": "6"}},
+        {"label": "8", "set": {"cpu_threads": "8"}},
+        {"label": "12", "set": {"cpu_threads": "12"}},
+        {"label": "16", "set": {"cpu_threads": "16"}}
+      ],
+      "defaults": {"cpu_threads": "0"},
+      "advanced": true
+    }
+  ],
+  "folders": {
+    "saves": [{"path": "{data}/saves"}],
+    "logs": [{"path": "{data}/logs"}]
+  },
+  "actions": [
+    {"id": "saves", "label": "Open Saves Folder", "help": "Your memory card, as a PlayStation 2 memory card file.", "open": "saves"},
+    {"id": "logs", "label": "Open Logs Folder", "help": "For a report when something goes wrong.", "open": "logs"}
+  ],
+  "exit_codes": {
+    "20": "Your Xtreme Legends disc image isn't where it was. Pick it again on the game's page.",
+    "21": "Your Dynasty Warriors 3 disc image isn't where it was. Pick it again on the game's page.",
+    "22": "The disc image can't be used any more. Pick your Xtreme Legends disc (USA, SLUS-20617) again on the game's page.",
+    "23": "Some of the game's files are missing or damaged. Reinstall the game; your saves stay.",
+    "24": "Windows didn't let the game start. Your virus scanner or Smart App Control may have blocked it."
+  },
+  "looks": {
+    "allowed": false,
+    "reason": "The game has its own: Effects, here and on the second GRAPHICS page of its options."
+  },
+  "system": {
+    "windows": {"version": "10"},
+    "minimum": {"os": "Windows 10 or 11, 64-bit", "gpu": "A graphics card with current drivers (DirectX 12 or Vulkan)"},
+    "recommended": {"cpu": "6 or more cores"}
+  }
+}

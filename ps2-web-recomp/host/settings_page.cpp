@@ -1,0 +1,273 @@
+#include "settings_page.hpp"
+
+#include <SDL_scancode.h>
+
+#include "ps2/disc.hpp"
+#include "ps2/settings.hpp"
+#include "ps2/settings_lists.hpp"
+#include "ps2/system.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace settings_page {
+
+namespace {
+
+constexpr int kW = 640, kH = 448;
+
+struct Rgb {
+    std::uint8_t r, g, b;
+};
+
+// Colours sampled from the game's own dialog boxes (memory card / voice-line boxes).
+constexpr Rgb kText{240, 240, 240}, kDim{150, 150, 165}, kGold{255, 214, 0}, kBorder{168, 26, 38};
+
+// --- the game's font: USA_FONT.TM2, 256x256 4-bit, 16x24 cells, ASCII 0x20-0x7F ---
+struct Font {
+    bool loaded = false;
+    std::vector<std::uint8_t> alpha;  // 256x256, 0-255
+    std::array<int, 96> left{}, width{};
+};
+Font g_font;
+
+bool load_font() {
+    if (g_font.loaded) return true;
+    const auto entry = ps2::disc::find("USA_FONT.TM2");
+    if (!entry) return false;
+    std::vector<std::uint8_t> file((entry->size + ps2::disc::kSector - 1) / ps2::disc::kSector * ps2::disc::kSector);
+    if (!ps2::disc::read(entry->sector, static_cast<std::uint32_t>(file.size() / ps2::disc::kSector), file.data())) return false;
+    if (file.size() < 128 || std::memcmp(file.data(), "TIM2", 4) != 0) return false;
+    std::uint32_t image_size;
+    std::uint16_t header_size, w, h;
+    std::memcpy(&image_size, file.data() + 16 + 8, 4);
+    std::memcpy(&header_size, file.data() + 16 + 12, 2);
+    std::memcpy(&w, file.data() + 16 + 20, 2);
+    std::memcpy(&h, file.data() + 16 + 22, 2);
+    if (w != 256 || h != 256 || file[16 + 19] != 4) return false;
+    const std::uint8_t *pixels = file.data() + 16 + header_size;
+    const std::uint8_t *clut = pixels + image_size;
+    std::uint8_t level[16];
+    for (int i = 0; i < 16; ++i) level[i] = static_cast<std::uint8_t>(std::min(255, clut[i * 4 + 3] * 2));
+    g_font.alpha.resize(256 * 256);
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x) {
+            const std::uint8_t b = pixels[(y * 256 + x) / 2];
+            g_font.alpha[y * 256 + x] = level[(x & 1) ? b >> 4 : b & 15];
+        }
+    for (int c = 0; c < 96; ++c) {
+        const int cx = (c % 16) * 16, cy = (c / 16) * 24;
+        int lo = 16, hi = -1;
+        for (int y = 0; y < 24; ++y)
+            for (int x = 0; x < 16; ++x)
+                if (g_font.alpha[(cy + y) * 256 + cx + x] > 40) lo = std::min(lo, x), hi = std::max(hi, x);
+        g_font.left[c] = hi < 0 ? 0 : lo;
+        g_font.width[c] = hi < 0 ? 7 : hi - lo + 1;
+    }
+    g_font.loaded = true;
+    return true;
+}
+
+// --- drawing into the 640x448 overlay ---
+std::vector<std::uint32_t> g_px(kW * kH);
+
+void blend(int x, int y, Rgb c, int a) {
+    if (x < 0 || y < 0 || x >= kW || y >= kH || a <= 0) return;
+    std::uint32_t &d = g_px[y * kW + x];
+    const int da = static_cast<int>(d >> 24), dr = d & 0xFF, dg = (d >> 8) & 0xFF, db = (d >> 16) & 0xFF;
+    const int oa = a + da * (255 - a) / 255;
+    if (oa == 0) return;
+    const auto mixc = [&](int src, int dst) { return (src * a + dst * da * (255 - a) / 255) / oa; };
+    d = static_cast<std::uint32_t>(mixc(c.r, dr)) | static_cast<std::uint32_t>(mixc(c.g, dg)) << 8 | static_cast<std::uint32_t>(mixc(c.b, db)) << 16 |
+        static_cast<std::uint32_t>(oa) << 24;
+}
+
+void rect(int x0, int y0, int x1, int y1, Rgb c, int a) {
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) blend(x, y, c, a);
+}
+
+int text_width(const std::string &s) {
+    int w = 0;
+    for (const unsigned char ch : s) w += (ch < 0x20 || ch > 0x7F) ? 8 : (ch == ' ' ? 8 : g_font.width[ch - 0x20] + 2);
+    return w;
+}
+
+void text(int x, int y, const std::string &s, Rgb c) {
+    for (const unsigned char ch : s) {
+        if (ch <= 0x20 || ch > 0x7F) {
+            x += 8;
+            continue;
+        }
+        const int g = ch - 0x20, cx = (g % 16) * 16 + g_font.left[g], cy = (g / 16) * 24;
+        for (int yy = 0; yy < 24; ++yy)
+            for (int xx = 0; xx < g_font.width[g]; ++xx) blend(x + xx, y + yy, c, g_font.alpha[(cy + yy) * 256 + cx + xx]);
+        x += g_font.width[g] + 2;
+    }
+}
+
+void text_right(int right, int y, const std::string &s, Rgb c) { text(right - text_width(s), y, s, c); }
+
+// --- the page ---
+bool g_open = false;
+int g_row = 0;
+constexpr int kRows = 14;
+
+using namespace ps2::settings;  // the steps of each setting (settings_lists.hpp)
+
+std::string value_text(int row, const ps2::settings::Values &v) {
+    char buf[64];
+    if (row == 0 && v.widescreen) {
+        // In 16:9 the picture's 640 columns per step fill a 16:9 screen's width: the steps are the
+        // usual 16:9 resolutions (the picture has 448 rows per step, a little more than those need).
+        static const char *const kNames[7] = {"", "", ", 720p", ", 1080p", ", 1440p", "", ", 4K"};
+        std::snprintf(buf, sizeof buf, "%ux  (%u x %u%s)", v.scale, 640 * v.scale, 360 * v.scale, kNames[std::min(v.scale, 6u)]);
+    }
+    else if (row == 0) std::snprintf(buf, sizeof buf, v.scale >= 5 ? "%ux  (%u x %u, 4K)" : "%ux  (%u x %u)", v.scale, 640 * v.scale, 448 * v.scale);
+    else if (row == 1 && v.unit_limit == 0) std::snprintf(buf, sizeof buf, "Auto 60 fps  (now %u)", ps2::settings::current_auto_limit());
+    else if (row == 1) std::snprintf(buf, sizeof buf, v.unit_limit == 22 ? "%u  (original)" : "%u", v.unit_limit);
+    else if (row == 2) std::snprintf(buf, sizeof buf, v.view_distance == 1.0f ? "%.2fx  (original)" : "%.2fx", static_cast<double>(v.view_distance));
+    else if (row == 4 && v.squad_size >= 5) std::snprintf(buf, sizeof buf, "%u per squad", v.squad_size * 10);
+    else if (row == 4) std::snprintf(buf, sizeof buf, v.squad_size == 1 ? "1x  (original)" : v.squad_size == 2 ? "2x  (20 per squad)" : v.squad_size == 3 ? "Max  (2x, twice the squads)" : "4x  (40 per squad)");
+    else if (row == 5) std::snprintf(buf, sizeof buf, v.ee_rate == 100 ? "100%%  (PS2: big fights slow down)" : "%u%%", v.ee_rate);
+    else if (row == 6) std::snprintf(buf, sizeof buf, v.battle_size == 128 ? "%u  (original)" : "%u", v.battle_size);
+    else if (row == 7) std::snprintf(buf, sizeof buf, v.fov < 41.6f ? "%.1f  (original)" : "%.0f", static_cast<double>(v.fov));
+    else if (row == 8) std::snprintf(buf, sizeof buf, v.widescreen ? "16:9" : "4:3  (original)");
+    else if (row == 10) std::snprintf(buf, sizeof buf, v.fsr ? "On" : "Off");
+    else if (row == 13) std::snprintf(buf, sizeof buf, "%s", v.battle_sounds == 1 ? "Calm" : v.battle_sounds ? "Livelier" : "All at once");
+    else if (row == 12) std::snprintf(buf, sizeof buf, "%s", preset_of(v.effects) < 0 ? "Your own choice" : preset_of(v.effects) == 0 ? "Off  (original)" : kPresetNames[preset_of(v.effects)]);
+    else if (row == 11) std::snprintf(buf, sizeof buf, v.soldier_fighters == 0 ? "No limit" : v.soldier_fighters == 5 ? "%u  (original)" : "%u", v.soldier_fighters);
+    else if (row == 9) std::snprintf(buf, sizeof buf, v.soldier_models == 2 ? "Normal near, light far" : v.soldier_models ? "Light  (fastest)" : "Normal  (original)");
+    else if (v.soldier_range <= 0.0f) std::snprintf(buf, sizeof buf, "Match view  (%.2fx)", static_cast<double>(v.view_distance));
+    else std::snprintf(buf, sizeof buf, v.soldier_range == 1.0f ? "%.2fx  (original)" : "%.2fx", static_cast<double>(v.soldier_range));
+    return buf;
+}
+
+void draw() {
+    std::fill(g_px.begin(), g_px.end(), 0u);
+    const ps2::settings::Values &v = ps2::settings::get();
+    const int x0 = 48, y0 = 14, x1 = 592, y1 = 434;
+    rect(0, 0, kW, kH, Rgb{0, 0, 0}, 90);                    // dim the game behind
+    rect(x0, y0, x1, y1, Rgb{8, 8, 28}, 228);                // dialog fill
+    rect(x0, y0, x1, y0 + 2, kBorder, 255);                  // red frame, as the game's boxes
+    rect(x0, y1 - 2, x1, y1, kBorder, 255);
+    rect(x0, y0, x0 + 2, y1, kBorder, 255);
+    rect(x1 - 2, y0, x1, y1, kBorder, 255);
+    text(x0 + 24, y0 + 16, "GRAPHICS SETTINGS", kText);
+    rect(x0 + 24, y0 + 44, x1 - 24, y0 + 45, kBorder, 200);
+    static const char *const kLabels[kRows] = {"Resolution", "Units on screen", "View distance", "Soldier distance", "Squad size", "Game CPU speed", "People on the field", "Field of view", "Picture shape", "Soldier models", "FSR upscaling", "Fighters per enemy", "Effects", "Battle sounds"};
+    for (int row = 0; row < kRows; ++row) {
+        const int y = y0 + 50 + row * 22;
+        const bool sel = row == g_row;
+        if (sel) rect(x0 + 12, y - 3, x1 - 12, y + 22, Rgb{60, 40, 10}, 120);
+        text(x0 + 28, y, kLabels[row], sel ? kText : kDim);
+        const std::string value = value_text(row, v);
+        text_right(x1 - 52, y, value, sel ? kGold : kText);
+        if (sel) {
+            text(x1 - 52 - text_width(value) - 22, y, "<", kGold);
+            text(x1 - 40, y, ">", kGold);
+        }
+    }
+    const std::uint32_t running = ps2::settings::running_squad_size();
+    const std::uint32_t battle = ps2::settings::battle_squad_size();
+    if (v.squad_size >= 5 && running >= 5 && battle && v.squad_size != battle) text(x0 + 28, y1 - 58, "Squad size: applies in the next battle.", kGold);
+    else if (v.squad_size != running && !(v.squad_size >= 5 && running >= 5)) text(x0 + 28, y1 - 58, "Squad size: restart, then start a new battle.", kGold);
+    else if (v.scale != ps2::settings::startup_scale()) text(x0 + 28, y1 - 58, "Resolution applies after restarting.", kGold);
+    else if ((v.widescreen != 0) != ps2::g_options.widescreen) text(x0 + 28, y1 - 58, "Picture shape applies after restarting.", kGold);
+    else if (g_row == 9) text(x0 + 28, y1 - 58, "Soldier models: applies in the next battle.", kGold);
+    else if (g_row == 10) text(x0 + 28, y1 - 58, "FSR: for a resolution below the window's size.", kGold);
+    else if (g_row == 11) text(x0 + 28, y1 - 58, "Soldiers fighting soldiers. Not those after you.", kGold);
+    else if (g_row == 13) text(x0 + 28, y1 - 58, "How much of a big fight is heard. You always are.", kGold);
+    else if (g_row == 12) text(x0 + 28, y1 - 58, "Shadows, light, glow. One by one: Options, GRAPHICS, R1.", kGold);
+    text(x0 + 28, y1 - 34, "Arrows: select and change     F10: close", kDim);
+    ps2::set_overlay(g_px.data());
+    // PS2_PAGE_DUMP=<file> (test aid, with PS2_PAGE_KEYS): the page's pixels each time it is drawn,
+    // 640 x 448 RGBA bytes.
+    if (const char *dump = std::getenv("PS2_PAGE_DUMP"))
+        if (std::FILE *f = std::fopen(dump, "wb")) {
+            std::fwrite(g_px.data(), 4, g_px.size(), f);
+            std::fclose(f);
+        }
+}
+
+void change(int dir) {
+    ps2::settings::Values v = ps2::settings::get();
+    if (g_row == 0) v.scale = kScales[std::clamp(nearest(kScales, v.scale) + dir, 0, static_cast<int>(kScales.size()) - 1)];
+    else if (g_row == 1) v.unit_limit = kUnits[std::clamp(nearest(kUnits, v.unit_limit) + dir, 0, static_cast<int>(kUnits.size()) - 1)];
+    else if (g_row == 2) v.view_distance = kViews[std::clamp(nearest(kViews, v.view_distance) + dir, 0, static_cast<int>(kViews.size()) - 1)];
+    else if (g_row == 4) v.squad_size = std::clamp<int>(static_cast<int>(v.squad_size) + dir, 1, static_cast<int>(ps2::settings::kMostSquad));
+    else if (g_row == 5) v.ee_rate = kCpuSpeeds[std::clamp(nearest(kCpuSpeeds, v.ee_rate) + dir, 0, static_cast<int>(kCpuSpeeds.size()) - 1)];
+    else if (g_row == 6) v.battle_size = kBattleSizes[std::clamp(nearest(kBattleSizes, v.battle_size) + dir, 0, static_cast<int>(kBattleSizes.size()) - 1)];
+    else if (g_row == 7) v.fov = kFovs[std::clamp(nearest(kFovs, v.fov) + dir, 0, static_cast<int>(kFovs.size()) - 1)];
+    else if (g_row == 8) v.widescreen = v.widescreen ? 0u : 1u;
+    else if (g_row == 10) v.fsr = v.fsr ? 0u : 1u;
+    else if (g_row == 13) {  // in the order calm, livelier, all
+        const int at = std::clamp((v.battle_sounds == 1 ? 0 : v.battle_sounds == 2 ? 1 : 2) + dir, 0, 2);
+        v.battle_sounds = at == 0 ? 1u : at == 1 ? 2u : 0u;
+    }
+    else if (g_row == 12) v.effects = kPresets[std::clamp(nearest_preset(v.effects) + (dir > 0 ? 1 : preset_of(v.effects) < 0 ? 0 : -1), 0, static_cast<int>(kPresets.size()) - 1)];
+    else if (g_row == 11) v.soldier_fighters = kFighters[std::clamp(nearest(kFighters, v.soldier_fighters) + dir, 0, static_cast<int>(kFighters.size()) - 1)];
+    else if (g_row == 9) {  // in the order normal, near/far, light
+        const int at = std::clamp((v.soldier_models == 0 ? 0 : v.soldier_models == 2 ? 1 : 2) + dir, 0, 2);
+        v.soldier_models = at == 0 ? 0u : at == 1 ? 2u : 1u;
+    }
+    else v.soldier_range = kSoldiers[std::clamp(nearest(kSoldiers, v.soldier_range <= 0.0f ? 0.0f : v.soldier_range) + dir, 0, static_cast<int>(kSoldiers.size()) - 1)];
+    ps2::settings::set(v);
+}
+
+void close_page() {
+    g_open = false;
+    ps2::set_overlay(nullptr);
+    if (!ps2::settings::save()) std::fprintf(stderr, "[settings] not saved (no --settings file)\n");
+}
+
+}
+
+bool open() { return g_open; }
+
+bool key_named(const char *name) {
+    static const struct {
+        const char *name;
+        SDL_Scancode code;
+    } kNames[] = {{"F10", SDL_SCANCODE_F10}, {"UP", SDL_SCANCODE_UP}, {"DOWN", SDL_SCANCODE_DOWN}, {"LEFT", SDL_SCANCODE_LEFT},
+                  {"RIGHT", SDL_SCANCODE_RIGHT}, {"RETURN", SDL_SCANCODE_RETURN}, {"ESCAPE", SDL_SCANCODE_ESCAPE}};
+    for (const auto &k : kNames)
+        if (std::strcmp(k.name, name) == 0) return key(k.code);
+    return false;
+}
+
+bool key(int scancode) {
+    const auto code = static_cast<SDL_Scancode>(scancode);
+    if (code == SDL_SCANCODE_F10) {
+        if (g_open) {
+            close_page();
+        } else if (load_font()) {
+            g_open = true;
+            draw();
+        } else {
+            std::fprintf(stderr, "[settings] USA_FONT.TM2 not found on the disc\n");
+        }
+        return true;
+    }
+    if (!g_open) return false;
+    switch (code) {
+    case SDL_SCANCODE_UP: g_row = (g_row + kRows - 1) % kRows; break;
+    case SDL_SCANCODE_DOWN: g_row = (g_row + 1) % kRows; break;
+    case SDL_SCANCODE_LEFT: change(-1); break;
+    case SDL_SCANCODE_RIGHT: change(1); break;
+    case SDL_SCANCODE_ESCAPE:
+    case SDL_SCANCODE_RETURN: close_page(); return true;
+    default: return true;
+    }
+    draw();
+    return true;
+}
+
+}

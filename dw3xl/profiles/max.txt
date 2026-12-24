@@ -1,0 +1,13 @@
+# Largest battles (squad_size=3 in settings.ini; rebuild.cmd max). The 2x build (20 per squad,
+# soldier pool, native active area) plus a copy of every ordinary troop squad on the map, so about
+# twice as many squads reach a fight. The soldier pool holds 1000 people (dw3xl/patch_elf.py) and
+# battle_size in settings.ini says how many of them may be on the field.
+Onscreen Limit (generated)\1000 Onscreen
+DW3XL visuals\Double scenery distance with native soldier ranges - test
+Squad Size (Claude) - Choose ONE\20 members per squad (leader included)
+Soldier Pool (Claude) - Choose ONE\240 soldiers - pool only (use with Squad Size 10/20)
+Battle Size (Claude)\Double troop squads on the map - experimental
+# The game shifts every other frame by half a line (interlaced TV picture); this stops it, so frames no longer shake against each other.
+Visuals\No Interlacing
+# Battle HUD at its natural proportions in 16:9 (the runtime sets its width factor to 1 in 4:3, where it then changes nothing).
+Visuals\16:9 Natural-Scale HUD\100% (natural proportions) - Choose ONE

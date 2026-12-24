@@ -1,0 +1,11 @@
+# Translation-only code edits (stem address word), read by eerecomp. Guest memory keeps the original bytes.
+# oped.bin: read the COP2 MAC flag right after the vsub it belongs to, as PCSX2's "COP2 flag instance
+# patch by refraction" does for Dynasty Warriors 3 (SLUS-20277 0x273230). Original order at 0x64BB78:
+# vsub A, andi t1, vop C, cfc2 t0,MAC  ->  vsub A, cfc2 t0,MAC, andi t1, vop C
+005D3800_oped 0064BB7C 48488800
+005D3800_oped 0064BB80 31298000
+005D3800_oped 0064BB84 4BE72B3C
+# opt.bin (the Options menu): two nops become breaks, the cues for the GRAPHICS page (runtime/src/dw3_menu.cpp):
+# 0x5BA834, after a page's sprites are placed (a0 = the page), and 0x5BDB1C, in the loop that sends the sprites off (s3 = the sprite, s0 = the list)
+005A6000_opt 005BA834 0000000D
+005A6000_opt 005BDB1C 0000000D

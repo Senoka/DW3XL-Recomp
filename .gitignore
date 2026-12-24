@@ -1,0 +1,23 @@
+# Made on your PC from your disc, or downloaded. None of it belongs here.
+/tools/
+/build/
+/dist/
+/saves/
+/settings.ini
+/kit/local_env.cmd
+/kit/*disc_path.txt
+/ps2-web-recomp/generated/
+/ps2-web-recomp/games/dw3xl/*
+!/ps2-web-recomp/games/dw3xl/entries.txt
+!/ps2-web-recomp/games/dw3xl/overlays/
+/ps2-web-recomp/games/dw3xl/overlays/*
+!/ps2-web-recomp/games/dw3xl/overlays/edits.txt
+*.iso
+*.chd
+*.exe
+*.dll
+*.ps2
+*.state
+*.log
+*.err
+__pycache__/

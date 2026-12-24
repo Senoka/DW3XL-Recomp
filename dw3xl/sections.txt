@@ -1,0 +1,11 @@
+# pnach sections (from user_SLUS-20617_C22D5152.pnach) compiled into the executable.
+# The onscreen limit and view distance they add are controlled live by the F10 settings page.
+# 1000 people slots, generated from the user's 128 Onscreen section by make_onscreen.py
+Onscreen Limit (generated)\1000 Onscreen
+DW3XL visuals\Double scenery distance with native soldier ranges - test
+# Listed after the scenery option so its wider active-area hooks win over the native-range restore.
+Soldier Pool (Claude) - Choose ONE\240 soldiers + wider active area (replaces More native squads)
+# The game shifts every other frame by half a line (interlaced TV picture); this stops it, so frames no longer shake against each other.
+Visuals\No Interlacing
+# Battle HUD at its natural proportions in 16:9 (the runtime sets its width factor to 1 in 4:3, where it then changes nothing).
+Visuals\16:9 Natural-Scale HUD\100% (natural proportions) - Choose ONE
