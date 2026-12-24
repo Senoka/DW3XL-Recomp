@@ -802,6 +802,8 @@ bool parse_axis(const std::string &spec, AxisPress &press) {
 }
 
 double gpu_busy_ms() { return gs::gpu_busy_ms(); }
+double drawing_room_ms() { return gs::drawing_room_ms(); }
+double drawing_handing_ms() { return gs::drawing_handing_ms(); }
 
 #ifdef __EMSCRIPTEN__
 EM_ASYNC_JS(void, ps2_browser_yield, (), {

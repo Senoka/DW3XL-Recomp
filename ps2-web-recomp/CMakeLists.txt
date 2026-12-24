@@ -11,6 +11,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(PS2_GENERATED "" CACHE PATH "Folder with the C++ generated for a game")
 
+# Which code runs hot, noted down while playing big battles (dw3xl/note_hot_code.py): the compiler puts it together and
+# inlines there. 700 people: 96 -> 110 frames a second. PS2_PROFILE_NOTE=ON builds the program that takes the notes.
+set(PS2_PROFILE_DATA "" CACHE FILEPATH "notes to build with (.profdata)")
+option(PS2_PROFILE_NOTE "take notes" OFF)
+if(PS2_PROFILE_NOTE)
+    add_compile_options(-fprofile-generate)
+    add_link_options(-fprofile-generate)
+elseif(PS2_PROFILE_DATA AND EXISTS "${PS2_PROFILE_DATA}")
+    add_compile_options("-fprofile-use=${PS2_PROFILE_DATA}" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+endif()
+
 if(EMSCRIPTEN)
     add_compile_options(-msimd128 -mtail-call -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0 -pthread)
     add_link_options(-msimd128 -mtail-call -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0 -pthread)
@@ -48,6 +59,7 @@ add_library(ps2runtime STATIC
     runtime/src/dw3_localmap.cpp
     runtime/src/dw3_sound.cpp
     runtime/src/dw3_crowd.cpp
+    runtime/src/dw3_skips.cpp
     runtime/src/dw3_menu.cpp
     runtime/src/dw3_empires.cpp
     runtime/src/dw3_empires_menu.cpp

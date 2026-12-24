@@ -60,9 +60,12 @@ if (-not $text.Contains($old)) { throw 'CMakeLists.txt: the wgpu-native check ha
 [IO.File]::WriteAllText($cmake, $text.Replace($old, $new))
 
 # 3. The patch scripts and the patch file.
-foreach ($file in 'make_patched.py', 'patch_elf.py', 'make_onscreen.py', 'make_overlays.py', 'sections.txt', 'user_SLUS-20617_C22D5152.pnach') {
+foreach ($file in 'make_patched.py', 'patch_elf.py', 'make_onscreen.py', 'make_overlays.py', 'note_hot_code.py', 'sections.txt', 'user_SLUS-20617_C22D5152.pnach') {
     Copy-File (Join-Path $Proj "dw3xl\$file") (Join-Path $Stage "dw3xl\$file")
 }
+
+# 3a. Which code runs hot, for the compiler (dw3xl\note_hot_code.py): names of routines and counts.
+foreach ($file in 'hot.profdata', 'hot-gnu.profdata') { Copy-File (Join-Path $Proj "notes\$file") (Join-Path $Stage "notes\$file") }
 
 # 3b. The setup window of the ready-to-play package, and the scripts that make the packages.
 Copy-Tree (Join-Path $Proj 'launcher') (Join-Path $Stage 'launcher') @('/XD', '__pycache__')

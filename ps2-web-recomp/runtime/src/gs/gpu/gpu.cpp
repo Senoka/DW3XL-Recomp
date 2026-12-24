@@ -136,6 +136,15 @@ WGPUQuerySet g_queries = nullptr;
 WGPUBuffer g_query_resolve = nullptr, g_query_read = nullptr;
 std::atomic<bool> g_query_pending{false}, g_query_ready{false};
 std::atomic<std::uint64_t> g_measured_ns{0}, g_measured{0}, g_total_passes{0};
+std::atomic<std::uint64_t> g_gpu_ns{0};                          // the card's time, every job counted like the last one measured
+// How the last two stages of a picture spend their time (settings.cpp held_limit): the drawing thread waiting for
+// room among the jobs, the thread that hands them to the driver at it, and of that what it waited for the screen.
+std::atomic<std::uint64_t> g_room_ns{0}, g_handing_ns{0}, g_screen_ns{0};
+struct TimeInto {
+    std::atomic<std::uint64_t> &into;
+    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+    ~TimeInto() { into += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - from).count()); }
+};
 std::atomic<std::uint64_t> g_pass_ns_window{0}, g_pass_window{0};  // [gs-stats]: timestamped compute passes this second
 WGPUDevice g_device = nullptr;
 WGPUQueue g_queue = nullptr;
@@ -331,6 +340,7 @@ std::uint32_t g_mesh_used = 4, g_mesh_epoch = 1, g_skinned_used = 0;
 std::uint64_t g_hw_serial = 0;
 std::atomic<std::uint64_t> g_mesh_refused{0};  // the frame up to which the workers keep to the old way: a state came that this one does not take
 std::vector<HwJob> g_hw_jobs;   // of the submit being built
+std::atomic<std::uint64_t> g_hw_calls{0};  // draw calls for them
 std::uint64_t g_hw_ends[8] = {};  // PS2_GS_STATS: what ended hardware batches: an upload, a CLUT load, another kind of batch, other state, no room, a texture that is drawn to, the submit
 std::uint32_t g_clut_slot = 0, g_clut_loads = 0, g_texflushes = 0;
 // For dropping repeated CLUT loads (load_clut): which load last wrote each 16-entry row of the
@@ -2502,6 +2512,30 @@ void hw_group() {
     g_hw_group_old = false;
 }
 
+// Triangles in a row to draw with one call.
+struct HwSpan {
+    std::uint32_t first, end;
+    bool skinned;
+};
+// A batch's draws in as few calls as they can be. Person by person, what writes z and then the soft edges,
+// it was 4,600 calls with a change of pipeline at nearly every one, 30,000 a picture with 700 people, and
+// the driver took 20 ms to note them down while the card itself was idle (December 2026). So: everything
+// that writes z, what the card shapes first and the weapons after, and then all the soft edges. An edge now
+// lies over whoever stands behind it, also when he was drawn later. Within each kind the order stays.
+// soft: only what has soft edges, with short stretches between that have none (the shader drops those).
+void hw_spans(const std::vector<HwDraw> &draws, bool soft, std::vector<HwSpan> &out) {
+    constexpr std::uint32_t kBetween = 3000;
+    out.clear();
+    for (const bool skinned : {true, false}) {
+        bool open = false;
+        for (const HwDraw &d : draws) {
+            if (d.skinned != skinned || !d.count || (soft && d.look != kHwSoftEdge)) continue;
+            if (open && d.first >= out.back().end && d.first - out.back().end <= (soft ? kBetween : 0u)) out.back().end = d.first + d.count;
+            else out.push_back({d.first, d.first + d.count, skinned}), open = true;
+        }
+    }
+}
+
 // A hardware batch: the memory under it into the textures, the triangles over them, the textures
 // back into memory. Returns the compute pass the last of that is in, for what follows. stamp: where
 // its two times go in the profile's query set (-1: nowhere).
@@ -2537,9 +2571,21 @@ WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const HwJob &h, int sta
         if (p != current) wgpuRenderPassEncoderSetPipeline(pass, current = p);
         wgpuRenderPassEncoderDraw(pass, d.count * 3, 1, d.first * 3 + (d.skinned ? kSkinBase : 0), 0);
     };
-    for (const HwDraw &d : h.draws) {
-        draw(hw_pipeline(h.ztst, h.zwrite, false), d);
-        if (d.look == kHwSoftEdge) draw(hw_pipeline(h.ztst, false, true), d);
+    static const bool in_order = std::getenv("PS2_HW_IN_ORDER") != nullptr;  // (person by person, as it was: to compare)
+    if (in_order) {
+        for (const HwDraw &d : h.draws) {
+            draw(hw_pipeline(h.ztst, h.zwrite, false), d);
+            if (d.look == kHwSoftEdge) draw(hw_pipeline(h.ztst, false, true), d);
+        }
+    } else {
+        static std::vector<HwSpan> spans;  // (one thread carries jobs out)
+        for (const bool soft : {false, true}) {
+            hw_spans(h.draws, soft, spans);
+            if (spans.empty()) continue;
+            wgpuRenderPassEncoderSetPipeline(pass, hw_pipeline(h.ztst, !soft && h.zwrite, soft));
+            for (const HwSpan &s : spans) wgpuRenderPassEncoderDraw(pass, (s.end - s.first) * 3, 1, s.first * 3 + (s.skinned ? kSkinBase : 0), 0);
+            g_hw_calls += spans.size();
+        }
     }
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
@@ -2817,6 +2863,7 @@ void dump_picture(const Job &job) {
 
 void execute(Job &job) {
     WaitTimer submit_timer(kWaitSubmit);
+    const TimeInto handing{g_handing_ns};
     if (job.profile) {
         profile_job(job);
         return;
@@ -2839,6 +2886,9 @@ void execute(Job &job) {
             std::uint64_t t[2];
             std::memcpy(t, mapped, sizeof t);
             if (t[1] > t[0]) {
+                static std::uint64_t counted = 0;
+                g_gpu_ns += (t[1] - t[0]) * (g_total_passes - counted);
+                counted = g_total_passes;
                 g_measured_ns += t[1] - t[0];
                 g_pass_ns_window += t[1] - t[0];
                 ++g_pass_window;
@@ -2855,7 +2905,6 @@ void execute(Job &job) {
     WGPUPassTimestampWrites writes = WGPU_PASS_TIMESTAMP_WRITES_INIT;
     writes.querySet = g_queries;
     writes.beginningOfPassWriteIndex = 0;
-    writes.endOfPassWriteIndex = 1;
     WGPUComputePassDescriptor cd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
     if (measure) cd.timestampWrites = &writes;
     WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
@@ -2910,7 +2959,15 @@ void execute(Job &job) {
     }
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);
-    if (measure) {
+    if (measure) {  // (from the first pass to here: the soldiers and the effects are passes of their own)
+        WGPUPassTimestampWrites last = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+        last.querySet = g_queries;
+        last.endOfPassWriteIndex = 1;
+        WGPUComputePassDescriptor none = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+        none.timestampWrites = &last;
+        WGPUComputePassEncoder end = wgpuCommandEncoderBeginComputePass(enc, &none);
+        wgpuComputePassEncoderEnd(end);
+        wgpuComputePassEncoderRelease(end);
         wgpuCommandEncoderResolveQuerySet(enc, g_queries, 0, 2, g_query_resolve, 0);
         wgpuCommandEncoderCopyBufferToBuffer(enc, g_query_resolve, 0, g_query_read, 0, 16);
     }
@@ -2931,6 +2988,7 @@ void execute(Job &job) {
         wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
         {
             WaitTimer timer(kWaitAcquire);
+            const TimeInto screen{g_screen_ns};
             wgpuSurfaceGetCurrentTexture(g_surface, &st);
         }
         if (st.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal || st.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
@@ -2984,6 +3042,7 @@ void execute(Job &job) {
 #ifndef __EMSCRIPTEN__
         {
             WaitTimer timer(kWaitPresent);
+            const TimeInto screen{g_screen_ns};
             wgpuSurfacePresent(g_surface);
         }
         note_frame_time(1, static_cast<std::uint32_t>(job.frame), 0);
@@ -3186,6 +3245,7 @@ void post_submit(Job *job) {
         std::unique_lock<std::mutex> lock(t.mutex);
         if (t.submits >= t.limit) {
             WaitTimer timer(kWaitQueue);
+            const TimeInto room{g_room_ns};
             t.changed.wait(lock, [&] { return t.submits < t.limit; });
         }
         ++t.submits;
@@ -4980,10 +5040,9 @@ bool present(const DisplaySource &src) {
     return true;
 }
 
-double busy_ms() {
-    if (!g_measured) return 0.0;
-    return static_cast<double>(g_measured_ns) / static_cast<double>(g_measured) * static_cast<double>(g_total_passes) / 1e6;
-}
+double busy_ms() { return static_cast<double>(g_gpu_ns) / 1e6; }
+double room_wait_ms() { return static_cast<double>(g_room_ns) / 1e6; }
+double handing_ms() { return static_cast<double>(g_handing_ns - std::min(g_screen_ns.load(), g_handing_ns.load())) / 1e6; }
 
 struct Copy {
     WGPUBuffer buffer = nullptr;

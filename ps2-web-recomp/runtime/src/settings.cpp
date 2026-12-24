@@ -57,8 +57,10 @@ std::uint32_t auto_limit() {
 
 // Holding 60 with a fixed limit. The limit in the settings is the most people drawn; this trims it
 // a little when the threads that do the work are about to run out of time, and gives it back when
-// they have time again. Four times a second it takes the least idle of the three (the emulation
-// thread, the VU1 thread and the drawing thread):
+// they have time again. Four times a second it takes the least idle of the four (the emulation
+// thread, the VU1 thread, the drawing thread and the one that hands its work to the driver), and when the
+// game is late the graphics card too. Waiting for the screen, or for a job that waits for it, is idle:
+// until 2026-12-24 it was taken for work, and a crowd of 700 was cut to 400 with every thread half idle.
 //   under 5% spare   the cap drops by 6%; under 10%, when the game is already late (a vblank over
 //                    17.2 ms), by 14%; at most twice a second and never under two fifths of the limit;
 //   over 12% spare   it rises by 4 people, by 12 over 25%, up to the limit.
@@ -75,17 +77,18 @@ std::uint32_t held_limit(std::uint32_t limit) {
     if (off) return limit;
     using clock = std::chrono::steady_clock;
     static clock::time_point since = clock::now();
-    static double vu0 = vu_thread_idle_ms(), gs0 = thread_waited_ms(2), emu0 = emu_thread_idle_ms();
+    static double vu0 = vu_thread_idle_ms(), gs0 = thread_waited_ms(2) + drawing_room_ms(), emu0 = emu_thread_idle_ms(), hand0 = drawing_handing_ms(), card0 = gpu_busy_ms();
     static int frames = 0;
     if (++frames >= 15) {
         const clock::time_point now = clock::now();
         const double wall = std::chrono::duration<double, std::milli>(now - since).count();
-        const double vu = vu_thread_idle_ms(), gs = thread_waited_ms(2), emu = emu_thread_idle_ms();
+        const double vu = vu_thread_idle_ms(), gs = thread_waited_ms(2) + drawing_room_ms(), emu = emu_thread_idle_ms(), hand = drawing_handing_ms(), card = gpu_busy_ms();
         if (wall > 0 && (vu > 0 || gs > 0)) {
-            const double spare = std::min({vu - vu0, gs - gs0, emu - emu0}) / wall;
+            const bool late = wall / 15.0 > 17.2;
+            // (The card counts only when the game is late: with time to spare it slows its clock and looks busy.)
+            const double spare = std::min({vu - vu0, gs - gs0, emu - emu0, wall - (hand - hand0), late ? wall - (card - card0) : wall}) / wall;
             static int rest = 0;
             if (rest > 0) --rest;
-            const bool late = wall / 15.0 > 17.2;
             if (spare < (late ? 0.10 : 0.05) && rest == 0) {
                 // The cut starts from the people on screen now, not from a cap that may be far above
                 // them (300 allowed, 225 shown: three cuts would pass before anyone left).
@@ -105,6 +108,8 @@ std::uint32_t held_limit(std::uint32_t limit) {
         vu0 = vu;
         gs0 = gs;
         emu0 = emu;
+        hand0 = hand;
+        card0 = card;
         since = now;
         frames = 0;
     }

@@ -34,6 +34,9 @@ llvm = os.path.realpath(args[args.index('--llvm') + 1]).replace('\\', '/')
 jobs = args[args.index('--jobs') + 1] if '--jobs' in args else str(max(1, (os.cpu_count() or 4) // 2))
 out = os.path.abspath(args[0]).replace('\\', '/')
 CLANG = llvm + '/bin/clang++.exe'
+NOTES = PROJ + '/notes/hot-gnu.profdata'   # which code runs hot (dw3xl/note_hot_code.py --llvm ...)
+if not os.path.exists(NOTES):
+    sys.exit('notes/hot-gnu.profdata is missing: dw3xl/note_hot_code.py --llvm ' + llvm)
 # (the same words are in launcher/src/maker.cpp)
 FLAGS = ['-DNTDDI_VERSION=0x0A00000C', '-DPS2_GPU', '-D_WIN32_WINNT=0x0A00', '-O3', '-DNDEBUG', '-std=gnu++20']
 LIBRARIES = ['lib%s.a' % n for n in ('advapi32', 'c++', 'comdlg32', 'dbghelp', 'dwmapi', 'gdi32', 'kernel32', 'm', 'mingw32', 'mingwex', 'moldname', 'msvcrt', 'ntdll', 'ole32', 'oleaut32', 'psapi',
@@ -59,12 +62,13 @@ os.makedirs(out)
 
 maps = ' '.join('"-ffile-prefix-map=%s=%s"' % pair for pair in ((ENGINE, 'engine'), (llvm, 'llvm')))
 run(['cmake', '-S', ENGINE, '-B', BUILD, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=%s/bin/clang.exe' % llvm, '-DCMAKE_CXX_COMPILER=' + CLANG, '-DCMAKE_CXX_FLAGS=' + maps,
-     '-DPS2_GENERATED=%s/generated/dw3xl' % ENGINE, '-DPS2_WGPU_DIR=%s/tools/wgpu' % PROJ, '-DPS2_WGPU_SHARED=ON', '-DSDL2_DIR=%s/tools/SDL2-2.32.10/cmake' % PROJ])
+     '-DPS2_GENERATED=%s/generated/dw3xl' % ENGINE, '-DPS2_PROFILE_DATA=' + NOTES, '-DPS2_WGPU_DIR=%s/tools/wgpu' % PROJ, '-DPS2_WGPU_SHARED=ON', '-DSDL2_DIR=%s/tools/SDL2-2.32.10/cmake' % PROJ])
 hosts = re.findall(r'^(CMakeFiles/ps2run\.dir/host[^:]*\.obj):', run(['ninja', '-C', BUILD, '-t', 'targets', 'all']), re.M)
 run(['ninja', '-C', BUILD, '-j', jobs, 'libps2runtime.a', 'eerecomp.exe', 'vurecomp.exe', 'ioprecomp.exe', *hosts])
 for name in ('eerecomp.exe', 'vurecomp.exe', 'ioprecomp.exe'):
     copy(BUILD + '/' + name, 'bin/' + name)
 copy(BUILD + '/libps2runtime.a', 'engine/libps2runtime.a')
+copy(NOTES, 'engine/hot.profdata')
 for path in hosts:
     copy(BUILD + '/' + path, 'engine/host/' + os.path.basename(path).replace('.cpp.obj', '.o').replace('.rc.obj', '_rc.o'))
 
@@ -112,7 +116,7 @@ for at, folders, names in os.walk(out):
         path = os.path.join(at, name)
         data = open(path, 'rb').read()
         size, count = size + len(data), count + 1
-        if os.path.relpath(path, out).replace('\\', '/').startswith(('llvm/', 'engine/include/')):
+        if os.path.relpath(path, out).replace('\\', '/').startswith(('llvm/', 'engine/include/', 'engine/hot.profdata')):
             digest.update(name.encode() + hashlib.sha256(data).digest())
 open(out + '/id.txt', 'w', newline='\n').write(digest.hexdigest() + '\n')
 print('%d files, %.0f MB to make the game with' % (count, size / 1e6))

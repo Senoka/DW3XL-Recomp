@@ -66,17 +66,17 @@ def named(values, special, form='%s'):
 # The window's presets (launcher/src/options.hpp has the same).
 KEYS = ('scale', 'unit_limit', 'view_distance', 'soldier_distance', 'squad_size', 'ee_rate', 'battle_size', 'soldier_fighters', 'widescreen', 'fsr', 'soldier_models', 'fov', 'battle_sounds')
 PRESETS = {
-    'Original': (('1', '22', '1', '1', '1', '100', '128', '0', '5', '0', '0', '0', '41.5', '0'), 0),
+    'Original': (('1', '22', '1', '1', '1', '100', '128', '5', '0', '0', '0', '41.5', '0'), 0),
     'Balanced': (tuple(start[k] for k in KEYS), 0),
-    'Big Battles': (('3', '0', '3', '0', '3', '600', '600', '6', '10', '1', '1', '2', '55', '1'), 2),
-    'Everything': (('5', '1000', '5', '0', '5', '600', '1000', '6', '0', '1', '1', '0', '55', '1'), 4),
+    'Big Battles': (('3', '0', '3', '0', '3', '600', '600', '10', '1', '1', '2', '55', '1'), 2),
+    'Everything': (('5', '1000', '5', '0', '5', '600', '1000', '0', '1', '1', '0', '55', '1'), 4),
 }
 
 # The launcher shows the first choice that fits: this one sets nothing, so it fits when no other does.
 OWN = ('Your Own Mix', {})
 
 settings = [
-    setting('preset', 'Preset', 'Start Here', 'Sets everything below at once. Balanced suits most PCs.', [(name, {**dict(zip(KEYS, values)), **fx(k)}) for name, (values, k) in PRESETS.items()] + [OWN]),
+    setting('preset', 'Preset', 'Start Here', 'Sets everything below at once. Balanced suits most PCs.', [(name, {**dict(zip(KEYS, values, strict=True)), **fx(k)}) for name, (values, k) in PRESETS.items()] + [OWN]),
     {'id': 'window', 'label': 'Window', 'group': 'Picture', 'in': 'args', 'help': 'F11 switches while you play. Big Picture mode is always full screen.',
      'choices': [{'label': 'Window', 'args': []}, {'label': 'Full Screen', 'args': ['--fullscreen']}]},
     setting('scale', 'Resolution', 'Picture', 'How sharp the picture is. Lower it first if the game runs slowly.',

@@ -169,6 +169,7 @@ double vu_thread_idle_ms();
 void add_vu_idle_ms(double ms);
 void add_emu_paced_ms(double ms);
 double emu_thread_idle_ms();
+unsigned long game_thread_id();  // the thread the game's code runs on, for the profiler
 double thread_waited_ms(int role);
 std::uint64_t vu1_interpreted_calls();
 // Native VU programs that had to rerun on their exact path (dw3_native_vu.cpp).
@@ -185,6 +186,10 @@ bool parse_press(const std::string &spec, Press &press);
 bool parse_axis(const std::string &spec, AxisPress &press);
 bool load_patches(const std::string &path);
 double gpu_busy_ms();
+// Of the drawing: how long its thread waited for the jobs before to be handed over, and how long handing them
+// over took (without the wait for the screen).
+double drawing_room_ms();
+double drawing_handing_ms();
 void browser_yield();
 std::uint64_t frames_run();
 std::uint64_t primitives_drawn();

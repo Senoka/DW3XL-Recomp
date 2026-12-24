@@ -104,6 +104,8 @@ void profile(std::string path) {
     // PS2_PROFILE_FROM / PS2_PROFILE_TO: sample only between these frame counts (the heavy part of a run).
     const std::uint64_t from = std::getenv("PS2_PROFILE_FROM") ? std::strtoull(std::getenv("PS2_PROFILE_FROM"), nullptr, 10) : 0;
     const std::uint64_t to = std::getenv("PS2_PROFILE_TO") ? std::strtoull(std::getenv("PS2_PROFILE_TO"), nullptr, 10) : ~0ull;
+    // PS2_PROFILE_STACKS=<file>: also who called whom in the game thread, a line a sample: offsets, innermost first.
+    static std::FILE *stacks = std::getenv("PS2_PROFILE_STACKS") ? std::fopen(std::getenv("PS2_PROFILE_STACKS"), "w") : nullptr;
     while (g_running.load()) {
         const auto now = std::chrono::steady_clock::now();
         const std::uint64_t frame = ps2::frame_count();
@@ -133,8 +135,25 @@ void profile(std::string path) {
             if (!sampling || !wanted) break;
             if (SuspendThread(h) == static_cast<DWORD>(-1)) continue;
             CONTEXT c{};
-            c.ContextFlags = CONTEXT_CONTROL;
+            std::uintptr_t chain[96];
+            int deep = 0;
+            const bool walk = stacks && id == ps2::game_thread_id();
+            c.ContextFlags = walk ? CONTEXT_CONTROL | CONTEXT_INTEGER : CONTEXT_CONTROL;
             if (GetThreadContext(h, &c)) {
+                for (CONTEXT w = c; walk && deep < 96 && w.Rip;) {
+                    chain[deep++] = w.Rip;
+                    DWORD64 image = 0;
+                    PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(w.Rip, &image, nullptr);
+                    if (fn) {
+                        void *data = nullptr;
+                        DWORD64 frame_at = 0;
+                        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, w.Rip, fn, &w, &data, &frame_at, nullptr);
+                    } else if (deep == 1) {
+                        w.Rip = *reinterpret_cast<DWORD64 *>(w.Rsp), w.Rsp += 8;
+                    } else {
+                        break;
+                    }
+                }
                 ++totals[id];
                 const std::uintptr_t ip = c.Rip;
                 const bool inside = ip >= base && ip - base < 0x10000000;
@@ -149,9 +168,11 @@ void profile(std::string path) {
                 }
             }
             ResumeThread(h);
+            for (int k = 0; k < deep; ++k) std::fprintf(stacks, "%llX%c", static_cast<unsigned long long>(chain[k] >= base && chain[k] - base < 0x10000000 ? chain[k] - base : 0), k + 1 < deep ? ' ' : '\n');
         }
         if (now - last_write > std::chrono::seconds(10) || !sampling) {
             last_write = now;
+            if (!sampling && stacks) std::fclose(stacks), stacks = nullptr;
             if (!sampling) final_written = true;  // window over: write once, then stop
             if (std::FILE *f = std::fopen(path.c_str(), "w")) {
                 for (auto &[id, table] : hits) {

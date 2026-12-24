@@ -212,13 +212,10 @@ void fx_people(WGPURenderPassEncoder pass, const std::vector<HwJob> &jobs, const
             if (h.width != f.width) continue;  // (drawn to somewhere else)
             const std::uint32_t offset = h.param * kParamStride;
             wgpuRenderPassEncoderSetBindGroup(pass, 1, mesh, 1, &offset);
-            for (std::size_t k = 0; k < h.draws.size();) {
-                const std::uint32_t first = h.draws[k].first;
-                std::uint32_t end = first + h.draws[k].count;
-                const bool skinned = h.draws[k].skinned;
-                for (++k; k < h.draws.size() && h.draws[k].skinned == skinned && h.draws[k].first == end; ++k) end += h.draws[k].count;
-                if (skinned || shadow || all) wgpuRenderPassEncoderDraw(pass, (end - first) * 3, 1, first * 3 + (skinned ? kSkinBase : 0), c);
-            }
+            static std::vector<HwSpan> spans;
+            hw_spans(h.draws, false, spans);
+            for (const HwSpan &s : spans)
+                if (s.skinned || shadow || all) wgpuRenderPassEncoderDraw(pass, (s.end - s.first) * 3, 1, s.first * 3 + (s.skinned ? kSkinBase : 0), c);
         }
     }
 }

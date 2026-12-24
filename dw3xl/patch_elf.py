@@ -443,6 +443,30 @@ KEYS_CODE = {
                 0x0000882D],  # move s1,zero
 }
 
+# Loops that ask something of everybody: the runtime moves their counters past those who are certainly too far
+# away (dw3_skips.cpp). DW3_NO_SKIPS=1 leaves it out.
+#   0x1E8A84, the top of a round of 0x1E8A20 (what an arrow or a wave reaches): nop; lw v1,0xC(s1)
+#   0x18A1D0, the top of a round of 0x18A140 (a squadmate in the way): lbu v0,0x233(s5); beq v0,s0,0x18A3B4 with
+#   addu v0,s4,s3 in its delay slot
+SKIP_REACH_CAVE, SKIP_WAY_CAVE = 0x0606BFA0, 0x0606BFC0
+SKIP_HOOK = {0x001E8A84: (0x00000000, 0x08000000 | (SKIP_REACH_CAVE >> 2)),
+             0x0018A1D0: (0x92A20233, 0x08000000 | (SKIP_WAY_CAVE >> 2)),
+             0x0018A1D4: (0x10500077, 0x00000000)}
+SKIP_CODE = {
+    SKIP_REACH_CAVE: [0x0000000D,   # break: the runtime's cue
+                      0x8E23000C,   # lw v1,0xC(s1)
+                      0x08000000 | (0x001E8A8C >> 2),   # j 0x1E8A8C
+                      0x00000000],  # nop
+    SKIP_WAY_CAVE: [0x0000000D,   # break
+                    0x92A20233,   # lbu v0,0x233(s5)
+                    0x10500003,   # beq v0,s0,+3: himself
+                    0x02931021,   # addu v0,s4,s3
+                    0x08000000 | (0x0018A1DC >> 2),   # j 0x18A1DC
+                    0x00000000,   # nop
+                    0x08000000 | (0x0018A3B4 >> 2),   # j 0x18A3B4: the next one
+                    0x00000000],  # nop
+}
+
 # The drawing list on several cores. 0x15C7E0 builds what is sent to draw the people: it sorts the
 # draw slots by model (comparing every slot with every other: 250,000 comparisons with 700 people),
 # writes each one's lights, matrices and calls of its model (0x15DF20, 0x15DB70), the trails of
@@ -1868,6 +1892,13 @@ def main():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))
         for base, words in KEYS_CODE.items():
+            assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
+            patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
+    if not os.environ.get('DW3_NO_SKIPS'):
+        for address, (was, now) in SKIP_HOOK.items():
+            assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
+            patches.append((2, address, 4, now))
+        for base, words in SKIP_CODE.items():
             assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
             patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
     elf_only = set()   # words the runtime need not write again every frame

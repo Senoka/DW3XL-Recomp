@@ -205,12 +205,14 @@ namespace localmap { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace sound { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace settings { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace target { bool on_break(Cpu &c, std::uint32_t pc); }
+namespace skips { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace menu { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace empires { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace squads { bool on_break(Cpu &c, std::uint32_t pc); }
 namespace camera { bool on_break(Cpu &c, std::uint32_t pc); }
 
 void breakpoint(Cpu &c, std::uint32_t pc) {
+    if (skips::on_break(c, pc)) return;   // (by far the most often)
     if (parallel::on_break(c, pc)) return;
     if (drawlist::on_break(c, pc)) return;
     if (effects::on_break(c, pc)) return;

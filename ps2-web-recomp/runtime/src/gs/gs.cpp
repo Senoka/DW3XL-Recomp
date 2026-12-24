@@ -1287,6 +1287,8 @@ void detach_window() {
 #endif
 }
 
+double drawing_room_ms() { return gpu::room_wait_ms(); }
+double drawing_handing_ms() { return gpu::handing_ms(); }
 double gpu_busy_ms() {
 #ifdef PS2_GPU
     return gpu::busy_ms();

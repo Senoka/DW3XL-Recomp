@@ -128,6 +128,12 @@ struct Pixel {
 // gs.wgsl plot() for what gpu.cpp lets through, up to the blending.
 @fragment
 fn fs_tri(in: Corner) -> Pixel {
+    if (SOFT != 0u) {  // a stretch of soft edges may have others between (gpu.cpp hw_spans)
+        let modes = data[in.setup + 7u];
+        if ((data[in.setup] & F_ATE) == 0u || (modes & 7u) == 1u || ((modes >> 4u) & 3u) != 1u) {
+            discard;
+        }
+    }
     var s = setup_fields(in.setup);
     let sx = u32(in.at.x);
     let sy = u32(in.at.y);

@@ -247,10 +247,12 @@ std::string make(const setup::Places &places, const Bytes &slus, const Bytes &ov
     std::vector<std::size_t> again;
     const auto from = std::chrono::steady_clock::now();
     const std::wstring common = L"-DNTDDI_VERSION=0x0A00000C -DPS2_GPU -D_WIN32_WINNT=0x0A00 -DNDEBUG -std=gnu++20 -w -I" + quoted((kit / L"engine" / L"include").wstring());
+    const fs::path hot = kit / L"engine" / L"hot.profdata";  // which code runs hot (ps2-web-recomp/CMakeLists.txt PS2_PROFILE_DATA)
+    const std::wstring notes = fs::exists(hot, error) ? L" -fprofile-use=" + quoted(hot.generic_wstring()) : L"";
     const auto compile = [&](const Part &p, const wchar_t *level) {
         const std::wstring made = L"o_" + setup::wide(p.key) + L".o";
         std::error_code e;
-        if (runner.run(kit / L"llvm" / L"bin" / L"clang++.exe", common + L" " + level + L" -I" + p.version + L" -c " + p.version + L"/" + p.source.filename().wstring() + L" -o " + made) != 0) return false;
+        if (runner.run(kit / L"llvm" / L"bin" / L"clang++.exe", common + notes + L" " + level + L" -I" + p.version + L" -c " + p.version + L"/" + p.source.filename().wstring() + L" -o " + made) != 0) return false;
         fs::rename(work / made, parts / (p.key + ".o"), e);  // (whole, or not there)
         return !e;
     };

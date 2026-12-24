@@ -220,6 +220,14 @@ void mark_guest_thread() {
 #endif
 }
 
+unsigned long game_thread_id() {
+#ifdef _WIN32
+    return g_guest_thread.load();
+#else
+    return 0;
+#endif
+}
+
 void start_sampler() {
 #ifdef _WIN32
     const char *path = std::getenv("PS2_SAMPLE");

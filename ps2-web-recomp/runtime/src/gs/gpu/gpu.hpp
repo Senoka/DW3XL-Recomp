@@ -91,7 +91,9 @@ void park();
 // 640x448 RGBA drawn over the picture (nullptr hides it); copied, safe from any thread.
 void set_overlay(const std::uint32_t *rgba, std::uint32_t times = 1);
 bool present(const DisplaySource &src);
-double busy_ms();
+double busy_ms();       // the card's own time
+double room_wait_ms();  // the drawing thread waited for the jobs before
+double handing_ms();    // the thread that hands jobs to the driver was at it, without waiting for the screen
 void stats();
 
 }

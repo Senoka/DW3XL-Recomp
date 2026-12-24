@@ -44,12 +44,15 @@
 // average, or weighting the overlaps by depth (PS2_DW3_PUSH_STYLE=weighted), did no better overall
 // (single battles differ a lot: compare several). The game's pass took 445K-785K emulated cycles a
 // frame with 40 per squad (5% of the game thread); this one takes 26-61 us.
+#include "dw3_parallel.hpp"
 #include "ps2/fpu.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/settings.hpp"
 #include "ps2/system.hpp"
 #include "ps2/vu.hpp"
+
+#include <xmmintrin.h>
 
 #include <algorithm>
 #include <bit>
@@ -213,8 +216,6 @@ struct Grid {
     std::vector<std::uint16_t> bucket[kBuckets];
     std::vector<std::uint32_t> used;
     std::vector<std::uint32_t> home;
-    std::vector<std::uint32_t> stamp;
-    std::uint32_t query = 0;
 
     static std::int32_t cell(float v) {
         if (!(v > -1.0e7f && v < 1.0e7f)) return 0;
@@ -227,7 +228,6 @@ struct Grid {
         for (std::uint32_t b : used) bucket[b].clear();
         used.clear();
         home.assign(n, ~0u);
-        if (stamp.size() < n) stamp.resize(n, 0);
     }
     void put(std::uint32_t i, float x, float z) {
         const std::uint32_t h = hash(cell(x), cell(z));
@@ -246,7 +246,10 @@ struct Grid {
     }
     // Every body whose cell meets the square of half-size r around (x, z), once each.
     template <typename F>
-    void around(float x, float z, float r, F &&f) {
+    void around(float x, float z, float r, F &&f) const {
+        static thread_local std::vector<std::uint32_t> stamp;   // (several threads look at once: pass_room)
+        static thread_local std::uint32_t query = 0;
+        if (stamp.size() < home.size()) stamp.resize(home.size(), 0);
         if (++query == 0) {
             std::fill(stamp.begin(), stamp.end(), 0u);
             query = 1;
@@ -654,21 +657,39 @@ void pass_room(const Layout &l, Guest &g, const Cpu &c, Stats &s) {
     static std::vector<Two> pairs;
     pairs.clear();
     constexpr float kSoon = 24.0f;
-    for (std::uint32_t i = 0; i < n; ++i) {
+    // On the posing threads, some people each, and put together in their order: the sums below are the same
+    // to the last bit however many take part. Who is not a plain circle needs the game's own test (look),
+    // which only this thread can run: those are marked (sum < 0) and settled when all are there.
+    constexpr std::uint32_t kShare = 4, kShares = 512;   // (a thread takes 16 shares at a time)
+    struct Share {
+        std::vector<Two> pairs;
+        std::uint64_t tests = 0;
+    };
+    static Share shares[kShares];
+    static const Layout *layout;
+    static float reach;
+    static unsigned rounding;
+    layout = &l, reach = most, rounding = _mm_getcsr();
+    const std::uint32_t count_shares = static_cast<std::uint32_t>(std::min<std::size_t>((n + kShare - 1) / kShare, kShares));
+    static std::uint32_t per_share;
+    per_share = count_shares ? static_cast<std::uint32_t>((n + count_shares - 1) / count_shares) : 0;
+    const auto find = [](std::uint32_t part) {
+        _mm_setcsr(rounding);   // (the helpers keep that of whatever they did last)
+        Share &mine = shares[part];
+        mine.pairs.clear(), mine.tests = 0;
+        const std::uint32_t all_people = static_cast<std::uint32_t>(g_bodies.size());
+        for (std::uint32_t i = part * per_share; i < std::min(all_people, (part + 1) * per_share); ++i) {
         const Body &m = g_bodies[i];
-        g_grid.around(m.x, m.z, m.bound + most + kSoon, [&](std::uint32_t j) {
+        g_grid.around(m.x, m.z, m.bound + reach + kSoon, [&](std::uint32_t j) {
             if (j <= i) return;
             const Body &o = g_bodies[j];
-            const bool a = may_move(l, m, o), b = may_move(l, o, m);
+            const bool a = may_move(*layout, m, o), b = may_move(*layout, o, m);
             if (!a && !b) return;
             float sum = 100.0f;
             const float dx = m.x - o.x, dz = m.z - o.z, high = std::fabs(as_float(ld32(m.ch + 0x180)) - as_float(ld32(o.ch + 0x180)));
-            ++s.tests;
+            ++mine.tests;
             if (m.shape == 1 || m.shape == 2 || o.shape == 1 || o.shape == 2) {
-                const std::uint32_t p0[4] = {ld32(m.ch + 0x150), ld32(m.ch + 0x180), ld32(m.ch + 0x158), ld32(m.ch + 0x15C)};
-                const Pair p = look(g, v, m, p0, o);
-                if (!p.hit) return;
-                sum = as_float(p.sum);
+                sum = -1.0f;
             } else if (!fights[i] && !fights[j] && ld8(m.ch + 0x234) == ld8(o.ch + 0x234)) {
                 sum = kFile;
                 if (high > 160.0f || dx * dx + dz * dz > (sum + kSoon) * (sum + kSoon)) return;
@@ -676,8 +697,33 @@ void pass_room(const Layout &l, Guest &g, const Cpu &c, Stats &s) {
                 return;
             }
             const float all = w[i] + w[j];
-            pairs.push_back({i, j, sum, a && b ? w[i] / all : a ? 1.0f : 0.0f, a && b ? w[j] / all : b ? 1.0f : 0.0f});
+            mine.pairs.push_back({i, j, sum, a && b ? w[i] / all : a ? 1.0f : 0.0f, a && b ? w[j] / all : b ? 1.0f : 0.0f});
         });
+        }
+    };
+    if (count_shares > 3 && parallel::thread_count() > 1) {
+        static parallel::Batch batch;
+        parallel::start_batch(batch, c);
+        batch.each = find;
+        batch.count = count_shares;
+        batch.chunk = 1;
+        parallel::run_on_all(batch);
+        batch.each = nullptr;
+    } else {
+        for (std::uint32_t part = 0; part < count_shares; ++part) find(part);
+    }
+    for (std::uint32_t part = 0; part < count_shares; ++part) {
+        s.tests += shares[part].tests;
+        for (Two &t : shares[part].pairs) {
+            if (t.sum < 0.0f) {
+                const Body &m = g_bodies[t.a], &o = g_bodies[t.b];
+                const std::uint32_t p0[4] = {ld32(m.ch + 0x150), ld32(m.ch + 0x180), ld32(m.ch + 0x158), ld32(m.ch + 0x15C)};
+                const Pair p = look(g, v, m, p0, o);
+                if (!p.hit) continue;
+                t.sum = as_float(p.sum);
+            }
+            pairs.push_back(t);
+        }
     }
     for (int round = 0; round < kRounds; ++round) {
         std::fill(by.begin(), by.end(), 0.0f);

@@ -577,14 +577,14 @@ void show_speed() {
         gpu_start = ps2::gpu_busy_ms();
         emu_start = emu_idle();
         vu_start = ps2::vu_thread_idle_ms();
-        gs_start = ps2::thread_waited_ms(2);
+        gs_start = ps2::thread_waited_ms(2) + ps2::drawing_room_ms();
         interpreted_start = ps2::vu1_interpreted_calls();
         paced_start = g_paced_ms.load();
     }
     ++frames;
     const double seconds = static_cast<double>(now - start) / static_cast<double>(SDL_GetPerformanceFrequency());
     if (seconds < 1.0) return;
-    const double cpu = process_cpu_seconds(), gpu = ps2::gpu_busy_ms(), emu = emu_idle(), vu = ps2::vu_thread_idle_ms(), gs = ps2::thread_waited_ms(2);
+    const double cpu = process_cpu_seconds(), gpu = ps2::gpu_busy_ms(), emu = emu_idle(), vu = ps2::vu_thread_idle_ms(), gs = ps2::thread_waited_ms(2) + ps2::drawing_room_ms();
     const std::uint64_t interpreted = ps2::vu1_interpreted_calls();
     const std::uint32_t game = ps2::game_frame_counter();
     char title[256];
