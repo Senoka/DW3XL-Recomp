@@ -26,14 +26,7 @@
     "program": ["Dynasty Warriors 3 Xtreme Legends.exe"],
     "args": ["--prepare", "--game={input:game}", "--original={input:original}", "--data={data}"],
     "label": "Building the game from your disc",
-    "done": [
-      "{data}/build/ready.txt",
-      "{data}/build/ps2run.exe",
-      "{data}/build/ps2run-2x.exe",
-      "{data}/build/ps2run-max.exe",
-      "{data}/build/ps2run-4x.exe",
-      "{data}/build/ps2run-100.exe"
-    ]
+    "done": ["{data}/build/ready.txt", "{data}/build/ps2run.exe"]
   },
   "start": {
     "program": ["Dynasty Warriors 3 Xtreme Legends.exe"],
@@ -260,6 +253,40 @@
         {"label": "75", "set": {"fov": "75"}}
       ],
       "defaults": {"fov": "55"}
+    },
+    {
+      "id": "camera_angle",
+      "label": "Camera Angle",
+      "group": "Picture",
+      "help": "Raises the battle camera, a little more with each step.",
+      "choices": [
+        {"label": "Original", "set": {"camera_angle": "0"}},
+        {"label": "1", "set": {"camera_angle": "1"}},
+        {"label": "2", "set": {"camera_angle": "2"}},
+        {"label": "3", "set": {"camera_angle": "3"}},
+        {"label": "4", "set": {"camera_angle": "4"}},
+        {"label": "5", "set": {"camera_angle": "5"}}
+      ],
+      "defaults": {"camera_angle": "0"}
+    },
+    {
+      "id": "camera_speed",
+      "label": "Camera Speed",
+      "group": "Picture",
+      "help": "How fast the right stick turns the battle camera.",
+      "choices": [
+        {"label": "1", "set": {"camera_speed": "1"}},
+        {"label": "2", "set": {"camera_speed": "2"}},
+        {"label": "3", "set": {"camera_speed": "3"}},
+        {"label": "4", "set": {"camera_speed": "4"}},
+        {"label": "5", "set": {"camera_speed": "5"}},
+        {"label": "6", "set": {"camera_speed": "6"}},
+        {"label": "7", "set": {"camera_speed": "7"}},
+        {"label": "8", "set": {"camera_speed": "8"}},
+        {"label": "9", "set": {"camera_speed": "9"}},
+        {"label": "10", "set": {"camera_speed": "10"}}
+      ],
+      "defaults": {"camera_speed": "5"}
     },
     {
       "id": "view_distance",

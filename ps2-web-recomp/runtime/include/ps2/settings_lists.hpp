@@ -21,6 +21,9 @@ inline constexpr std::array<std::uint32_t, 10> kCpuSpeeds{100, 150, 200, 250, 30
 inline constexpr std::array<std::uint32_t, 15> kBattleSizes{128, 192, 240, 280, 320, 360, 400, 440, 480, 600, 672, 700, 800, 900, 1000};
 // Battle camera field of view in degrees (the game's own is 41.5).
 inline constexpr std::array<float, 8> kFovs{41.5f, 45.0f, 50.0f, 55.0f, 60.0f, 64.0f, 70.0f, 75.0f};
+// How far the battle camera is raised (0 = the game's), and how fast the right stick turns it.
+inline constexpr std::array<std::uint32_t, 6> kCameraAngles{0, 1, 2, 3, 4, 5};
+inline constexpr std::array<std::uint32_t, 10> kCameraSpeeds{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
 // How many soldiers may go for one enemy soldier at once (5 = the game's; 0 = no limit).
 inline constexpr std::array<std::uint32_t, 6> kFighters{5, 8, 10, 15, 20, 0};
 

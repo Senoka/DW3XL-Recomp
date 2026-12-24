@@ -1,10 +1,13 @@
 # pnach sections (from user_SLUS-20617_C22D5152.pnach) compiled into the executable.
-# The onscreen limit and view distance they add are controlled live by the F10 settings page.
-# 1000 people slots, generated from the user's 128 Onscreen section by make_onscreen.py
+# The onscreen limit and view distance they add are controlled live by the settings.
+# One program runs every squad size: patch_elf.py wide_members() widens the 20-member layout to hold 100, and
+# the runtime says how many a squad gets when a battle starts (SQUAD_COUNT_WORD).
 Onscreen Limit (generated)\1000 Onscreen
 DW3XL visuals\Double scenery distance with native soldier ranges - test
-# Listed after the scenery option so its wider active-area hooks win over the native-range restore.
-Soldier Pool (Claude) - Choose ONE\240 soldiers + wider active area (replaces More native squads)
+Squad Size (Claude) - Choose ONE\20 members per squad (leader included)
+Soldier Pool (Claude) - Choose ONE\240 soldiers - pool only (use with Squad Size 10/20)
+# Only when the runtime says so (squad_size 3).
+Battle Size (Claude)\Double troop squads on the map - experimental
 # The game shifts every other frame by half a line (interlaced TV picture); this stops it, so frames no longer shake against each other.
 Visuals\No Interlacing
 # Battle HUD at its natural proportions in 16:9 (the runtime sets its width factor to 1 in 4:3, where it then changes nothing).

@@ -78,13 +78,16 @@ constexpr std::uint32_t kArtBlock = 0x2A20u, kArtW = 128, kArtH = 64;
 constexpr std::uint32_t kSentinel = 0x0A7FFFE0u;
 constexpr std::int32_t kBudget = 0x40000000;
 
-enum Row { kView, kTroops, kSoldiersShown, kBattle, kSquad, kResolution, kCpu, kWide, kDefault, kBack, kRows };
+enum Row { kView, kTroops, kSoldiersShown, kBattle, kSquad, kResolution, kCpu, kWide, kFov, kAngle, kSpeed, kFsr, kModels, kFighting, kSounds, kDefault, kBack, kRows };
 
 std::uint32_t g_gp = 0;
 std::uint32_t g_row = 0;         // the row the page was left on
 bool g_second = false;           // the page of effects shows
 std::uint32_t g_other_row = 0;   // the row the other one was left on
-int g_top = 0;                   // the first row of the second page that shows
+int g_top = 0;                   // the first setting of the page that shows
+bool g_list = false;             // RESOLUTION's list is open
+int g_pick = 0;                  // the line chosen in it
+int g_unsaved = 0;               // frames until a change is written to the file
 bool g_from_right = false;       // which side of the ring the player came down
 
 bool enabled() {
@@ -362,9 +365,9 @@ void title(Packet &p, float x, float y, std::uint32_t z, Colour c) {
 
 using settings::Values;
 
-constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLDIERS", "BATTLE SIZE", "SQUAD SIZE", "RESOLUTION", "CPU POWER", "WIDESCREEN", "DEFAULT", "BACK"};
+constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLDIERS", "BATTLE SIZE", "SQUAD SIZE", "RESOLUTION", "CPU POWER", "WIDESCREEN", "FIELD OF VIEW", "CAMERA ANGLE", "CAMERA SPEED", "FSR UPSCALING", "SOLDIER MODELS", "FIGHTERS", "BATTLE SOUNDS", "DEFAULT", "BACK"};
 // Top to bottom. The page is round: the long names sit where it is widest.
-constexpr Row kOrder[kRows] = {kResolution, kWide, kView, kTroops, kSoldiersShown, kBattle, kSquad, kCpu, kDefault, kBack};
+constexpr Row kOrder[kRows] = {kResolution, kWide, kFsr, kFov, kAngle, kSpeed, kView, kTroops, kSoldiersShown, kModels, kBattle, kSquad, kFighting, kSounds, kCpu, kDefault, kBack};
 
 // The second page: a preset, the effects, and the same two last rows.
 constexpr int kShown = 8;  // settings that fit
@@ -378,14 +381,13 @@ const char *label_of(int i) {
 }
 // Where a row is on the page, from the top; -1: not in sight.
 int place_of(int i) {
-    if (!g_second) return i;
     if (i >= settings_rows()) return kShown + i - settings_rows();
     return i >= g_top && i < g_top + kShown ? i - g_top : -1;
 }
 // The chosen row in sight, with one more beyond it where there is one.
 void scroll_to(int at) {
     const int n = settings_rows();
-    if (!g_second || at >= n) return;
+    if (at >= n) return;
     g_top = std::clamp(g_top, std::max(0, std::min(at + 2, n) - kShown), std::max(0, at - 1));
 }
 
@@ -404,6 +406,13 @@ Step step_of(Row row, const Values &v) {
     case kResolution: return {nearest(kScales, v.scale), static_cast<int>(kScales.size())};
     case kCpu: return {nearest(kCpuSpeeds, v.ee_rate), static_cast<int>(kCpuSpeeds.size())};
     case kWide: return {v.widescreen ? 0 : 1, 2};
+    case kFsr: return {v.fsr ? 0 : 1, 2};
+    case kModels: return {v.soldier_models == 0 ? 0 : v.soldier_models == 2 ? 1 : 2, 3};
+    case kFighting: return {nearest(kFighters, v.soldier_fighters), static_cast<int>(kFighters.size())};
+    case kSounds: return {v.battle_sounds == 1 ? 0 : v.battle_sounds ? 1 : 2, 3};
+    case kFov: return {nearest(kFovs, v.fov), static_cast<int>(kFovs.size())};
+    case kAngle: return {nearest(kCameraAngles, v.camera_angle), static_cast<int>(kCameraAngles.size())};
+    case kSpeed: return {nearest(kCameraSpeeds, v.camera_speed), static_cast<int>(kCameraSpeeds.size())};
     default: return {0, 0};
     }
 }
@@ -419,12 +428,25 @@ void set_step(Row row, Values &v, int at) {
     case kResolution: v.scale = kScales[at]; break;
     case kCpu: v.ee_rate = kCpuSpeeds[at]; break;
     case kWide: v.widescreen = at == 0 ? 1u : 0u; break;
+    case kFsr: v.fsr = at == 0 ? 1u : 0u; break;
+    case kModels: v.soldier_models = at == 0 ? 0u : at == 1 ? 2u : 1u; break;
+    case kFighting: v.soldier_fighters = kFighters[at]; break;
+    case kSounds: v.battle_sounds = at == 0 ? 1u : at == 1 ? 2u : 0u; break;
+    case kFov: v.fov = kFovs[at]; break;
+    case kAngle: v.camera_angle = kCameraAngles[at]; break;
+    case kSpeed: v.camera_speed = kCameraSpeeds[at]; break;
     default: break;
     }
 }
 
+// A change counts at once, and goes to the file when the changing is over: writing it at every step is felt.
 void keep(const Values &v) {
     settings::set(v);
+    g_unsaved = 45;
+}
+void write_down() {
+    if (!g_unsaved) return;
+    g_unsaved = 0;
     if (!settings::save()) std::fprintf(stderr, "[menu] settings not saved (no --settings file)\n");
 }
 
@@ -447,15 +469,24 @@ void step_to(int i, Values &v, int at) {
     else v.effects[i - 1] = static_cast<std::uint8_t>(at);
 }
 
+// "1920 x 1080  (3x)"
+std::string picture_size(const Values &v, std::uint32_t scale) { return say("%u x %u  (%ux)", 640 * scale, (v.widescreen ? 360 : 448) * scale, scale); }
+
 std::string value_of(Row row, const Values &v) {
     switch (row) {
     case kView: return say("%gx", static_cast<double>(v.view_distance));
     case kTroops: return v.soldier_range <= 0.0f ? "As view" : say("%gx", static_cast<double>(v.soldier_range));
     case kSoldiersShown: return v.unit_limit ? say("%u", v.unit_limit) : "Auto";
     case kBattle: return say("%u", v.battle_size);
-    case kSquad: return v.squad_size == 3 ? "20 x 2" : say("%d", men_per_squad(v.squad_size));
-    case kResolution: return say("%ux", v.scale);
+    case kSquad: return v.squad_size == 1 ? "Original" : v.squad_size == 3 ? "20 x 2" : say("%d", men_per_squad(v.squad_size));
+    case kResolution: return picture_size(v, v.scale);
     case kCpu: return say("%u%%", v.ee_rate);
+    case kModels: return v.soldier_models == 0 ? "Normal" : v.soldier_models == 2 ? "Mixed" : "Light";
+    case kFighting: return v.soldier_fighters ? say("%u", v.soldier_fighters) : "No limit";
+    case kSounds: return v.battle_sounds == 1 ? "Calm" : v.battle_sounds ? "Livelier" : "All";
+    case kFov: return say("%.0f", static_cast<double>(v.fov));
+    case kAngle: return v.camera_angle ? say("%u", v.camera_angle) : "Original";
+    case kSpeed: return say("%u", v.camera_speed);
     default: return "";
     }
 }
@@ -468,7 +499,7 @@ std::string value_at(int i, const Values &v) {
 
 struct About { std::string text, note; };
 About about(Row row, const Values &v) {
-    const std::uint32_t running = settings::running_squad_size(), battle = settings::battle_squad_size();
+    const std::uint32_t battle = settings::battle_squad_size();
     switch (row) {
     case kView:
         return {v.view_distance == 1.0f ? "How far you can see.\nAs in the original game." : say("How far you can see.\n%g times as far as the original.", static_cast<double>(v.view_distance)), ""};
@@ -481,17 +512,30 @@ About about(Row row, const Values &v) {
     case kBattle:
         return {v.battle_size == 128 ? "Soldiers on the field at once.\n128, as in the original game." : say("Soldiers on the field at once.\n%u, originally 128.", v.battle_size), "From the next battle."};
     case kSquad: {
-        About a{v.squad_size == 1 ? "Soldiers in each squad.\n10, as in the original game." : v.squad_size == 3 ? "Soldiers in each squad.\n20, and twice the squads." : say("Soldiers in each squad.\n%d, originally 10.", men_per_squad(v.squad_size)), ""};
-        if (running >= 5) a.note = battle && v.squad_size != battle ? "From the next battle." : "";
-        else if (v.squad_size != running) a.note = "After restarting the game.";
+        About a{v.squad_size == 1 ? "Soldiers in each squad.\nAs in the original game." : v.squad_size == 3 ? "Soldiers in each squad.\n20, and twice the squads." : say("Soldiers in each squad.\n%d.", men_per_squad(v.squad_size)), ""};
+        a.note = battle && v.squad_size != battle ? "From the next battle." : "";
         return a;
     }
     case kResolution:
-        return {say("Sharpness of the picture.\n%u x %u.", 640 * v.scale, (v.widescreen ? 360 : 448) * v.scale), v.scale != settings::startup_scale() ? "After restarting the game." : ""};
+        return {v.scale == 1 ? "Sharpness of the picture.\nAs in the original game." : say("Sharpness of the picture.\n%u times the original.", v.scale), v.scale != settings::startup_scale() ? "After restarting the game." : ""};
     case kCpu:
         return {v.ee_rate == 100 ? "Speed of the console.\nBig battles slow down, as on a PS2." : say("Speed of the console.\n%u%%, so big battles run smoothly.", v.ee_rate), ""};
     case kWide:
         return {v.widescreen ? "Shape of the picture.\n16:9, with a wider view." : "Shape of the picture.\n4:3, as in the original game.", (v.widescreen != 0) != g_options.widescreen ? "After restarting the game." : ""};
+    case kFsr:
+        return {"A clearer picture when RESOLUTION\nis lower than your screen's.", ""};
+    case kModels:
+        return {v.soldier_models == 0 ? "How detailed soldiers are.\nAs in the original game." : v.soldier_models == 2 ? "How detailed soldiers are.\nLighter ones far away." : "How detailed soldiers are.\nLighter ones, the fastest.", "From the next battle."};
+    case kFighting:
+        return {v.soldier_fighters == 5 ? "Soldiers who fight one enemy soldier\nat once. 5, as in the original game." : v.soldier_fighters ? say("Soldiers who fight one enemy soldier\nat once. %u, originally 5.", v.soldier_fighters) : "Soldiers who fight one enemy soldier\nat once. As many as there are.", ""};
+    case kSounds:
+        return {v.battle_sounds == 1 ? "How much of a big battle is heard.\nWhat is close to you." : v.battle_sounds ? "How much of a big battle is heard.\nMore of what is around you." : "How much of a big battle is heard.\nEverything.", ""};
+    case kFov:
+        return {v.fov < 41.6f ? "How wide the view is in battle.\nAs in the original game." : say("How wide the view is in battle.\n%.0f degrees, originally 41.", static_cast<double>(v.fov)), ""};
+    case kAngle:
+        return {v.camera_angle ? "Height of the camera in battle.\nRaised, looking down." : "Height of the camera in battle.\nAs in the original game.", ""};
+    case kSpeed:
+        return {"How fast the right stick turns\nthe camera in battle.", ""};
     case kDefault: return {"Sets this page as in the original\ngame, with CPU power at 200%.", ""};
     default: return {"Returns to the options.", ""};
     }
@@ -557,23 +601,31 @@ void set_tables() {
     put(kFreeWord, std::bit_cast<std::uint32_t>(kRingAngle));
 }
 
+// The resolution is chosen from a list.
+bool lists(int i) { return !g_second && i < settings_rows() && kOrder[i] == kResolution; }
+
 void placed(const Cpu &c, std::uint32_t page) {
     if (page == kRing) set_tables();
     if (page != kPage) return;
+    if (g_unsaved == 1) write_down();
+    else if (g_unsaved) --g_unsaved;
     const std::uint32_t g = area();
     for (const std::uint32_t n : {0u, 2u, 3u}) place(n, 0x60);
     place(kFade, 0x80);
     place(kRowLit, 0x80);
     // The bottom bar: Select, Change, Exit on a setting; Select, Enter, Exit on the last two rows.
     const int at = static_cast<int>(std::min<std::uint32_t>(ld32(g + 0x110) == kPage ? ld32(g + 0x118) : g_row, static_cast<std::uint32_t>(rows() - 1)));
-    for (std::uint32_t i = 0; i < 6; ++i) st32(kBarTable + kPage * 24 + 4 * i, at < settings_rows() ? 46 : 47);
+    for (std::uint32_t i = 0; i < 6; ++i) st32(kBarTable + kPage * 24 + 4 * i, at < settings_rows() && !lists(at) ? 46 : 47);
     scroll_to(at);
 
     const Values v = settings::get();
     std::uint32_t run = 0;
-    for (int i = 0; i < settings_rows(); ++i)
+    if (g_list) {
+        for (int i = 0; i < static_cast<int>(settings::kScales.size()); ++i)
+            write_text(c, run++, picture_size(v, settings::kScales[i]), 292, static_cast<int>(row_y(i)) + 8, 200, 24, i == g_pick ? 4 : 7);
+    } else for (int i = 0; i < settings_rows(); ++i)
         if (const int spot = place_of(i); spot >= 0)
-            if (const std::string text = value_at(i, v); !text.empty()) write_text(c, run++, text, 482, static_cast<int>(row_y(spot)) + 8, 110, 24, i == at ? 4 : 7);
+            if (const std::string text = value_at(i, v); !text.empty()) write_text(c, run++, text, lists(i) ? 256 : 482, static_cast<int>(row_y(spot)) + 8, lists(i) ? 200 : 110, 24, i == at ? 4 : 7);
     write_text(c, run++, g_second ? (buttons::xbox() ? "LB/RB: Settings  2/2" : "L1/R1: Settings  2/2") : (buttons::xbox() ? "LB/RB: Effects  1/2" : "L1/R1: Effects  1/2"), 380, 34, 220, 24, 7);
     const About a = about_at(at, v);
     write_text(c, run++, a.text, 238, 334, 360, 44, 7);
@@ -631,16 +683,20 @@ void draw_page(Packet &p) {
         if (spot < 0) continue;
         const float y = row_y(spot), middle = y + 16;
         // The red box, and the yellow frame over the chosen one: the game's, 40 high, less four plain rows.
-        const auto box = [&](std::uint32_t picture, float u, float v0, Colour shade, std::uint32_t z) {
-            p.piece(picture, u, v0, 192, 16, 18, y, z, shade);
-            p.piece(picture, u, v0 + 20, 192, 20, 18, y + 16, z, shade);
+        const auto box = [&](std::uint32_t picture, float u, float v0, Colour shade, std::uint32_t z, float x = 18) {
+            p.piece(picture, u, v0, 192, 16, x, y, z, shade);
+            p.piece(picture, u, v0 + 20, 192, 20, x, y + 16, z, shade);
         };
         box(kBoxes, 272, 288, c, 32);
         // The page's round edge covers the left of the box: centre the name in what is left.
         const float edge = 320 - std::sqrt(295.0f * 295.0f - (middle - 224) * (middle - 224)) + 7, right = 199;
         word(p, label_of(i), (edge + right) / 2, middle - 5, right - edge, 32, c);
         if (static_cast<std::uint32_t>(i) == at) box(kRingLight, 0, 320, shade_of(kRowLit), 36);
-        if (!g_second && kOrder[i] == kWide) {
+        if (g_list) continue;
+        if (lists(i)) {
+            box(kBoxes, 272, 288, c, 32, 236);
+            word(p, "V", 414, middle - 5, 20, 32, c);
+        } else if (!g_second && i < settings_rows() && (kOrder[i] == kWide || kOrder[i] == kFsr)) {
             const Step s = step_at(i, v);
             for (int k = 0; k < 2; ++k) {
                 const float x = k ? 370.0f : 240.0f;
@@ -654,7 +710,20 @@ void draw_page(Packet &p) {
             p.piece(kWidgets, 112, 0, 16, 27, 233 + 226 * static_cast<float>(s.at) / static_cast<float>(s.count - 1), middle - 12, 34, c);
         }
     }
-    if (g_second) {  // how far down the list this is
+    if (g_list) {  // the sizes there are; a light by the one in use
+        for (int i = 0; i < static_cast<int>(settings::kScales.size()); ++i) {
+            const float y = row_y(i);
+            const auto box = [&](std::uint32_t picture, float u, float v0, Colour shade, std::uint32_t z) {
+                p.piece(picture, u, v0, 192, 16, 274, y, z, shade);
+                p.piece(picture, u, v0 + 20, 192, 20, 274, y + 16, z, shade);
+            };
+            box(kBoxes, 272, 288, c, 32);
+            if (i == g_pick) box(kRingLight, 0, 320, shade_of(kRowLit), 36);
+            p.piece(kWidgets, 112, 64, 32, 32, 236, y, 39, c);
+            if (settings::kScales[i] == v.scale) p.piece(kWidgets, 112, 32, 32, 32, 236, y, 40, c);
+        }
+    }
+    {  // how far down the page this is
         const float n = static_cast<float>(settings_rows()), tall = 32.0f * kShown - 12;
         p.piece(kWidgets, 369, 233, 6, 6, 584, 76, 4, tall, 32, times({0x20, 0x14, 0x08, 0x50}, 1, static_cast<float>(c.a) / 128));
         p.piece(kWidgets, 369, 233, 6, 6, 584, 76 + tall * static_cast<float>(g_top) / n, 4, tall * kShown / n, 34, times({0x70, 0x3A, 0x08, 0x70}, 1, static_cast<float>(c.a) / 128));
@@ -701,6 +770,8 @@ void go_to(const Cpu &c, std::uint32_t page) {
     const std::uint32_t g = area();
     // Page 22's row would be kept in g+0x178, which belongs to the controller page.
     const std::uint32_t kept = ld32(g + 0x178);
+    g_list = false;
+    write_down();
     if (page != kPage) {  // (the settings come first the next time)
         g_row = std::min<std::uint32_t>(ld32(g + 0x118), static_cast<std::uint32_t>(rows() - 1));
         g_leaving = g_second;
@@ -746,6 +817,24 @@ void page_input(Cpu &c) {
     const std::uint32_t g = area(), n = static_cast<std::uint32_t>(rows()), at = std::min<std::uint32_t>(ld32(g + 0x118), n - 1);
     const int row = static_cast<int>(at);
     set32(c.r[2], 0);
+    if (g_list && !lists(row)) g_list = false;
+    if (g_list) {
+        const int n_sizes = static_cast<int>(settings::kScales.size());
+        if (pressed & kCross) {
+            Values v = settings::get();
+            v.scale = settings::kScales[g_pick];
+            keep(v);
+            g_list = false;
+            sound(c, 3);
+        } else if (pressed & kTriangle) {
+            g_list = false;
+            sound(c, 4);
+        } else if (held & (kUp | kDown)) {
+            g_pick = (g_pick + (held & kUp ? n_sizes - 1 : 1)) % n_sizes;
+            sound(c, 1);
+        }
+        return;
+    }
     if ((pressed & kTriangle) || ((pressed & kCross) && is_back(row))) {
         sound(c, 4);
         for (std::uint32_t i = 0; i < 64; ++i) st32(g + 0x1CE0u + 4 * i, 0);
@@ -777,7 +866,19 @@ void page_input(Cpu &c) {
         v.battle_size = 128;
         v.squad_size = 1;
         v.ee_rate = original.ee_rate;
+        v.fov = original.fov;
+        v.fsr = original.fsr;
+        v.soldier_models = 0;
+        v.soldier_fighters = 5;
+        v.battle_sounds = 0;
+        v.camera_angle = original.camera_angle;
+        v.camera_speed = original.camera_speed;
         keep(v);
+        sound(c, 3);
+    } else if (lists(row)) {
+        if (!(pressed & (kCross | kLeft | kRight))) return;
+        g_list = true;
+        g_pick = settings::nearest(settings::kScales, settings::get().scale);
         sound(c, 3);
     } else if ((held & (kLeft | kRight)) && row < settings_rows()) {
         Values v = settings::get();
@@ -787,7 +888,7 @@ void page_input(Cpu &c) {
         if (to == s.at && !own) return;
         step_to(row, v, to);
         keep(v);
-        sound(c, !g_second && kOrder[row] == kWide ? 1 : 0xE);
+        sound(c, !g_second && (kOrder[row] == kWide || kOrder[row] == kFsr) ? 1 : 0xE);
     }
 }
 

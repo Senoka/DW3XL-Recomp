@@ -52,23 +52,18 @@ Run-Python @((Join-Path $Pack 'make_recomplauncher.py'), (Join-Path $Proj 'recom
 Copy-File (Join-Path $Proj 'recomplauncher.json') (Join-Path $Stage 'recomplauncher.json')
 
 # 2. What makes the game on the player's PC, and the libraries it loads.
-$Squads = @(@('', ''), @('2x', '-2x'), @('max', '-max'), @('4x', '-4x'), @('100', '-100'))   # profile, program suffix
 Run-Python @((Join-Path $Pack 'make_engine.py'), (Join-Path $Stage 'game\make'), '--llvm', $Llvm)
 Copy-File (Join-Path $Proj 'tools\SDL2-2.32.10\lib\x64\SDL2.dll') (Join-Path $Stage 'game\SDL2.dll')
 Copy-File (Join-Path $Proj 'tools\wgpu\lib\wgpu_native.dll') (Join-Path $Stage 'game\wgpu_native.dll')
 foreach ($file in 'dw3_dlss.dll', 'nvngx_dlss.dll', 'dxcompiler.dll', 'dxil.dll') { Copy-File (Join-Path $Proj "tools\upscaler\$file") (Join-Path $Stage "game\$file") }   # DLSS (dlss\README.md)
 
-# 3. For each squad size: the patch list its program applies while it runs, and the delta that
-#    rebuilds its patched executable from the one on the player's disc. program_id.txt names the
-#    five results (their SHA-256): the program copies it to ready.txt once they are made, and makes
-#    them again when the two differ (a newer package unzipped over an older one).
-$ids = @()
-foreach ($s in $Squads) {
-    $p = if ($s[0]) { '_' + $s[0] } else { '' }
-    Copy-File (Join-Path $BuiltGame "patches$p.txt") (Join-Path $Stage "game\patches$p.txt")
-    Run-Python @((Join-Path $Pack 'make_elf_delta.py'), (Join-Path $BuiltGame 'disc\SLUS_206.17'), (Join-Path $BuiltGame "patched$p\SLUS_206.17"), (Join-Path $Stage "game\program$p.delta"))
-    $ids += (Get-FileHash -LiteralPath (Join-Path $BuiltGame "patched$p\SLUS_206.17") -Algorithm SHA256).Hash
-}
+# 3. The patch list the program applies while it runs, and the delta that rebuilds its patched
+#    executable from the one on the player's disc. program_id.txt names the result (its SHA-256):
+#    the program copies it to ready.txt once it is made, and makes it again when the two differ
+#    (a newer package unzipped over an older one).
+Copy-File (Join-Path $BuiltGame 'patches.txt') (Join-Path $Stage 'game\patches.txt')
+Run-Python @((Join-Path $Pack 'make_elf_delta.py'), (Join-Path $BuiltGame 'disc\SLUS_206.17'), (Join-Path $BuiltGame 'patched\SLUS_206.17'), (Join-Path $Stage 'game\program.delta'))
+$ids = @((Get-FileHash -LiteralPath (Join-Path $BuiltGame 'patched\SLUS_206.17') -Algorithm SHA256).Hash)
 # (and what they are compiled with: a new engine makes the game again)
 $ids += (Get-ChildItem -LiteralPath (Join-Path $Stage 'game\make') -Recurse -File | Where-Object { $_.FullName -notmatch '\\llvm\\' } | Sort-Object FullName | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.Substring(0, 8) }) -join ''
 [IO.File]::WriteAllText((Join-Path $Stage 'game\program_id.txt'), ($ids -join ',') + "`r`n", [Text.Encoding]::ASCII)
@@ -90,7 +85,7 @@ Copy-File (Join-Path $Pack 'licenses\LLVM-LICENSE.txt') (Join-Path $licences 'LL
 
 # 6. What this package was made from.
 $commit = (& git.exe -C (Join-Path $Proj 'ps2-web-recomp') rev-parse --short HEAD 2>$null)
-$stamp = @("DW3XL recomp, ready to play (all five squad sizes), packaged $(Get-Date -Format 'yyyy-MM-dd')", "ps2-web-recomp base commit $commit plus local changes",
+$stamp = @("DW3XL recomp, ready to play, packaged $(Get-Date -Format 'yyyy-MM-dd')", "ps2-web-recomp base commit $commit plus local changes",
     "SDL2 2.32.10, wgpu-native $((Get-Content -LiteralPath (Join-Path $Proj 'tools\wgpu\wgpu-native-meta\wgpu-native-git-tag') -TotalCount 1).Trim())")
 [IO.File]::WriteAllLines((Join-Path $Stage 'game\VERSION.txt'), $stamp)
 

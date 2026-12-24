@@ -83,6 +83,8 @@ settings = [
             named(steps('kScales'), {'1': 'Original', '2': '2x, 720p', '3': '3x, 1080p', '4': '4x, 1440p', '6': '6x, 4K'}, '%sx')),
     setting('widescreen', 'Picture Shape', 'Picture', '16:9 shows more at the sides.', [('4:3', '0'), ('16:9', '1')]),
     setting('fov', 'Field of View', 'Picture', 'How wide the view is in battle, in degrees.', named(steps('kFovs'), {'41.5': 'Original (41.5)'})),
+    setting('camera_angle', 'Camera Angle', 'Picture', 'Raises the battle camera, a little more with each step.', named(steps('kCameraAngles'), {'0': 'Original'})),
+    setting('camera_speed', 'Camera Speed', 'Picture', 'How fast the right stick turns the battle camera.', named(steps('kCameraSpeeds'), {})),
     setting('view_distance', 'View Distance', 'Picture', 'How far you can see.', named(steps('kViews'), {'1': 'Original'}, '%sx')),
     setting('soldier_distance', 'Soldier Distance', 'Picture', 'How far away soldiers appear.', named(steps('kSoldiers'), {'1': 'Original', '0': 'Same as the View'}, '%sx'), advanced=True),
     setting('fsr', 'FSR Upscaling', 'Picture', 'A clearer picture when the resolution is lower than your screen. Works on any card.', [('Off', '0'), ('On', '1')], advanced=True),
@@ -113,7 +115,7 @@ missing = set(start) - used
 if missing:
     sys.exit('settings without a row in recomplauncher.json: ' + ', '.join(sorted(missing)))
 
-programs = ['ps2run.exe', 'ps2run-2x.exe', 'ps2run-max.exe', 'ps2run-4x.exe', 'ps2run-100.exe']
+programs = ['ps2run.exe']
 files = ['--game={input:game}', '--original={input:original}', '--data={data}']
 manifest = {
     '$schema': 'https://recomplauncher.com/schema/recomplauncher.json',

@@ -603,10 +603,9 @@ void draw_news() {
 bool g_hold = false;  // only into g_picture: it comes out of the dark later (show_go_on)
 void g_picture_done();
 std::string levels_of(const Campaign &c) { return std::string("Battle: ") + kLevel[static_cast<std::size_t>(c.battle_difficulty)].name + "   Campaign: " + kLevel[static_cast<std::size_t>(c.difficulty)].name; }
-// Squads of 10 to 50 as the player likes take the build with room for that; the others have one size.
-int level_columns() { return settings::running_squad_size() >= 5 ? 3 : 2; }
+constexpr int kLevelColumns = 3;  // the battles' difficulty, the campaign's, the squad size
 int usual_squad() {
-    const int size = static_cast<int>(settings::running_squad_size() >= 5 ? settings::get().squad_size : settings::running_squad_size());
+    const int size = static_cast<int>(settings::get().squad_size);
     return size == 3 ? 2 : std::clamp(size, 1, kMostSquads);  // (3 is 20 men, and twice the squads)
 }
 bool any_campaign() { return std::any_of(g_slots.begin(), g_slots.end(), [](const Campaign &c) { return c.running; }); }
@@ -632,7 +631,7 @@ void draw_outside() {
         button(x, 427, '+', "Select"), button(x, 427, 'x', "Enter"), button(x, 427, 't', "Main menu");
     } else if (g_page == Page::level) {
         // Columns of five each: the two difficulties, and the men in a squad where the game was built for a choice.
-        const int columns = level_columns();
+        const int columns = kLevelColumns;
         const float wide = columns == 3 ? 174.0f : 202.0f, left = 320 - wide * static_cast<float>(columns) / 2;
         window(left - 8, 116, 648 - left, 384);
         text_centred(320, 121, "New game", 1, kPale);
@@ -1239,7 +1238,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             return 2;
         }
         if (dx != 0) {
-            g_level_column = (g_level_column + (dx > 0 ? 1 : level_columns() - 1)) % level_columns();
+            g_level_column = (g_level_column + (dx > 0 ? 1 : kLevelColumns - 1)) % kLevelColumns;
             return kMove;
         }
         if (dy == 0) return -1;

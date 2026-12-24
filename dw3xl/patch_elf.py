@@ -157,13 +157,26 @@ FORMATION_EXTRA = {
 # many squads on the map those are reached all the time (cells at 100 of one side were seen), so
 # they go up again, and the cap of 8 squads of a kind per cell becomes 16 (a cell's own lower
 # figure from the map still holds). The people counters are bytes, hence the ceiling near 250.
-CELL_HEADCOUNT = {0x48: 0x6E, 0x60: 0x96, 0x77: 0xAA}   # slti immediates: own 110, all 150 / 170
+# One program runs every squad size: the caps are four bytes the runtime sets for the battle (settings.cpp),
+# read at the top of the routine (CELL_FREE_CAVE) into t4-t7, which it does not use: own side, all with
+# somebody on the way, all, and squads + 1. SQUADS_TWICE says whether the copies are made at all.
+CELL_CAPS = 0x7F44
+CELL_CAP_REGISTERS = {28: 12, 37: 13, 46: 14}   # the game's own figures -> t4, t5, t6
+SQUADS_TWICE = 0x7F3D
+SQUADS_TWICE_CAVE = 0x0606BF80
+SQUADS_TWICE_CODE = {SQUADS_TWICE_CAVE: [0x90010000 | SQUADS_TWICE,   # lbu at,SQUADS_TWICE(zero)
+                                         0x10200003,   # beqz at,+3
+                                         0x00000000,   # nop
+                                         0x08000000 | (0x060F0200 >> 2),   # j the copy routine (it goes on to 0x10ED40)
+                                         0x00000000,   # nop
+                                         0x08000000 | (0x0010ED40 >> 2),   # j 0x10ED40, as the game
+                                         0x00000000]}  # nop
 CELL_HEADCOUNT_SITES = (0x1114D4, 0x1114F0, 0x111534, 0x11154C, 0x1115B0, 0x1115CC, 0x1115F0, 0x111608, 0x111664, 0x111684, 0x1116B8, 0x1116D8)
 CELL_SQUADS = {   # address: (original word, new word)
-    0x00111434: (0x29610009, 0x29610011),   # slti at,t3,9   -> 17
-    0x00111440: (0x240B0008, 0x240B0010),   # addiu t3,zero,8 -> 16
-    0x00111458: (0x29610009, 0x29610011),
-    0x00111468: (0x240B0008, 0x240B0010),
+    0x00111434: (0x29610009, 0x016F082A),   # slti at,t3,9   -> slt at,t3,t7
+    0x00111440: (0x240B0008, 0x25EBFFFF),   # addiu t3,zero,8 -> addiu t3,t7,-1
+    0x00111458: (0x29610009, 0x016F082A),
+    0x00111468: (0x240B0008, 0x25EBFFFF),
 }
 # Who goes for the player. A soldier's enemy is a squad id and a place in it (record +0x236 and
 # +0x235, matched against the other side's +0x238 and +0x233). When one character hits another
@@ -276,6 +289,10 @@ CELL_FREE_CODE = {
                      0x03E00008,    # jr ra
                      0x00001021,    # move v0,zero: never refused
                      0x0000000D,    # game: break, for lbu t0,0x36(a0): with Empires, an officer under orders may pass (dw3_empires_battle.cpp)
+                     0x900C0000 | CELL_CAPS,       # lbu t4..t7: the caps
+                     0x900D0000 | CELL_CAPS + 1,
+                     0x900E0000 | CELL_CAPS + 2,
+                     0x900F0000 | CELL_CAPS + 3,
                      0x24030003,    # addiu v1,zero,3
                      0x080444E6,    # j 0x111398
                      0x00000000],   # nop
@@ -531,6 +548,25 @@ VIEW_CODE = {
                 0x08000000 | (0x001474D0 >> 2),   # j 0x1474D0
                 0x34423FFC],  # ori v0,v0,0x3FFC
 }
+
+# The camera that follows a player, before and after it moves (dw3_camera.cpp): turned with the right stick, and
+# raised by the camera_angle setting. 0x18D0A0 is the usual one, on foot and riding, 0x18F6B0 the one that keeps
+# somebody else in view too (a0 = the camera).
+CAMERA_CAVE = 0x0606BF20
+def camera_words(move):
+    return [0x0000000D,   # break: the runtime's cue, before
+            0x27BDFFF0,   # addiu sp,sp,-0x10
+            0xFFBF0000,   # sd ra,0(sp)
+            0x0C000000 | (move >> 2),   # jal the mover
+            0xFFA40008,   # sd a0,8(sp)
+            0xDFA40008,   # ld a0,8(sp)
+            0x0000000D,   # break: and after
+            0xDFBF0000,   # ld ra,0(sp)
+            0x03E00008,   # jr ra (v0: the mover's answer)
+            0x27BD0010]   # addiu sp,sp,0x10
+CAMERA_CODE = {CAMERA_CAVE: camera_words(0x0018D0A0), CAMERA_CAVE + 0x30: camera_words(0x0018F6B0)}
+CAMERA_HOOK = {**{a: (0x0C063428, 0x0C000000 | (CAMERA_CAVE >> 2)) for a in (0x0018C374, 0x0018CEBC, 0x0018CF48, 0x0018CFE4, 0x0018D084)},
+               **{a: (0x0C063DAC, 0x0C000000 | (CAMERA_CAVE + 0x30 >> 2)) for a in (0x0018CD04, 0x0018CD8C, 0x0018CE1C)}}
 
 # The local map: who gets one of its 340 dots (dw3_localmap.cpp). Between the loop that marks who is in
 # reach (0x15F878) and the one that draws, the runtime sorts the list (s3 = the HUD).
@@ -1500,7 +1536,7 @@ def parse(path, wanted, half):
 # 448 bytes: every squad * 3 before a row shift (sll a,x,1; addu d,a,x, checked in all 49 places to
 # be used for nothing else) becomes squad * 7 (sll a,x,3; subu d,a,x). Squads 72/73 then start at
 # 0x7E00/0x7FC0; the lists' allocation (74 rows, 0x8180) becomes an ori.
-SQUAD_COUNT_WORD = 0x7F3C   # byte: members a squad in the 100 build, 0 = 100
+SQUAD_COUNT_WORD = 0x7F3C   # byte: members a squad, 0 = as many as the stage gives each, as in the original
 
 
 def wide_members(patches, members):
@@ -1518,11 +1554,10 @@ def wide_members(patches, members):
             # records start at 72 * row.
             if addr == 0x060600AC:
                 assert w == 0x240C0014
-                w = 0x900C0000 | SQUAD_COUNT_WORD if big else 0x240C0028   # lbu t4,COUNT(zero) / addiu t4,zero,40
+                w = 0x900D0000 | SQUAD_COUNT_WORD if big else 0x240C0028   # lbu t5,COUNT(zero) / addiu t4,zero,40
             elif big and 0x060600B0 <= addr <= 0x060600BC:
                 assert w == 0, 'unexpected word in the squad count pass at %08X' % addr
-                w = {0x060600B0: 0x15800002,              # bnez t4,+2: the runtime's count
-                     0x060600B8: 0x240C0000 | members}.get(addr, 0)   # addiu t4,zero,100 when it wrote none
+                w = {0x060600B0: 0x01AD600B}.get(addr, 0)   # movn t4,t5,t5: the runtime's count, or the stage's own (t4)
             elif 0x100000 <= addr < 0x300000:
                 if op == 0 and (w & 0x7ff) == 5 << 6:
                     w += 1 << 6  # squad * 3 << 6, or squad * 7 << 6 (main() makes the 7)
@@ -1654,12 +1689,17 @@ def main():
     at = {q[1]: k for k, q in enumerate(patches)}
     if 0x060F0234 in at:   # the doubled-squads section is in this build
         for address in CELL_HEADCOUNT_SITES:
-            place, _, size, word = patches[at[address]]
-            assert (word >> 26) == 0x0A and (word & 0xFFFF) in CELL_HEADCOUNT, 'unexpected cell limit at %08X: %08X' % (address, word)
-            patches[at[address]] = (place, address, size, (word & ~0xFFFF) | CELL_HEADCOUNT[word & 0xFFFF])
+            was = original_word(address)   # slti at,rs,n -> slt at,rs,the register with the cap
+            assert (was >> 26) == 0x0A and (was >> 16 & 31) == 1 and (was & 0xFFFF) in CELL_CAP_REGISTERS, 'unexpected cell limit at %08X: %08X' % (address, was)
+            patches[at[address]] = (2, address, 4, (was >> 21 & 31) << 21 | CELL_CAP_REGISTERS[was & 0xFFFF] << 16 | 1 << 11 | 0x2A)
         for address, (was, now) in CELL_SQUADS.items():
             assert original_word(address) == was and address not in at, 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))
+        assert patches[at[0x0010EA98]][3] == 0x0D83C080, 'unexpected call of the squad copy code'
+        patches[at[0x0010EA98]] = (2, 0x0010EA98, 4, 0x0C000000 | (SQUADS_TWICE_CAVE >> 2))
+        for base, words in SQUADS_TWICE_CODE.items():
+            assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
+            patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
     assert original_word(0x0018BCCC) == 0x10600010 and original_word(0x0018BCD0) == 0, 'unexpected code where a hit sets the squad order'
     for base, words in PLAYER_HIT_CODE.items():
         assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
@@ -1845,7 +1885,7 @@ def main():
     think = [i for i, q in enumerate(patches) if q[1] == 0x001824F0]
     assert len(think) == 1 and patches[think[0]][3] == 0x08000000 | (0x06067240 >> 2), 'unexpected hook at the start of the think routine'
     patches[think[0]] = (*patches[think[0]][:3], 0x08000000 | (MOOD_CAVE >> 2))
-    for hook, code in ((LOCAL_PICK_HOOK, LOCAL_PICK_CODE), (SOUND_HOOK, SOUND_CODE), ({}, MOOD_CODE), (LANDS_HOOK, LANDS_CODE)):
+    for hook, code in ((LOCAL_PICK_HOOK, LOCAL_PICK_CODE), (SOUND_HOOK, SOUND_CODE), ({}, MOOD_CODE), (LANDS_HOOK, LANDS_CODE), (CAMERA_HOOK, CAMERA_CODE)):
         for address, (was, now) in hook.items():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))

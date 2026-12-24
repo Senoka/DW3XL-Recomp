@@ -1,11 +1,9 @@
-"""Applies the pnach sections of a build profile to SLUS_206.17 (see patch_elf.py).
+"""Applies the pnach sections listed in dw3xl/sections.txt to SLUS_206.17 (see patch_elf.py).
 
-  python -I make_patched.py            default build: sections from dw3xl/sections.txt
-  python -I make_patched.py 2x         profile build: sections from dw3xl/profiles/2x.txt
+  python -I make_patched.py
 
-Output: games/dw3xl/patched[_PROFILE]/SLUS_206.17 (translated and booted) and
-games/dw3xl/patches[_PROFILE].txt (the runtime patch list). With no sections listed, the original
-executable is copied as is.
+Output: games/dw3xl/patched/SLUS_206.17 (translated and booted) and games/dw3xl/patches.txt (the
+runtime patch list). With no sections listed, the original executable is copied as is.
 """
 import os
 import shutil
@@ -16,9 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GAME = os.path.join(os.path.dirname(HERE), 'ps2-web-recomp', 'games', 'dw3xl')
 PNACH = os.path.join(HERE, 'user_SLUS-20617_C22D5152.pnach')
 
-profile = sys.argv[1] if len(sys.argv) > 1 else ''
-listing = os.path.join(HERE, 'profiles', profile + '.txt') if profile else os.path.join(HERE, 'sections.txt')
-suffix = os.environ.get('DW3_OUT_SUFFIX', '_' + profile if profile else '')   # (another name: a test copy beside the playable one)
+listing = os.path.join(HERE, 'sections.txt')
+suffix = os.environ.get('DW3_OUT_SUFFIX', '')   # (another name: a test copy beside the playable one)
 sections = [l.strip() for l in open(listing, encoding='utf-8-sig') if l.strip() and not l.startswith('#')]
 out_dir = os.path.join(GAME, 'patched' + suffix)
 os.makedirs(out_dir, exist_ok=True)
@@ -41,10 +38,7 @@ if generated:
         out.write('\n')
         out.write(open(section, encoding='utf-8').read())
 args = [sys.executable, '-I', os.path.join(HERE, 'patch_elf.py'), pnach, src, dst, lst]
-if profile == '4x':
-    args.append('--squad-40')
-if profile == '100':
-    args.append('--squad-100')
+args.append('--squad-100')   # room for any squad size
 for s in sections:
     args += ['--section', s]
 sys.exit(subprocess.run(args).returncode)

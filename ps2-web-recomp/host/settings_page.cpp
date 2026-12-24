@@ -118,7 +118,7 @@ void text_right(int right, int y, const std::string &s, Rgb c) { text(right - te
 // --- the page ---
 bool g_open = false;
 int g_row = 0;
-constexpr int kRows = 14;
+constexpr int kRows = 16;
 
 using namespace ps2::settings;  // the steps of each setting (settings_lists.hpp)
 
@@ -139,6 +139,8 @@ std::string value_text(int row, const ps2::settings::Values &v) {
     else if (row == 5) std::snprintf(buf, sizeof buf, v.ee_rate == 100 ? "100%%  (PS2: big fights slow down)" : "%u%%", v.ee_rate);
     else if (row == 6) std::snprintf(buf, sizeof buf, v.battle_size == 128 ? "%u  (original)" : "%u", v.battle_size);
     else if (row == 7) std::snprintf(buf, sizeof buf, v.fov < 41.6f ? "%.1f  (original)" : "%.0f", static_cast<double>(v.fov));
+    else if (row == 14) std::snprintf(buf, sizeof buf, v.camera_angle ? "%u" : "Original", v.camera_angle);
+    else if (row == 15) std::snprintf(buf, sizeof buf, "%u", v.camera_speed);
     else if (row == 8) std::snprintf(buf, sizeof buf, v.widescreen ? "16:9" : "4:3  (original)");
     else if (row == 10) std::snprintf(buf, sizeof buf, v.fsr ? "On" : "Off");
     else if (row == 13) std::snprintf(buf, sizeof buf, "%s", v.battle_sounds == 1 ? "Calm" : v.battle_sounds ? "Livelier" : "All at once");
@@ -162,11 +164,11 @@ void draw() {
     rect(x1 - 2, y0, x1, y1, kBorder, 255);
     text(x0 + 24, y0 + 16, "GRAPHICS SETTINGS", kText);
     rect(x0 + 24, y0 + 44, x1 - 24, y0 + 45, kBorder, 200);
-    static const char *const kLabels[kRows] = {"Resolution", "Units on screen", "View distance", "Soldier distance", "Squad size", "Game CPU speed", "People on the field", "Field of view", "Picture shape", "Soldier models", "FSR upscaling", "Fighters per enemy", "Effects", "Battle sounds"};
+    static const char *const kLabels[kRows] = {"Resolution", "Units on screen", "View distance", "Soldier distance", "Squad size", "Game CPU speed", "People on the field", "Field of view", "Picture shape", "Soldier models", "FSR upscaling", "Fighters per enemy", "Effects", "Battle sounds", "Camera angle", "Camera speed"};
     for (int row = 0; row < kRows; ++row) {
-        const int y = y0 + 50 + row * 22;
+        const int y = y0 + 47 + row * 20;
         const bool sel = row == g_row;
-        if (sel) rect(x0 + 12, y - 3, x1 - 12, y + 22, Rgb{60, 40, 10}, 120);
+        if (sel) rect(x0 + 12, y - 1, x1 - 12, y + 20, Rgb{60, 40, 10}, 120);
         text(x0 + 28, y, kLabels[row], sel ? kText : kDim);
         const std::string value = value_text(row, v);
         text_right(x1 - 52, y, value, sel ? kGold : kText);
@@ -175,10 +177,8 @@ void draw() {
             text(x1 - 40, y, ">", kGold);
         }
     }
-    const std::uint32_t running = ps2::settings::running_squad_size();
     const std::uint32_t battle = ps2::settings::battle_squad_size();
-    if (v.squad_size >= 5 && running >= 5 && battle && v.squad_size != battle) text(x0 + 28, y1 - 58, "Squad size: applies in the next battle.", kGold);
-    else if (v.squad_size != running && !(v.squad_size >= 5 && running >= 5)) text(x0 + 28, y1 - 58, "Squad size: restart, then start a new battle.", kGold);
+    if (battle && v.squad_size != battle) text(x0 + 28, y1 - 58, "Squad size: applies in the next battle.", kGold);
     else if (v.scale != ps2::settings::startup_scale()) text(x0 + 28, y1 - 58, "Resolution applies after restarting.", kGold);
     else if ((v.widescreen != 0) != ps2::g_options.widescreen) text(x0 + 28, y1 - 58, "Picture shape applies after restarting.", kGold);
     else if (g_row == 9) text(x0 + 28, y1 - 58, "Soldier models: applies in the next battle.", kGold);
@@ -206,6 +206,8 @@ void change(int dir) {
     else if (g_row == 5) v.ee_rate = kCpuSpeeds[std::clamp(nearest(kCpuSpeeds, v.ee_rate) + dir, 0, static_cast<int>(kCpuSpeeds.size()) - 1)];
     else if (g_row == 6) v.battle_size = kBattleSizes[std::clamp(nearest(kBattleSizes, v.battle_size) + dir, 0, static_cast<int>(kBattleSizes.size()) - 1)];
     else if (g_row == 7) v.fov = kFovs[std::clamp(nearest(kFovs, v.fov) + dir, 0, static_cast<int>(kFovs.size()) - 1)];
+    else if (g_row == 14) v.camera_angle = kCameraAngles[std::clamp(nearest(kCameraAngles, v.camera_angle) + dir, 0, static_cast<int>(kCameraAngles.size()) - 1)];
+    else if (g_row == 15) v.camera_speed = kCameraSpeeds[std::clamp(nearest(kCameraSpeeds, v.camera_speed) + dir, 0, static_cast<int>(kCameraSpeeds.size()) - 1)];
     else if (g_row == 8) v.widescreen = v.widescreen ? 0u : 1u;
     else if (g_row == 10) v.fsr = v.fsr ? 0u : 1u;
     else if (g_row == 13) {  // in the order calm, livelier, all

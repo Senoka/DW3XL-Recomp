@@ -69,7 +69,7 @@ struct Values {
     std::uint32_t unit_limit = 22;  // 22 = native; the patched executable has kMaxUnits render slots
     float view_distance = 1.0f;     // 1.0 = native
     float soldier_range = 1.0f;     // 1.0 = native; 0 = match view_distance
-    std::uint32_t squad_size = 1;   // which build play.cmd starts (on restart + new battle): 1 original, 2 = 20 per squad, 3 = that and twice the troop squads, 4 = 40 per squad, 5 = 50 per squad
+    std::uint32_t squad_size = 1;   // from the next battle: 1 original, 2 = 20 per squad, 3 = that and twice the troop squads, 4 = 40 per squad, 5 = 50 per squad
     std::uint32_t battle_size = 240; // people on the field at once, both armies (native 128); up to the pool size
     std::uint32_t soldier_activity = 6;  // rows added to the troops' behaviour level, 0-10 (0 = original game)
     std::uint32_t soldier_spacing = 0;   // 1 = soldiers shuffle apart when they stand inside each other
@@ -82,13 +82,13 @@ struct Values {
     std::uint32_t soldier_drawing = 0;   // 0 = shapes and drawing by the graphics card where it can, 1 = by the processor and tile lists, 2 = the card draws, the processor makes the shapes
     std::uint32_t cpu_threads = 0;       // threads for soldier posing: 0 = automatic by core count, 1 = off (the game's own single thread), 2-16
     float fov = 41.5f;                   // battle camera field of view in degrees, 41.5 (the game) to 75
+    std::uint32_t camera_angle = 0;      // the battle camera raised, 0 (the game's own) to 5: 6 degrees more with each (dw3_camera.cpp)
+    std::uint32_t camera_speed = 5;      // how fast the right stick turns it, 1-10
     Effects effects{};                   // the effects on the battle's picture (settings_lists.hpp), all off
     std::uint32_t battle_sounds = 1;     // 0: every sound the game asks for, 1: calm, 2: livelier (dw3_sound.cpp)
     std::uint32_t ee_rate = 200;    // emulated CPU speed in percent of the PS2's, 100-300: at 100 a 120-person fight runs at half speed
 };
-// Squad size of the running build (PS2_SQUAD_BUILD set by play.cmd), for the page's restart note.
-std::uint32_t running_squad_size();
-// In the 100 build (made for up to 100 a squad; kMostSquad is what is offered), the squad size the game is set to use for the next battle.
+// The squad size this battle was started with (0: no battle yet).
 std::uint32_t battle_squad_size();
 // Soldier pool size of the running executable (0 before a battle's code is in memory, or when it
 // has no pool hooks), and how many people are in the pool now.

@@ -6,15 +6,13 @@
 #   Install.cmd                         asks for the disc image
 #   Install.cmd "D:\path\image.iso"     uses that one (or drag the .iso onto Install.cmd)
 #
-# Options (after the image path): -Profiles default,2x  builds only those versions
-#                                 -Yes                  answers yes to the simple questions
+# Options (after the image path): -Yes                  answers yes to the simple questions
 #                                 -InstallTools         installs missing build tools without asking
 #                                 -NoShortcut           no desktop shortcut
 #                                 -Clean                throws away earlier build results first
 #                                 -NoTest               skips the short start-up test at the end
 param(
     [Parameter(Position = 0)][string]$Iso = '',
-    [string]$Profiles = 'default,2x,max,4x,100',
     [switch]$Yes,
     [switch]$InstallTools,
     [switch]$NoShortcut,
@@ -173,15 +171,15 @@ function Plain-Image([string]$image) {
     return $image
 }
 
-# Runs kit\build.cmd for one profile with its output in a log, showing how far the compiler is.
-function Build-Profile([string]$name, [int]$index, [int]$count) {
-    $log = Join-Path $LogDir "build-$name.log"
+# Runs kit\build.cmd with its output in a log, showing how far the compiler is.
+function Build-Game {
+    $log = Join-Path $LogDir 'build.log'
     $build = Join-Path $Kit 'build.cmd'
-    $arguments = '/d /s /c ""' + $build + '" ' + $name + ' 2>&1"'
+    $arguments = '/d /s /c ""' + $build + '" 2>&1"'
     $started = Get-Date
     $p = Start-Process -FilePath $env:ComSpec -ArgumentList $arguments -WorkingDirectory $Root -RedirectStandardOutput $log -NoNewWindow -PassThru
     $null = $p.Handle
-    $activity = "Building version $index of $count ($name)"
+    $activity = 'Building the game'
     while (-not $p.HasExited) {
         Start-Sleep -Milliseconds 700
         $status = 'working'
@@ -203,9 +201,9 @@ function Build-Profile([string]$name, [int]$index, [int]$count) {
     if ($p.ExitCode -ne 0) {
         Say ''
         Get-Content -LiteralPath $log -Tail 30 | ForEach-Object { Say "    $_" 'DarkGray' }
-        Fail "Building the '$name' version failed. The full output is in $log"
+        Fail "Building the game failed. The full output is in $log"
     }
-    Say ("    {0}: done in {1:N1} minutes" -f $name, $minutes) 'Green'
+    Say ("    Done in {0:N1} minutes" -f $minutes) 'Green'
 }
 
 function Main {
@@ -399,17 +397,9 @@ function Main {
     [IO.File]::WriteAllText($discFile, $Iso + "`r`n", [Text.Encoding]::ASCII)
 
     # --- translate and compile ------------------------------------------------------------
-    $known = 'default', '2x', 'max', '4x', '100'
-    $wanted = @($Profiles -split '[,; ]+' | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
-    foreach ($name in $wanted) { if ($known -notcontains $name) { Fail "Unknown version '$name'. Choose from: $($known -join ', ')" } }
-    if ($wanted -notcontains 'default') { $wanted = @('default') + $wanted }
-    Step ("Translating and compiling the game ({0} version{1}: {2})" -f $wanted.Count, $(if ($wanted.Count -ne 1) { 's' } else { '' }), ($wanted -join ', '))
+    Step 'Translating and compiling the game'
     Say '    This is the long part. The PC will be busy; it is safe to leave it running.'
-    $i = 0
-    foreach ($name in $wanted) {
-        $i++
-        Build-Profile $name $i $wanted.Count
-    }
+    Build-Game
 
     # --- settings, test, shortcut ---------------------------------------------------------
     Step 'Finishing'

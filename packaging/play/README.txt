@@ -81,7 +81,7 @@ officers bring you proposals (recruit, drill, fortify, prepare tactics and more)
 invade a neighbour or defend against one, in a real battle with your own officers and as
 many soldiers as they have. In battle press START: UNIT INFO gives your officers orders,
 TACTICS uses what you prepared. A campaign saves itself.
-With squad_size 5 New Game also lets you choose the squad size, 10 to 50.
+New Game also asks for the campaign's squad size, 10 to 50.
 
 
 SETTINGS (Options in the window, F10 in the game, or settings.ini in this folder)
@@ -94,7 +94,7 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
   view_distance  scenery distance (1 = original)
   squad_size     1 = original squads, 2 = up to 20 per squad, 3 = 20 per squad and twice
                  the squads, 4 = up to 40 per squad, 5 = 50 per squad
-                 (bigger squads need a faster PC; a change needs a restart)
+                 (bigger squads need a faster PC; counts from the next battle)
   battle_size    people on the field at once, both armies (128 = original)
   ee_rate        emulated CPU speed in percent; raise it when big crowds run slow
   soldier_fighters
@@ -111,9 +111,11 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
                  PRESET row sets them together. High and Ultra need a fast graphics card
   battle_sounds  how much of a big battle is heard at once: 1 = calm (to start), 2 = livelier,
                  0 = every swing, hit and shout. What you do is always heard
+  camera_angle   raises the battle camera, 0 (original) to 5. The right stick turns it, and
+                 tips it up and down; camera_speed (1 to 10) is how fast
   widescreen, fov, fsr, soldier_models, cpu_threads: explained in settings.ini
 
-Resolution, widescreen and squad size apply after restarting; squad and battle sizes need
+Resolution and widescreen apply after restarting; squad and battle sizes need
 a new battle.
 
 With 50 per squad, fewer squads fit on the field at once (battle_size 1000 holds about

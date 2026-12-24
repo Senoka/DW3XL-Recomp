@@ -46,7 +46,6 @@ INSTALL
 3. Choose your disc image when the file window opens; it asks for the other one next.
 4. Answer the questions. If build tools are missing it asks before installing them.
 5. Wait. Translating and compiling takes 5 to 30 minutes depending on your processor.
-   It builds five versions of the game (see squad_size below).
 
 When it says "Installed", start the game with Play.cmd or the desktop shortcut.
 
@@ -80,7 +79,7 @@ The kit starts with moderate settings that should run on most gaming PCs:
   scale          internal resolution, 1 to 6 times 640x448 (2 to start; 5 is 4K class)
   unit_limit     people drawn at once (0 = Auto: as many as hold 60 fps; 22 = original)
   view_distance  scenery distance (1 = original)
-  squad_size     which build runs: 1 = original squads, 2 = up to 20 per squad,
+  squad_size     1 = original squads, 2 = up to 20 per squad,
                  3 = 20 per squad and twice the squads, 4 = up to 40 per squad,
                  5 = 50 per squad
   battle_size    people on the field at once, both armies (128 = original)
@@ -92,7 +91,7 @@ The kit starts with moderate settings that should run on most gaming PCs:
                  pace about
   widescreen, fov, fsr, soldier_models, cpu_threads: explained in settings.ini
 
-Resolution, widescreen and squad_size apply after restarting; squad and battle sizes
+Resolution and widescreen apply after restarting; squad and battle sizes
 need a new battle. kit\settings.high-end.ini is an example for a very fast PC (copy it
 over settings.ini to try it).
 

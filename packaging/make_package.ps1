@@ -8,7 +8,7 @@
 # vector-unit programs, saves, states or logs. The recorded VU programs travel as recipes (offsets
 # into the disc's files, see make_vu_recipes.py). check_clean.py scans the result.
 #
-# Run it again after changing the engine, the patch scripts or the profiles, or after playing has
+# Run it again after changing the engine, or the patch scripts, or after playing has
 # recorded new vector-unit programs (games\dw3xl\vu1): the kit is rebuilt from the current files.
 param(
     [string]$Out = '',
@@ -59,9 +59,8 @@ $new = '(WIN32 AND (EXISTS "${PS2_WGPU_DIR}/lib/wgpu_native.lib" OR EXISTS "${PS
 if (-not $text.Contains($old)) { throw 'CMakeLists.txt: the wgpu-native check has changed; update make_package.ps1' }
 [IO.File]::WriteAllText($cmake, $text.Replace($old, $new))
 
-# 3. The patch scripts, profiles and the patch file.
-foreach ($file in 'make_patched.py', 'patch_elf.py', 'make_onscreen.py', 'make_overlays.py', 'sections.txt', 'user_SLUS-20617_C22D5152.pnach',
-    'profiles\2x.txt', 'profiles\max.txt', 'profiles\4x.txt', 'profiles\100.txt') {
+# 3. The patch scripts and the patch file.
+foreach ($file in 'make_patched.py', 'patch_elf.py', 'make_onscreen.py', 'make_overlays.py', 'sections.txt', 'user_SLUS-20617_C22D5152.pnach') {
     Copy-File (Join-Path $Proj "dw3xl\$file") (Join-Path $Stage "dw3xl\$file")
 }
 

@@ -145,7 +145,7 @@ const Parts &parts() {
 }
 
 // The member lists' shape, from the think routine's own lookup (0x182D6C slti at,v1,N;
-// 0x182D7C/0x182D84 squad * 3, or * 7 in the 100 build; 0x182D8C sll a1,a1,S: a row is 3 or 7 << S
+// 0x182D7C/0x182D84 squad * 3, or * 7 with room for 100 a squad; 0x182D8C sll a1,a1,S: a row is 3 or 7 << S
 // bytes), as patch_elf.py reads it for the engage cave.
 struct Shape {
     std::uint32_t members = 0, row = 0;

@@ -12,17 +12,13 @@ namespace setup {
 
 namespace {
 
-// The squad sizes, each a program of its own: its patches, where its patched game program goes, the
-// compiled program that runs it, its list of changes made while it runs, and PS2_SQUAD_BUILD.
-struct Squad {
-    const char *patches, *program, *exe, *list, *build;
+// The game's program (until 1.2 there was one for each squad size): its patches, where the patched game program goes,
+// the compiled program that runs it, its list of changes made while it runs.
+struct Program {
+    const char *patches, *program, *exe, *list;
 };
-constexpr Squad kSquads[] = {
-    {"program.delta", "SLUS_206.17", "ps2run.exe", "patches.txt", "1"},
-    {"program_2x.delta", "2x/SLUS_206.17", "ps2run-2x.exe", "patches_2x.txt", "2"},
-    {"program_max.delta", "max/SLUS_206.17", "ps2run-max.exe", "patches_max.txt", "3"},
-    {"program_4x.delta", "4x/SLUS_206.17", "ps2run-4x.exe", "patches_4x.txt", "4"},
-    {"program_100.delta", "100/SLUS_206.17", "ps2run-100.exe", "patches_100.txt", "5"},
+constexpr Program kPrograms[] = {
+    {"program.delta", "SLUS_206.17", "ps2run.exe", "patches.txt"},
 };
 constexpr int kKeepLogs = 5;
 
@@ -242,11 +238,11 @@ std::string package_problem(const Places &places) {
     std::error_code error;
     std::vector<std::string> needed{"SDL2.dll", "wgpu_native.dll", "program_id.txt", "settings.default.ini"};
     for (const char *name : {"make/id.txt", "make/bin/eerecomp.exe", "make/bin/vurecomp.exe", "make/engine/libps2runtime.a", "make/llvm/bin/clang++.exe", "make/llvm/bin/ld.lld.exe", "make/recipe/vu.txt"}) needed.push_back(name);
-    for (const Squad &s : kSquads) needed.insert(needed.end(), {s.patches, s.list});
+    for (const Program &s : kPrograms) needed.insert(needed.end(), {s.patches, s.list});
     for (const std::string &name : needed)
         if (!fs::exists(places.game / name, error)) return "This folder is not complete: game\\" + name + " is missing. Unpack the whole download again.";
     std::string wanted;
-    for (const Squad &s : kSquads) {
+    for (const Program &s : kPrograms) {
         const Bytes delta = load(places.game / s.patches);
         const std::string here = hex(delta, 12, 32);
         if (!good_delta(delta) || (!wanted.empty() && here != wanted)) return std::string("game\\") + s.patches + " is damaged. Unpack the whole download again.";
@@ -255,13 +251,13 @@ std::string package_problem(const Places &places) {
     return "";
 }
 
-std::string wanted_program(const Places &places) { return hex(load(places.game / kSquads[0].patches), 12, 32); }
+std::string wanted_program(const Places &places) { return hex(load(places.game / kPrograms[0].patches), 12, 32); }
 
 bool ready(const Places &places) {
     const std::string id = trimmed(load_text(places.game / L"program_id.txt"));
     if (id.empty() || trimmed(load_text(places.programs / L"ready.txt")) != id) return false;
     std::error_code error;
-    for (const Squad &s : kSquads)
+    for (const Program &s : kPrograms)
         if (fs::file_size(under(places.programs, s.program), error) != u32(load(places.game / s.patches), 44) || error || !fs::exists(places.programs / s.exe, error)) return false;
     return true;
 }
@@ -284,8 +280,16 @@ std::string prepare(const Places &places, const discs::Disc &disc, const std::fu
     fs::create_directories(places.programs, error);
     // Gone until everything is there: a setup that was cut short never looks finished.
     fs::remove(places.programs / L"ready.txt", error);
+    // What versions before 1.3 made for the other squad sizes.
+    for (const wchar_t *old : {L"2x", L"max", L"4x", L"100"}) {
+        fs::remove(places.programs / (std::wstring(L"ps2run-") + old + L".exe"), error);
+        fs::remove(places.programs / old / L"SLUS_206.17", error);
+        fs::remove(places.programs / old, error);
+        fs::remove(places.game / (std::wstring(L"program_") + old + L".delta"), error);
+        fs::remove(places.game / (std::wstring(L"patches_") + old + L".txt"), error);
+    }
     std::vector<maker::Version> versions;
-    for (const Squad &s : kSquads) {
+    for (const Program &s : kPrograms) {
         const Bytes delta = load(places.game / s.patches);
         const std::string result = hex(delta, 48, 32);
         const fs::path file = under(places.programs, s.program);
@@ -330,17 +334,14 @@ bool save_values(const fs::path &file, const Values &changed) {
 unsigned long play(const Places &places, const Choices &choices, const Run &run, std::string &problem) {
     problem = prepare_folders(places);
     if (!problem.empty()) return 1;
-    int size = 1;
-    if (const Values v = load_values(places.settings); v.count("squad_size")) size = std::atoi(v.at("squad_size").c_str());
-    size = std::clamp(size, 1, 10);     // (6 to 10, from older settings: the largest one takes them)
-    const Squad &squad = kSquads[std::min(size, 5) - 1];
+    const Program &game = kPrograms[0];
 
     // logs\play.log, with the last few starts beside it (play-1.log is the one before this).
     std::error_code error;
     const auto log = [&](int n) { return places.logs / (n ? L"play-" + std::to_wstring(n) + L".log" : std::wstring(L"play.log")); };
     for (int n = kKeepLogs - 1; n > 0; --n) MoveFileExW(log(n - 1).c_str(), log(n).c_str(), MOVEFILE_REPLACE_EXISTING);
 
-    std::vector<std::wstring> words{usable(places.programs / squad.exe), usable(under(places.programs, squad.program)), L"--patches", usable(places.game / squad.list), L"--settings", usable(places.settings),
+    std::vector<std::wstring> words{usable(places.programs / game.exe), usable(under(places.programs, game.program)), L"--patches", usable(places.game / game.list), L"--settings", usable(places.settings),
                                     L"--log-dir", usable(places.logs), L"--disc", usable(choices.game)};
     if (!choices.original.empty()) words.insert(words.end(), {L"--original-disc", usable(choices.original)});
     words.insert(words.end(), {L"--window", L"--memcard", usable(places.saves / L"dw3xl.ps2")});
@@ -349,7 +350,6 @@ unsigned long play(const Places &places, const Choices &choices, const Run &run,
     std::wstring line;
     for (const std::wstring &w : words) line += (line.empty() ? L"" : L" ") + quoted(w);
 
-    SetEnvironmentVariableW(L"PS2_SQUAD_BUILD", size > 5 ? std::to_wstring(size).c_str() : wide(squad.build).c_str());
     SetEnvironmentVariableW(L"PS2_UPSCALER_DIR", places.game.c_str());  // (dw3_dlss.dll and what it needs)
     SetEnvironmentVariableW(L"PS2_WINDOW_TITLE", L"Dynasty Warriors 3 Xtreme Legends");
     SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
@@ -371,7 +371,7 @@ unsigned long play(const Places &places, const Choices &choices, const Run &run,
     if (none != INVALID_HANDLE_VALUE) CloseHandle(none);
     if (!made) {
         CloseHandle(job);
-        problem = why == ERROR_VIRUS_INFECTED || why == ERROR_ACCESS_DENIED || why == 4551 ? "Windows did not let the game start. Your virus scanner or Smart App Control may have blocked " + std::string(squad.exe) + "."
+        problem = why == ERROR_VIRUS_INFECTED || why == ERROR_ACCESS_DENIED || why == 4551 ? "Windows did not let the game start. Your virus scanner or Smart App Control may have blocked " + std::string(game.exe) + "."
                                                                                          : "The game program could not be started (Windows error " + std::to_string(why) + ").";
         return 1;
     }
