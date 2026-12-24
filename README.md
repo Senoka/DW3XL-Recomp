@@ -57,7 +57,8 @@ scripts work with off your disc; `packaging/make_play_package.ps1 -Llvm <folder 
 
 ## Credits and licence
 
-See [CREDITS.md](CREDITS.md). MIT, see [LICENSE](LICENSE).
+Made by [Senoka](https://github.com/Senoka) with [Claude](https://claude.com/claude-code) (Anthropic) and Codex (OpenAI), which wrote much of the code. It builds on the work of
+others: see [CREDITS.md](CREDITS.md). MIT, see [LICENSE](LICENSE).
 
 A fan project, not connected with or endorsed by KOEI TECMO or Sony. Dynasty Warriors is a trademark of KOEI TECMO GAMES; PlayStation is a
 trademark of Sony Interactive Entertainment.
