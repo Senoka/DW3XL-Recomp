@@ -44,9 +44,12 @@ float f32(std::uint32_t a) {
 }
 
 float wrap(float a) {
-    while (a > kPi) a -= 2 * kPi;
-    while (a < -kPi) a += 2 * kPi;
-    return a;
+    if (!(std::fabs(a) < 1.0e4f)) {
+        static bool told = false;
+        if (!told) std::fprintf(stderr, "[bot] an angle of %g\n", static_cast<double>(a)), told = true;
+        return 0;
+    }
+    return std::remainder(a, 2 * kPi);
 }
 
 // Angle conventions tried for "direction of a vector (dx, dz)"; the one matching the facing wins.

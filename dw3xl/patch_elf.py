@@ -443,6 +443,103 @@ KEYS_CODE = {
                 0x0000882D],  # move s1,zero
 }
 
+# How many kinds of people a battle can have. The game lists the movements (0x2F2470) and the figures (0x2F2490) a
+# battle needs, a byte each and an end mark, with a table beside each: 16 bytes a movement (0x303AC0), 0xC8 a figure
+# (0x303C00). There was room for 20 movements and 26 figures, and nothing looks whether they fit: 9 and 8 are
+# the soldiers', each of the 41 famous officers has his own of both, so with 18 of them in one battle the end mark was
+# gone and the game ran into what follows. Both lists and both tables are elsewhere now, with room for 56, which is
+# everybody there is. The shadow of the figures' table (MODEL_LOD_CODE) follows it. The runtime knows the places too
+# (dw3_parallel.cpp, settings.cpp, dw3_empires_battle.cpp).
+KINDS = 56
+KINDS_FIGURES, KINDS_SHADOW, KINDS_MOVEMENTS, KINDS_LISTS = 0x060D8000, 0x060DC000, 0x060DB000, 0x060DB400   # the lists: movements, then (+0x40) figures
+KINDS_PLACES = {   # what was there: the lui and the instruction with the low half, wherever the game makes the address
+    0x2F2470: ((0x110E98, 0x110EA4), (0x110FC0, 0x110FD0), (0x11591C, 0x115924), (0x115F68, 0x115F70), (0x11634C, 0x116350), (0x116448, 0x116450), (0x145D3C, 0x145D44), (0x1461F4, 0x146200),
+               (0x21C1C4, 0x21C1DC), (0x21C204, 0x21C208), (0x21C3D8, 0x21C3E0), (0x21C7E4, 0x21C7EC)),
+    0x2F2471: ((0x21C20C, 0x21C214), (0x21C3E4, 0x21C3F0)),
+    0x2F2490: ((0x110EE8, 0x110EF0), (0x110FC4, 0x110FD4), (0x113414, 0x11341C), (0x11344C, 0x113458), (0x113504, 0x113514), (0x115424, 0x115434), (0x115928, 0x115930), (0x115E3C, 0x115E44),
+               (0x145D48, 0x145D50), (0x146204, 0x14620C), (0x195874, 0x19587C), (0x195B08, 0x195B10), (0x21C1CC, 0x21C1F4), (0x21C218, 0x21C220), (0x21C3BC, 0x21C3C0), (0x21C804, 0x21C80C)),
+    0x2F2491: ((0x21C1F8, 0x21C1FC), (0x21C3C8, 0x21C3D0)),
+    0x2F2498: ((0x110F48, 0x110F4C), (0x110F90, 0x110F9C), (0x110FAC, 0x110FB4)),
+    0x2F2499: ((0x110F54, 0x110F5C),),
+    0x2F249A: ((0x110F64, 0x110F6C),),
+    0x303AC0: ((0x1128CC, 0x1128D4), (0x112A88, 0x112A8C), (0x112B5C, 0x112B64), (0x1130BC, 0x1130C4), (0x115FA8, 0x115FB0), (0x116388, 0x116390)),
+    0x303C00: ((0x112874, 0x112878), (0x112FF4, 0x112FFC), (0x113510, 0x113520), (0x113770, 0x113778), (0x113D6C, 0x113D74), (0x115934, 0x11593C), (0x21C820, 0x21C828)),
+}
+KINDS_COUNTS = {0x110ED4: (0x15, KINDS + 1), 0x110F24: (0x1B, KINDS + 1), 0x113434: (0x1B, KINDS + 1),   # with the end mark
+                0x112924: (0x14, KINDS), 0x112AFC: (0x14, KINDS), 0x112B14: (0x14, KINDS), 0x115F9C: (0x14, KINDS), 0x116378: (0x14, KINDS), 0x11647C: (0x14, KINDS),
+                0x11288C: (0x1A, KINDS), 0x11313C: (0x1A, KINDS), 0x113154: (0x1A, KINDS), 0x115488: (0x1A, KINDS), 0x115E70: (0x1A, KINDS)}
+
+
+def kinds_patches(original_word, patches):
+    """The patches for that, and the model caves among `patches` turned to the new places."""
+    taken = {q[1] for q in patches}
+    new = []
+
+    def change(address, word):
+        assert address not in taken, 'a section already patches %08X' % address
+        taken.add(address)
+        new.append((2, address, 4, word))
+
+    for was, places in KINDS_PLACES.items():
+        if was < 0x2F2490:
+            now = KINDS_LISTS + was - 0x2F2470
+        elif was < 0x300000:
+            now = KINDS_LISTS + 0x40 + was - 0x2F2490
+        else:
+            now = KINDS_MOVEMENTS if was == 0x303AC0 else KINDS_FIGURES
+        for high, low in places:
+            a, b = original_word(high), original_word(low)
+            assert a >> 26 == 15 and ((a & 0xFFFF) << 16) + ((b & 0xFFFF) ^ 0x8000) - 0x8000 == was, 'unexpected code at %08X' % high
+            change(high, (a & 0xFFFF0000) | ((now + 0x8000) >> 16))
+            change(low, (b & 0xFFFF0000) | (now & 0xFFFF))
+    for high, low in FILE_QUEUE_PLACES:
+        a, b = original_word(high), original_word(low)
+        assert a & 0xFFE0FFFF == 0x3C00002D and b & 0xFFFF == 0x5150, 'unexpected code at %08X' % high
+        change(high, (a & 0xFFFF0000) | ((FILE_QUEUE + 0x8000) >> 16))
+        change(low, (b & 0xFFFF0000) | (FILE_QUEUE & 0xFFFF))
+    for address in FILE_QUEUE_COUNTS:
+        assert original_word(address) == 0x28410100, 'unexpected code at %08X' % address
+        change(address, 0x28410000 | FILE_QUEUE_LENGTH)
+    for address, (was, now) in KINDS_COUNTS.items():
+        word = original_word(address)
+        assert word >> 26 == 10 and word & 0xFFFF == was, 'unexpected code at %08X' % address
+        change(address, (word & 0xFFFF0000) | now)
+    delta = KINDS_SHADOW - KINDS_FIGURES
+    swaps = {0x05DA: delta >> 16, 0x7400: delta & 0xFFFF, 0x0030: KINDS_FIGURES >> 16, 0x3C00: KINDS_FIGURES & 0xFFFF, 0x1450: KINDS * 0xC8}
+    done = 0
+    for i, (place, address, size, word) in enumerate(patches):
+        if 0x06067600 <= address < 0x06067860 and word >> 26 in (0x0B, 0x0D, 0x0F) and word & 0xFFFF in swaps:
+            patches[i] = (place, address, size, (word & 0xFFFF0000) | swaps[word & 0xFFFF])
+            done += 1
+    assert done in (0, 18), 'the model caves are not as expected (%d places)' % done
+    return new
+
+
+# The files a stage waits for: a queue of 16 bytes each (0x2D5150) with room for 256. Whoever comes later is not
+# loaded, and nobody is told (0x1056DC, 0x1057A0): the user of the file finds what was there before. Three files for each
+# movement and up to six for each figure: twenty famous officers and a large stage are more. Room for 1,024.
+FILE_QUEUE, FILE_QUEUE_LENGTH = 0x060AB000, 0x400   # (where the shadow of the figures' table was; to 0x060AF000)
+FILE_QUEUE_PLACES = ((0x105240, 0x10524C), (0x1052B4, 0x1052BC), (0x105438, 0x10543C), (0x105504, 0x105508), (0x1056F8, 0x105708), (0x1057C4, 0x1057CC))
+FILE_QUEUE_COUNTS = (0x1056E0, 0x1057A4)   # slti at,v0,0x100
+
+# The draw slots (1,019 of 0x2150 bytes, 8.7 MB) out of the game's heap (0x02000000-0x06000000). With twenty famous
+# officers in a battle, each with a model and movements of his own, the largest stages ran out of it: the last
+# file was not loaded, and its place read as rubbish. The one place that asks for them (0x302684) gets this address,
+# and freeing it (0x1C00E0) does nothing. A second player's slots still come from the heap.
+SLOTS_PLACE = 0x07480000      # to 0x07CC9970; between the second packet buffer and what the menus use
+SLOTS_ASKED, SLOTS_FREE_CAVE = 0x00302684, 0x0606BD40
+SLOTS_FREE_HOOK = {0x001C00E0: (0x10800043, 0x08000000 | (SLOTS_FREE_CAVE >> 2)), 0x001C00E4: (0x3C010046, 0x00000000)}   # beqz a0,0x1C01F0; lui at,0x46
+SLOTS_FREE_CODE = {SLOTS_FREE_CAVE: [0x3C010700,   # lui at,0x0700
+                                     0x0081082B,   # sltu at,a0,at
+                                     0x10200005,   # beqz at,+5: not of the heap
+                                     0x00000000,   # nop
+                                     0x10800003,   # beqz a0,+3: nothing
+                                     0x3C010046,   # lui at,0x46
+                                     0x08000000 | (0x001C00E8 >> 2),   # j 0x1C00E8
+                                     0x00000000,   # nop
+                                     0x03E00008,   # jr ra
+                                     0x00000000]}  # nop
+
 # Loops that ask something of everybody: the runtime moves their counters past those who are certainly too far
 # away (dw3_skips.cpp). DW3_NO_SKIPS=1 leaves it out.
 #   0x1E8A84, the top of a round of 0x1E8A20 (what an arrow or a wave reaches): nop; lw v1,0xC(s1)
@@ -678,6 +775,7 @@ EMPIRES_CODE = {
     0x1BB1A8: (0xA220003D, 0x0000000D),   # sb zero,0x3D(s1) (it has) -> break
     0x174060: (0x0C05D33C, 0x0C000000 | 0x0606BCB0 >> 2),   # jal 0x174CF0 (the stage's story: when this, then that) -> the cave
     0x1F0C7C: (0x8F828F40, 0x0000000D),   # lw v0,-0x70C0(gp) (once a frame in UNIT INFO) -> break
+    0x216624: (0x0000882D, 0x0000000D),   # move s1,zero (the map's figures of the officers are drawn) -> break
     0x15A90C: (0x90420000, 0x0000000D),   # lbu v0,(v0) (which force a side is, for its name) -> break
     0x220C80: (0x84244AF4, 0x0000000D),   # lh a0,0x4AF4(at) (the mode, for how a battle is won) -> break
 }
@@ -1899,6 +1997,17 @@ def main():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))
         for base, words in SKIP_CODE.items():
+            assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
+            patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
+    patches += kinds_patches(original_word, patches)
+    asked = [i for i, q in enumerate(patches) if q[1] == SLOTS_ASKED]
+    if asked:
+        assert len(asked) == 1 and patches[asked[0]][3] == 0x0C070080, 'unexpected code where the draw slots are asked for'
+        patches[asked[0]] = (*patches[asked[0]][:3], 0x3C020000 | (SLOTS_PLACE >> 16))   # jal 0x1C0200 -> lui v0
+        for address, (was, now) in SLOTS_FREE_HOOK.items():
+            assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X' % address
+            patches.append((2, address, 4, now))
+        for base, words in SLOTS_FREE_CODE.items():
             assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
             patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
     elf_only = set()   # words the runtime need not write again every frame

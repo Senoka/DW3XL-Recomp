@@ -64,8 +64,8 @@ def main():
         for off in range(0, len(data) - RUN + 1, STEP):
             run = data[off:off + RUN]
             if len(set(run)) >= 12:
-                needles.setdefault(run[:8], []).append((run, rel, off))
-    print('%d game files hashed, %d byte runs to look for' % (len(game_hashes), sum(len(v) for v in needles.values())))
+                needles.setdefault(run, (rel, off))
+    print('%d game files hashed, %d byte runs to look for' % (len(game_hashes), len(needles)))
 
     count = scanned = 0
     for path in walk(stage):
@@ -85,17 +85,12 @@ def main():
         data = open(path, 'rb').read()
         scanned += 1
         hit = None
-        # Every 8-byte window of the file against the first 8 bytes of each run (the runs start
+        # Every 32-byte window of the file is looked up among the runs (which start
         # every 16 bytes, so any 48-byte copy of game data holds at least one whole run).
         for at in range(0, len(data) - RUN + 1):
-            found = needles.get(data[at:at + 8])
-            if not found:
-                continue
-            for run, source, off in found:
-                if data[at:at + RUN] == run:
-                    hit = (at, source, off)
-                    break
-            if hit:
+            found = needles.get(data[at:at + RUN])
+            if found:
+                hit = (at, *found)
                 break
         if hit:
             problems.append('%s: bytes at 0x%X match %s at 0x%X' % (rel, hit[0], hit[1], hit[2]))

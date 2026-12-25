@@ -6,7 +6,7 @@
 // A turn is a season. First orders: a few a season, more with more land. An order buys what one of
 // the council's officers proposes, two policies at once, or one of your own choice; they cost gold,
 // which every territory brings in. Each officer may be stationed in a linked territory of the kingdom's, once.
-// Then come the invasions: everybody next to the territory may take part, six at most, and fights once a season. The player's battles can be fought in the game (dw3_empires_battle.cpp); the
+// Then come the invasions: everybody next to the territory may take part, kMostHere at most, and fights once a season. The player's battles can be fought in the game (dw3_empires_battle.cpp); the
 // others are settled here from the numbers, with some luck; the defender has an edge. Who loses his
 // territory falls back to the nearest of his own. Then the other kingdoms do the same by the same rules.
 //
@@ -37,7 +37,7 @@ static const Level &level_now() { return kLevel[static_cast<std::size_t>(g_campa
 
 namespace {
 
-constexpr int kCaptured = 6;  // in a hundred, of those who lose where nobody plays
+constexpr int kCaptured = 25;  // in a hundred, of those who lose where nobody plays
 
 float luck() {  // 0 to 1
     std::uint32_t &l = g_campaign.luck;
@@ -53,11 +53,23 @@ std::string name(int land) { return kTerritories[static_cast<std::size_t>(land)]
 std::string realm(int k) { return kRealms[static_cast<std::size_t>(k)].name; }
 int room_in(int land) { return kMostHere - static_cast<int>(people_in(land).size()); }
 
-// How much an army is worth, in hundreds of men: drill, and good officers of high rank.
-float strength(const std::vector<int> &who) {
+// How much an army is worth, in squads: drill, and good officers of high rank.
+// Of more than kMostLead officers the others would be sub generals, whose squads stay at home: what they are worth is themselves.
+float strength(std::vector<int> who, std::size_t lead = kMostLead) {
+    if (who.size() > lead) std::stable_sort(who.begin(), who.end(), [](int a, int b) { return person(a).men > person(b).men; });
     float sum = 0;
-    for (const int p : who) sum += static_cast<float>(person(p).men) / 100 * (1 + 0.06f * static_cast<float>(person(p).drill)) * (1 + 0.02f * static_cast<float>(rank_of(p) - 1)) + (famous(p) ? 0.6f : 0.3f) * (1 + 0.1f * static_cast<float>(rank_of(p) - 1));
+    for (std::size_t i = 0; i < who.size(); ++i) {
+        const int p = who[i];
+        const float men = i < lead ? static_cast<float>(person(p).men) / kSquadMen : 0.0f;
+        sum += men * (1 + 0.06f * static_cast<float>(person(p).drill)) * (1 + 0.02f * static_cast<float>(rank_of(p) - 1)) + (i < lead ? 1.0f : 3.0f) * (famous(p) ? 0.8f : 0.3f) * (1 + 0.1f * static_cast<float>(rank_of(p) - 1));
+    }
     return sum;
+}
+// One side of a battle, as it was arranged.
+float strength(const March &m, bool defends) {
+    std::vector<int> under = fighters(m, defends);
+    std::erase_if(under, [&](int p) { return main_of(m, p) < 0; });
+    return (strength(mains_of(m, defends)) + strength(under, 0)) * (defends ? 1 + 0.06f * static_cast<float>(walls(m.to)) : 1.0f);
 }
 float defence(int land) { return strength(people_in(land)) * (1 + 0.06f * static_cast<float>(walls(land))); }
 
@@ -105,15 +117,17 @@ std::vector<Idea> ideas(int k) {
         const std::vector<int> here = people_in(l);
         const float danger = threat(l, -1), has = strength(here);
         const bool front = danger > 0;
+        int lacking = 0;
         offer(Policy::fortify, l, front ? 0.9f + (danger - has) * 0.15f - static_cast<float>(walls(l)) * 0.2f : 0.1f);
         for (const int p : here) {
-            const float men = static_cast<float>(person(p).men) / 100;
-            room += person(p).men < kMostMen;
-            offer(Policy::recruit, p, (front ? 1.2f : 0.3f) + (danger - has) * 0.12f + (famous(p) ? 0.3f : 0.0f) - men * 0.08f);
+            const float men = static_cast<float>(person(p).men) / kSquadMen, lacks = static_cast<float>(max_men(p) - person(p).men) / kSquadMen;
+            room += person(p).men < max_men(p);
+            lacking += person(p).men < max_men(p);
+            offer(Policy::recruit, p, (front ? 1.2f : 0.3f) + (danger - has) * 0.12f + (famous(p) ? 0.3f : 0.0f) + (std::min(lacks, 3.0f) - 2) * 0.3f);
             offer(Policy::drill, p, front ? 0.6f + men * 0.12f - static_cast<float>(person(p).drill) * 0.25f : 0.1f);
         }
+        offer(Policy::muster, l, (front ? 0.5f : 0.1f) + static_cast<float>(lacking) * 0.25f + (front ? (danger - has) * 0.1f : 0.0f));
     }
-    offer(Policy::muster, -1, 0.35f + static_cast<float>(room) * 0.06f);
     // Tactics: a few in store. Scouts are of no use to another ruler: he has no map to look at.
     int stored = 0;
     for (const int n : g_campaign.tactics[static_cast<std::size_t>(k)]) stored += n;
@@ -128,7 +142,7 @@ std::vector<Idea> ideas(int k) {
     offer(Policy::search, emptiest, 0.5f + few * 0.9f);
     const float mood = static_cast<float>(g_campaign.mood[static_cast<std::size_t>(k)]);
     offer(Policy::relief, -1, 1.7f - mood * 0.026f);
-    offer(Policy::levy, -1, (mood - 55) * 0.03f + std::max(0.0f, 0.8f - static_cast<float>(gold(k)) / 500));
+    offer(Policy::levy, -1, (mood - 60) * 0.03f + static_cast<float>(room) * 0.08f);
     for (int r = 0; r < kKingdoms; ++r)  // with whoever is stronger, when one is weak
         if (r != k) offer(Policy::truce, r, (lands_of(k) < 5 ? 1.1f : 0.35f) + static_cast<float>(lands_of(r) - lands_of(k)) * 0.12f + static_cast<float>(truce_chance(k, r) - 50) * 0.01f);
     if (k == g_campaign.you)
@@ -196,7 +210,7 @@ void rule(int k) {
     if (const int to = std::exchange(g_campaign.provoked[static_cast<std::size_t>(k)], -1); to >= 0 && owner(to) != k && !at_peace(k, owner(to))) {
         int from = -1;
         for (int a = 0; a < kLands; ++a)
-            if (owner(a) == k && linked(a, to) && men_of(ready_in(a)) >= 100 && (from < 0 || men_of(ready_in(a)) > men_of(ready_in(from)))) from = a;
+            if (owner(a) == k && linked(a, to) && men_of(ready_in(a)) >= 2 * kSquadMen && (from < 0 || men_of(ready_in(a)) > men_of(ready_in(from)))) from = a;
         if (from >= 0) attack_with({from, to, ready_in(from)});
     }
     // Up to the front, or beside, where nobody is: before the invasions, and with whoever is left after them.
@@ -230,8 +244,8 @@ void rule(int k) {
                 if (std::all_of(here.begin(), here.end(), [&](int p) { return std::find(go.begin(), go.end(), p) != go.end(); })) std::erase(go, here.back());
             }
             if (go.size() > kMostHere) go.resize(kMostHere);
-            if (go.empty() || men_of(go) < 100) continue;
-            const float worth = strength(go) - defence(b) * 1.5f - danger * 0.35f + luck() * (4.0f + static_cast<float>(g_campaign.season) * 0.04f)
+            if (go.empty() || men_of(go) < 2 * kSquadMen) continue;
+            const float worth = strength(go) - defence(b) - danger * 0.35f + luck() * (4.0f + static_cast<float>(g_campaign.season) * 0.04f)
                                 + (owner(b) == g_campaign.you ? static_cast<float>(level_now().eager) : 0.0f) + static_cast<float>(lands_of(owner(b)) - lands_of(k)) * 1.2f;  // (everyone goes for the biggest)
             if (worth > most) most = worth, best = {person(go.front()).land, b, go};
         }
@@ -313,23 +327,20 @@ int men_of(const std::vector<int> &who) {
     return sum;
 }
 int men_in(int land) { return men_of(people_in(land)); }
-int real_men(int men) { return men * g_campaign.squad; }
-std::string real_men_in(std::string text) {
-    for (std::size_t at = 0; (at = text.find_first_of("0123456789", at)) != std::string::npos;) {
-        const std::size_t end = std::min(text.find_first_not_of("0123456789", at), text.size());
-        std::string number = text.substr(at, end - at);
-        if (text.compare(end, 7, " troops") == 0 || text.compare(end, 15, " reserve troops") == 0) number = std::to_string(real_men(std::stoi(number)));
-        text.replace(at, end - at, number);
-        at += number.size();
-    }
-    return text;
-}
+std::string squads(int men) { return std::to_string((men + kSquadMen - 1) / kSquadMen) + (men > 0 && men <= kSquadMen ? " squad" : " squads"); }
 
 int points_for(int rank) { return 50 * (rank - 1) * (rank + 2); }  // 200, 500, 900, 1400 ... 20900
-int rank_of(int p) {
+int rank_with(int points) {
     int r = 1;
-    while (r < kMostRank && person(p).points >= points_for(r + 1)) ++r;
+    while (r < kMostRank && points >= points_for(r + 1)) ++r;
     return r;
+}
+int rank_of(int p) { return rank_with(person(p).points); }
+int max_men(int p) { return squads_at(rank_of(p)) * kSquadMen; }
+// Whole squads: what is over is one more, as often as it is much.
+static int whole(float men) {
+    const float n = std::max(0.0f, men) / kSquadMen, all = std::floor(n);
+    return (static_cast<int>(all) + (luck() < n - all)) * kSquadMen;
 }
 
 void new_campaign(int you, std::uint32_t seed, int difficulty, int battle_difficulty, int squad) {
@@ -339,18 +350,18 @@ void new_campaign(int you, std::uint32_t seed, int difficulty, int battle_diffic
     g_campaign.you = you;
     std::array<std::vector<int>, kKingdoms> lands;
     for (int i = 0; i < kLands; ++i) owner(i) = kTerritories[static_cast<std::size_t>(i)].owner, lands[static_cast<std::size_t>(owner(i))].push_back(i);
-    // Sixteen officers for Wu, more for Wei, which has enemies on every side, and fewer for Shu in its corner; the more important territories, and the ruler's own, get theirs first.
+    // Twenty-two officers for Wu, more for Wei, which has enemies on every side, and fewer for Shu in its corner; the more important territories, and the ruler's own, get theirs first.
     for (int k = 0; k < kKingdoms; ++k) {
         std::vector<int> &mine = lands[static_cast<std::size_t>(k)];
         std::stable_sort(mine.begin(), mine.end(), [](int a, int b) { return kTerritories[static_cast<std::size_t>(a)].men > kTerritories[static_cast<std::size_t>(b)].men; });
-        for (int i = 0; i < (k == kWei ? 19 : k == kShu ? 15 : 16); ++i) person(k * kPerKingdom + i) = {k, mine[static_cast<std::size_t>(i) % mine.size()], i == 0 ? 400 : i < 10 ? 300 : 150, 0, 0, false, 0};
+        for (int i = 0; i < (k == kWei ? 23 : k == kShu ? 21 : 22); ++i) person(k * kPerKingdom + i) = {k, mine[static_cast<std::size_t>(i) % mine.size()], i < 10 ? 2 * kSquadMen : kSquadMen, 0, 0, false, 0};
     }
     g_campaign.gold.fill(1000);
     const Level &level = level_now();
     if (you >= 0) gold(you) = level.gold;
-    for (Person &p : g_campaign.people)
-        if (p.lord >= 0 && p.lord != you) p.men = static_cast<int>(static_cast<float>(p.men) * level.men) / 10 * 10;
     g_campaign.luck = seed * 2654435761u | 1u;
+    for (int p = 0; p < kPersons && level.men != 1; ++p)
+        if (person(p).lord >= 0 && person(p).lord != you) person(p).men = std::clamp(whole(static_cast<float>(person(p).men) * level.men), kSquadMen, max_men(p));
     g_campaign.orders = orders_of(you);
     call_council();
 }
@@ -361,30 +372,30 @@ void new_campaign(int you, std::uint32_t seed, int difficulty, int battle_diffic
 const std::array<PolicyInfo, kPolicies> kPolicyInfo{{
     {"Trade", "Gain gold: 350 + 25 per territory", 0, Aim::all},
     {"Recruit", "", 300, Aim::officer},  // (policy_effect)
-    {"Muster", "+50 troops to all officers (max 1000 troops)", 600, Aim::all},
+    {"Muster", "+1 squad to each officer in 1 territory", 400, Aim::land},
     {"Drill", "1 officer: +6% HP, attack, defense (5 levels)", 400, Aim::officer},
-    {"Fortify", "1 territory: gate captains +15% stats (5 levels)", 400, Aim::land},
+    {"Fortify", "1 territory: defenders +6% HP, attack, defense (5 levels)", 400, Aim::land},
     {"Tactics", "Store 1 tactic. Max 3 of each, 2 per battle", 0, Aim::tactic},
-    {"Search", "+1 free officer with 100 troops", 400, Aim::land},
+    {"Search", "+1 free officer with 1 squad", 400, Aim::land},
     {"Persuade", "Take 1 officer from a bordering rival (3-80%)", 500, Aim::foe},
     {"Relief", "People +15 (max 100)", 300, Aim::all},
-    {"Levy", "+50 troops to all officers, People -20", 0, Aim::all},
+    {"Levy", "+1 squad to all officers, People -20", 0, Aim::all},
     {"Alliance", "No attacks with 1 rival for 4 turns (5-90%)", 300, Aim::realm},
     {"Provoke", "1 rival attacks your chosen territory this turn", 300, Aim::land},
 }};
 std::string policy_effect(Policy what) {
-    if (what == Policy::recruit) return real_men_in("+" + std::to_string(recruits_of(g_campaign.you)) + " troops to 1 officer (max " + std::to_string(kMostMen) + " troops)");
-    return real_men_in(kPolicyInfo[static_cast<std::size_t>(what)].effect);
+    if (what == Policy::recruit) return "+" + squads(recruits_of(g_campaign.you)) + " to 1 officer (max by rank: 2 to 10)";
+    return kPolicyInfo[static_cast<std::size_t>(what)].effect;
 }
 
 const std::array<TacticInfo, kTactics> kTacticInfo{{
     {"Rally", "+250 morale to your officers (max 900)", 300},
     {"Dishearten", "-250 morale to enemy officers", 300},
     {"Fire", "Distant enemy squads: -12 HP/sec for 30 seconds", 800},
-    {"Call reserves", "+100 reserve troops to each officer still fighting", 600},
-    {"Poison supplies", "-50% enemy reserve troops", 500},
+    {"Call reserves", "+1 reserve squad to each officer still fighting", 600},
+    {"Poison supplies", "Distant enemy squads: -25% HP", 500},
     {"Forced march", "Your distant squads: 2x speed for 5 minutes", 400},
-    {"Take the gates", "Closes 50% of enemy gates", 600},
+    {"Sabotage", "Enemy officers: -25% HP at the start", 600},
     {"More time", "+15 minutes to the time limit", 200},
     {"Less time", "-15 minutes to the time limit", 400},
     {"Scouts", "Unit Info shows each enemy officer's target", 100},
@@ -418,7 +429,7 @@ std::string mood_text(int k) {
     const int percent = static_cast<int>(std::lround(100 * willing(k))) - 100;
     return std::to_string(mood_of(k)) + "/100 (gold, recruits " + (percent < 0 ? "" : "+") + std::to_string(percent) + "%)";
 }
-int recruits_of(int k) { return static_cast<int>(std::lround(30 * willing(k))) * 10; }
+int recruits_of(int k) { return static_cast<int>(std::lround(2 * willing(k))) * kSquadMen; }
 int income_of(int k) { return static_cast<int>(std::lround(static_cast<float>(200 + 44 * lands_of(k)) * willing(k) * (k == g_campaign.you ? 1.0f : level_now().income) / 10)) * 10; }
 
 bool at_peace(int a, int b) { return a >= 0 && b >= 0 && a != b && g_campaign.truce_with[static_cast<std::size_t>(a)] == b; }
@@ -446,7 +457,7 @@ int who_is_provoked(int k, int land) {
     for (int a = 0; a < kLands; ++a) {
         const int r = owner(a);
         if (r == k || !linked(a, land) || at_peace(r, k) || r == g_campaign.you || g_campaign.provoked[static_cast<std::size_t>(r)] >= 0) continue;
-        if (const int men = men_of(ready_in(a)); men >= 100 && (from < 0 || men > men_of(ready_in(from)))) from = a;
+        if (const int men = men_of(ready_in(a)); men >= 2 * kSquadMen && (from < 0 || men > men_of(ready_in(from)))) from = a;
     }
     return from;
 }
@@ -456,8 +467,11 @@ bool can_do(int k, Policy what, int aim) {
     const bool land = aim >= 0 && aim < kLands && owner(aim) == k, his = aim >= 0 && aim < kPersons && person(aim).lord == k;
     switch (what) {
     case Policy::trade: return true;
-    case Policy::recruit: return his && person(aim).men < kMostMen;
-    case Policy::muster: return std::any_of(g_campaign.people.begin(), g_campaign.people.end(), [&](const Person &p) { return p.lord == k && p.men < kMostMen; });
+    case Policy::recruit: return his && person(aim).men < max_men(aim);
+    case Policy::muster: {
+        const std::vector<int> here = land ? people_in(aim) : std::vector<int>{};
+        return std::any_of(here.begin(), here.end(), [](int p) { return person(p).men < max_men(p); });
+    }
     case Policy::drill: return his && person(aim).drill < kMostSkill;
     case Policy::fortify: return land && walls(aim) < kMostSkill;
     case Policy::prepare: return aim >= 0 && aim < kTactics && g_campaign.tactics[static_cast<std::size_t>(k)][static_cast<std::size_t>(aim)] < kMostTactics;
@@ -487,10 +501,9 @@ void do_policy(int k, Policy what, int aim) {
     gold(k) = std::max(0, gold(k) - cost_of(what, aim));
     switch (what) {
     case Policy::trade: gold(k) += trade_gain(k); break;
-    case Policy::recruit: person(aim).men = std::min(kMostMen, person(aim).men + recruits_of(k)); break;
+    case Policy::recruit: person(aim).men = std::min(max_men(aim), person(aim).men + recruits_of(k)); break;
     case Policy::muster:
-        for (Person &p : g_campaign.people)
-            if (p.lord == k) p.men = std::min(kMostMen, p.men + 50);
+        for (const int p : people_in(aim)) person(p).men = std::min(max_men(p), person(p).men + kSquadMen);
         break;
     case Policy::drill: ++person(aim).drill; break;
     case Policy::fortify: ++walls(aim); break;
@@ -503,9 +516,9 @@ void do_policy(int k, Policy what, int aim) {
                 if (person(p).lord < 0 && (pass || p / kPerKingdom == k) && std::none_of(g_campaign.captives.begin(), g_campaign.captives.end(), [&](const Campaign::Captive &c) { return c.person == p; })) free.push_back(p);
         if (free.empty()) break;
         const int found = free[static_cast<std::size_t>(luck() * static_cast<float>(free.size()))];
-        enter_service(found, k, aim, 100);
+        enter_service(found, k, aim, kSquadMen);
         person(found).marched = false;
-        say(person_name(who_of(found)) + " joins in " + name(aim) + real_men_in(" with 100 troops."));
+        say(person_name(who_of(found)) + " joins in " + name(aim) + " with 1 squad.");
         break;
     }
     case Policy::persuade: {
@@ -523,9 +536,8 @@ void do_policy(int k, Policy what, int aim) {
     case Policy::relief: please(k, 15); break;
     case Policy::levy:
         please(k, -20);
-        gold(k) += 400;
-        for (Person &p : g_campaign.people)
-            if (p.lord == k) p.men = std::min(kMostMen, p.men + 50);
+        for (int p = 0; p < kPersons; ++p)
+            if (person(p).lord == k) person(p).men = std::min(max_men(p), person(p).men + kSquadMen);
         break;
     case Policy::truce:
         if (aim == g_campaign.you) g_campaign.offer = k;  // (his gold comes with it)
@@ -554,15 +566,15 @@ std::string say_policy(int k, Policy what, int aim) {
     const auto level = [](int now) { return " (level " + std::to_string(now + 1) + " of " + std::to_string(kMostSkill) + ")"; };
     switch (what) {
     case Policy::trade: return "Trade: +" + std::to_string(trade_gain(k)) + " gold";
-    case Policy::recruit: return "Recruit: +" + std::to_string(real_men(recruits_of(k))) + " troops to " + person_name(who_of(aim)) + ", " + name(person(aim).land);
-    case Policy::muster: return real_men_in("Muster: +50 troops to all officers");
+    case Policy::recruit: return "Recruit: +" + squads(recruits_of(k)) + " to " + person_name(who_of(aim)) + ", " + name(person(aim).land);
+    case Policy::muster: return "Muster: +1 squad to each officer in " + name(aim);
     case Policy::drill: return "Drill: " + person_name(who_of(aim)) + " +6% stats" + level(person(aim).drill);
-    case Policy::fortify: return "Fortify: " + name(aim) + " gates +15% stats" + level(walls(aim));
-    case Policy::prepare: return std::string("Tactic: ") + kTacticInfo[static_cast<std::size_t>(aim)].name + ". " + real_men_in(kTacticInfo[static_cast<std::size_t>(aim)].effect);
-    case Policy::search: return real_men_in("Search: +1 officer with 100 troops in ") + name(aim);
+    case Policy::fortify: return "Fortify: " + name(aim) + " defenders +6% stats" + level(walls(aim));
+    case Policy::prepare: return std::string("Tactic: ") + kTacticInfo[static_cast<std::size_t>(aim)].name + ". " + kTacticInfo[static_cast<std::size_t>(aim)].effect;
+    case Policy::search: return "Search: +1 officer with 1 squad in " + name(aim);
     case Policy::persuade: return "Persuade: " + person_name(who_of(aim)) + " of " + realm(std::max(0, person(aim).lord)) + " (" + std::to_string(persuade_chance(k, aim)) + "%)";
     case Policy::relief: return "Relief: People +15";
-    case Policy::levy: return real_men_in("Levy: +400 gold, +50 troops to all officers, People -20");
+    case Policy::levy: return "Levy: +1 squad to all officers, People -20";
     case Policy::truce: return "Alliance: " + realm(aim) + ", 4 turns (" + std::to_string(truce_chance(k, aim)) + "%)";
     case Policy::provoke: return "Provoke: " + realm(std::max(0, who_is_provoked(k, aim) < 0 ? 0 : owner(who_is_provoked(k, aim)))) + " attacks " + name(aim) + " this turn";
     default: return "";
@@ -610,11 +622,11 @@ void capture(int k, int p) {
     const int home = lands_of(lord) ? place_for(lord, -1) : -1, to = place_for(k, -1);
     const std::string who = person_name(who_of(p));
     if (to >= 0 && roll(hire_chance(k, p, lord))) {
-        enter_service(p, k, to, 100);
+        enter_service(p, k, to, kSquadMen);
         if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured and joins " + realm(k) + "!");
     } else if (home >= 0) {
-        enter_service(p, lord, home, 50);
-        if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured and released to " + name(home) + real_men_in(" with 50 troops."));
+        enter_service(p, lord, home, kSquadMen);
+        if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured and released to " + name(home) + " with 1 squad.");
     } else if (lord == g_campaign.you) g_campaign.news.push_back(who + " was captured and is now a free officer.");
 }
 
@@ -622,14 +634,14 @@ bool hire_captive() {
     const Campaign::Captive c = g_campaign.captives.front();
     const int to = place_for(g_campaign.you, -1);
     if (to < 0 || !roll(hire_chance(g_campaign.you, c.person, c.lord))) return false;  // (he serves nobody, and may be found again)
-    enter_service(c.person, g_campaign.you, to, 100);
+    enter_service(c.person, g_campaign.you, to, kSquadMen);
     return true;
 }
 void free_captive() {
     const Campaign::Captive c = g_campaign.captives.front();
     ++person(c.person).thanks;
     please(g_campaign.you, 3);
-    if (const int home = lands_of(c.lord) ? place_for(c.lord, -1) : -1; home >= 0) enter_service(c.person, c.lord, home, 50);
+    if (const int home = lands_of(c.lord) ? place_for(c.lord, -1) : -1; home >= 0) enter_service(c.person, c.lord, home, kSquadMen);
 }
 
 void settle(const March &m, bool taken, bool fought) {
@@ -652,32 +664,35 @@ void settle(const March &m, bool taken, bool fought) {
     g_campaign.news.push_back(realm(k) + " takes " + name(m.to) + " from " + realm(foe) + "!");
 }
 
-void march(const March &m) {
+void march(const March &asked) {
+    March m = asked;
     const int k = person(m.who.front()).lord;
     if (owner(m.to) == k) {
         for (const int p : m.who) person(p).land = m.to, person(p).moved = true;
-        if (k == g_campaign.you) g_campaign.news.push_back(std::to_string(real_men(men_of(m.who))) + " troops moved to " + name(m.to) + ".");
+        if (k == g_campaign.you) g_campaign.news.push_back(squads(men_of(m.who)) + " moved to " + name(m.to) + ".");
         return;
     }
-    const std::vector<int> theirs = people_in(m.to);
-    float a = strength(m.who) * (0.8f + 0.4f * luck()), d = theirs.empty() ? 0 : defence(m.to) * (1.0f + 0.4f * luck());
+    arrange(m);
+    const std::vector<int> theirs = fighters(m, true), our_mains = mains_of(m, false), their_mains = mains_of(m, true);
+    float a = strength(m, false) * (0.8f + 0.4f * luck()), d = theirs.empty() ? 0 : strength(m, true) * (1.0f + 0.4f * luck());
     // The other rulers use their tactics here too: an eighth more for each. (The player's wait for a battle he leads.)
     if (!theirs.empty())
         for (const int side : {k, owner(m.to)})
             if (side != g_campaign.you)
                 for (const Tactic t : choose_tactics(side, side == k)) --g_campaign.tactics[static_cast<std::size_t>(side)][static_cast<std::size_t>(t)], (side == k ? a : d) *= 1.125f;
-    // The loser keeps half his men or fewer; the winner loses the more, the closer it was.
+    constexpr float kLoses = 0.8f;
+    // The loser keeps a fifth of his men (sub generals' stayed at home); the winner loses the more, the closer it was.
     const bool taken = a > d;
     const float cost = 0.5f * std::min(a, d) / std::max(a, d);
     const auto lose = [](const std::vector<int> &who, float part) {
-        for (const int p : who) person(p).men = static_cast<int>(static_cast<float>(person(p).men) * (1 - part)) / 10 * 10;
+        for (const int p : who) person(p).men = whole(static_cast<float>(person(p).men) * (1 - part));
     };
     // Points, as after a battle that is fought: for being there, for winning, and for what they beat.
-    const int beaten_men[2] = {static_cast<int>(static_cast<float>(men_of(theirs)) * (taken ? 0.55f : cost)), static_cast<int>(static_cast<float>(men_of(m.who)) * (taken ? cost : 0.55f))};
+    const int beaten_men[2] = {static_cast<int>(static_cast<float>(men_of(their_mains)) * (taken ? kLoses : cost)), static_cast<int>(static_cast<float>(men_of(our_mains)) * (taken ? cost : kLoses))};
     for (int side = 0; side < 2 && !theirs.empty(); ++side)
-        for (const int p : side ? theirs : m.who) person(p).points += 50 + (taken == (side == 0) ? 100 : 0) + beaten_men[side] / static_cast<int>(side ? theirs.size() : m.who.size());
-    lose(taken ? m.who : theirs, cost);
-    lose(taken ? theirs : m.who, 0.55f);
+        for (const int p : side ? theirs : m.who) person(p).points += 50 + (taken == (side == 0) ? 100 : 0) + 10 * beaten_men[side] / static_cast<int>(side ? theirs.size() : m.who.size());
+    lose(taken ? our_mains : their_mains, cost);
+    lose(taken ? their_mains : our_mains, kLoses);
     settle(m, taken);
 }
 
@@ -690,7 +705,7 @@ void end_season() {
 void next_season() {
     for (Person &p : g_campaign.people) {
         p.marched = p.moved = false;
-        if (p.lord >= 0 && p.men < 100) p.men += 30;  // (a few always come by themselves)
+        if (p.lord >= 0 && p.men < kSquadMen && roll(50)) p.men = kSquadMen;  // (a first squad comes by itself)
     }
     for (int k = 0; k < kKingdoms; ++k) gold(k) = std::min(9999, gold(k) + income_of(k));
     for (int k = 0; k < kKingdoms; ++k) {
@@ -702,13 +717,13 @@ void next_season() {
             const int p = mine[static_cast<std::size_t>(luck() * static_cast<float>(mine.size()))];
             const std::string where = name(person(p).land);
             if (mood < 25 && roll(30)) {  // the people rise, and it is a lesson to both
-                for (const int q : people_in(person(p).land)) person(q).men = person(q).men * 7 / 10 / 10 * 10;
+                for (const int q : people_in(person(p).land)) person(q).men = whole(static_cast<float>(person(q).men) * 0.7f);
                 gold(k) = std::max(0, gold(k) - 200);
                 please(k, 10);
-                if (k == g_campaign.you) g_campaign.news.push_back("Revolt in " + where + "! -30% troops there, -200 gold.");
+                if (k == g_campaign.you) g_campaign.news.push_back("Revolt in " + where + "! -30% squads there, -200 gold.");
             } else if (mood >= 75 && roll(40)) {
-                person(p).men = std::min(kMostMen, person(p).men + 100);
-                if (k == g_campaign.you) g_campaign.news.push_back(real_men_in("Volunteers: +100 troops to ") + person_name(who_of(p)) + " in " + where + ".");
+                person(p).men = std::min(max_men(p), person(p).men + kSquadMen);
+                if (k == g_campaign.you) g_campaign.news.push_back("Volunteers: +1 squad to " + person_name(who_of(p)) + " in " + where + ".");
             }
         }
         please(k, mood < 50 ? 1 : mood > 50 ? -1 : 0);
@@ -722,6 +737,8 @@ void next_season() {
     g_campaign.provoked = {-1, -1, -1};
     g_campaign.season_ends = false, g_campaign.fighting = 0;
     ++g_campaign.season;
+    if (const int grade = grade_of(g_campaign.season); grade > grade_of(g_campaign.season - 1))
+        g_campaign.news.push_back("Battle level " + std::to_string(grade + 1) + " of " + std::to_string(kGrades) + ": all officers and squads fight harder.");
     if (lands_of(g_campaign.you)) g_campaign.orders = orders_of(g_campaign.you), call_council();
 }
 
@@ -730,6 +747,45 @@ int winner() {
     for (int k = 0; k < kKingdoms; ++k)
         if (lands_of(k) == kLands) return k;
     return -1;
+}
+
+int grade_of(int season) { return std::clamp(season / kGradeTurns, 0, kGrades - 1); }
+
+int main_of(const March &m, int p) {
+    for (const auto &[one, main] : m.under)
+        if (one == p) return main;
+    return -1;
+}
+std::vector<int> fighters(const March &m, bool defends) {
+    if (!defends) return m.who;
+    std::vector<int> out = people_in(m.to);
+    if (!m.stay.empty()) std::erase_if(out, [&](int p) { return std::find(m.stay.begin(), m.stay.end(), p) == m.stay.end(); });
+    return out;
+}
+std::vector<int> mains_of(const March &m, bool defends) {
+    std::vector<int> out = fighters(m, defends);
+    std::erase_if(out, [&](int p) { return main_of(m, p) >= 0; });
+    const auto worth = [](int p) { return ruler(p) && person(p).lord == p / kPerKingdom ? 100000 : person(p).men; };
+    std::stable_sort(out.begin(), out.end(), [&](int a, int b) { return worth(a) > worth(b); });
+    return out;
+}
+void arrange(March &m) {
+    std::vector<std::pair<int, int>> under;
+    for (const bool defends : {false, true}) {
+        const std::vector<int> all = fighters(m, defends);
+        const auto here = [&](int p) { return std::find(all.begin(), all.end(), p) != all.end(); };
+        for (const auto &u : m.under)
+            if (here(u.first) && here(u.second) && main_of(m, u.second) < 0) under.push_back(u);
+    }
+    m.under = under;
+    for (const bool defends : {false, true}) {
+        const std::vector<int> mains = mains_of(m, defends);
+        for (std::size_t i = kMostLead; i < mains.size(); ++i) {
+            const auto many = [&](int p) { return std::count_if(m.under.begin(), m.under.end(), [&](const auto &u) { return u.second == p; }); };
+            const auto to = std::min_element(mains.begin(), mains.begin() + kMostLead, [&](int a, int b) { return many(a) < many(b); });
+            m.under.push_back({mains[i], *to});
+        }
+    }
 }
 
 std::string date() { return date_of(g_campaign.season); }

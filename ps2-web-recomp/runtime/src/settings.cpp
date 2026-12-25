@@ -689,7 +689,7 @@ void pose_lod() {
 // PS2_DW3_MODEL_LOD=0 asks for the normal model everywhere, =<n> sets the near count;
 // PS2_DW3_MODEL_LOG=1 prints the loaded entries whenever they change.
 void model_lod() {
-    constexpr std::uint32_t kWant = 0x060AA400u, kSlots = kMaxUnits + 19, kEntries = 0x00303C00u, kShadow = 0x060AB000u, kCount = 26;
+    constexpr std::uint32_t kWant = 0x060AA400u, kSlots = kMaxUnits + 19, kEntries = 0x060D8000u, kShadow = 0x060DC000u, kCount = 56;  // patch_elf.py KINDS_*
     if (ld32(0x0011311Cu) >> 26 != 2u) return;  // the build has no caves
     static const int near_people = [] {
         const char *e = std::getenv("PS2_DW3_MODEL_LOD");
@@ -722,7 +722,7 @@ void model_lod() {
             seen[i][0] = full;
             seen[i][1] = key;
             if (full || light)
-                std::fprintf(stderr, "[models] entry %u type %u: normal %08X (%u nodes, %d parts), light %08X (%u nodes, %d parts)%s\n", i, ld8(0x002F2490u + i), full, nodes,
+                std::fprintf(stderr, "[models] entry %u type %u: normal %08X (%u nodes, %d parts), light %08X (%u nodes, %d parts)%s\n", i, ld8(0x060DB440u + i), full, nodes,
                              static_cast<std::int8_t>(ld8(kEntries + i * 0xC8u + 0xBE)), light, nodes_light, static_cast<std::int8_t>(ld8(kShadow + i * 0xC8u + 0xBE)),
                              light ? (same ? ", same skeleton" : ", NOT interchangeable") : "");
         }

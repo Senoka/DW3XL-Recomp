@@ -101,11 +101,25 @@ struct Person {
     bool moved = false;           // has been stationed elsewhere this season
 };
 constexpr int kPerKingdom = 28, kPersons = kPerKingdom * kKingdoms;
-constexpr int kMostMen = 1000, kMostHere = 6, kMostSkill = 5;  // an officer's men, a territory's officers
-// RANK, 1 to kMostRank: everybody who fights earns points and rises, and is stronger for it, with his men.
-constexpr int kMostRank = 20;
+// A SQUAD is ten men in the rules (Person::men), whatever its size on the field; everything the player reads is in squads.
+constexpr int kSquadMen = 10, kMostSquad = 10, kMostMen = kMostSquad * kSquadMen;
+constexpr int kMostHere = 30, kMostSkill = 5;  // a territory's officers
+// In a battle each side has up to ten officers (UNIT INFO has ten rows), and each of those up to two others as his sub generals.
+constexpr int kMostLead = 10, kMostUnder = 2;
+static_assert(kMostHere == kMostLead * (1 + kMostUnder));
+// RANK, as the game has it for officers (0x253B50, 0x2004C0): from 16 to 1, and after that MAX. Everybody starts at 16 and
+// rises by the points he earns where he fights; he is stronger for it, with his men, and has more squads: two at
+// rank 16, one more for every second rank, ten at MAX.
+// In the rules a rank counts the other way round, from 1 to kMostRank; rank_name is what the player reads.
+constexpr int kMostRank = 17;
+inline std::string rank_name(int rank) { return rank >= kMostRank ? "MAX" : std::to_string(kMostRank - rank); }
+inline int squads_at(int rank) { return 2 + (rank - 1) / 2; }
+static_assert(2 + (kMostRank - 1) / 2 == kMostSquad);
 int points_for(int rank);        // to reach it
+int rank_with(int points);
 int rank_of(int person);
+int max_men(int person);         // his rank's squads
+std::string squads(int men);     // "3 squads"
 struct Stats { int life, musou, attack, defence; };
 constexpr Stats kARank{8, 7, 5, 5};  // what each adds
 inline bool famous(int p) { return p % kPerKingdom < 10; }
@@ -119,14 +133,16 @@ struct PolicyInfo { const char *name, *effect; int gold; Aim aim; };
 extern const std::array<PolicyInfo, kPolicies> kPolicyInfo;
 // TACTICS are prepared with an order, kept, and two of them go into a battle. Those before kFirstAtStart
 // are used from the pause menu, the others work from the start.
-enum class Tactic : int { rally, dishearten, fire, reserves, poison, march, gates, longer, shorter, scouts };
+enum class Tactic : int { rally, dishearten, fire, reserves, poison, march, gates, longer, shorter, scouts };  // gates: sabotage, since nobody holds gates
 constexpr int kTactics = 10, kFirstAtStart = 6, kMostTactics = 3, kTakeAlong = 2;
 struct TacticInfo { const char *name, *effect; int gold; };
 extern const std::array<TacticInfo, kTactics> kTacticInfo;
 inline bool at_start(Tactic t) { return static_cast<int>(t) >= kFirstAtStart; }
 struct Advice { int officer = 0; std::array<Policy, 2> what{Policy::none, Policy::none}; std::array<int, 2> aim{-1, -1}; };  // aim: a territory or an officer
 
-struct March { int from = 0, to = 0; std::vector<int> who; };
+// who: everybody who goes, sub generals too. stay: who defends, as the player chose (empty: all who are there).
+// under: sub generals of both sides, and whose.
+struct March { int from = 0, to = 0; std::vector<int> who; std::vector<int> stay{}; std::vector<std::pair<int, int>> under{}; };
 
 // The game's own record of a weapon: five effects (what, how much), and its number.
 constexpr int kWeapons = 171, kNoEffect = 0x28, kPlayable = 41;
@@ -208,10 +224,11 @@ void collect_found(bool won);     // when a battle is decided
 void new_campaign(int you, std::uint32_t seed, int difficulty = kNormal, int battle_difficulty = kNormal, int squad = 1);
 std::vector<int> people_in(int land);          // his territory's officers, the strongest first
 int men_in(int land);
-// The rules count a squad as ten men, whatever its size; what the player reads is how many there really are.
-int real_men(int men);
-std::string real_men_in(std::string text);  // the same for "50 troops" and "100 reserve troops" in a text
 int men_of(const std::vector<int> &who);
+int main_of(const March &m, int p);                                // whose sub general he is; -1: nobody's
+std::vector<int> fighters(const March &m, bool defends);           // one side's, sub generals too
+std::vector<int> mains_of(const March &m, bool defends);           // without them, the commander first
+void arrange(March &m);                                            // where nobody chose: the ten strongest lead, the others are under them
 std::vector<int> ready_in(int land);           // those who have not fought
 std::vector<int> free_in(int land);            // those who can be stationed elsewhere
 std::vector<int> invaders(int kingdom, int land);  // everybody ready in the territories next to it, the strongest first
@@ -244,6 +261,9 @@ void next_season();
 int lands_of(int kingdom);
 int winner();                     // -1: not yet
 std::string date();
+// How good both armies are at fighting, on every battlefield alike: 0 to 4, one more every 25 turns.
+constexpr int kGrades = 5, kGradeTurns = 25;
+int grade_of(int season);
 std::string date_of(int season);
 
 // --- a battle in the game ---
@@ -259,7 +279,8 @@ struct Battle {
     struct Leader {
         int person, unit, reserve, men;
         bool fell;
-        int squads = 0, officers = 0, gates = 0;  // what he and his men have beaten
+        int squads = 0, officers = 0;  // what he and his men have beaten
+        int under = -1;                           // a sub general: the unit he is under
     };
     std::vector<Leader> army[2];
     int player = 0, plays_as = 0;          // whom he plays, and the number the game knows him by

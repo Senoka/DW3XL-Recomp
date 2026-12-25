@@ -54,7 +54,7 @@ constexpr std::int32_t kBudget = 0x40000000;
 constexpr unsigned kFastHelpers = 6;
 // The far-soldier caves in the last loop (patch_elf.py MODEL_LOD_SWAP / POSE_LOD_CODE).
 constexpr std::uint32_t kLoopHook = 0x0014D6FCu, kSwapCave = 0x06067600u, kPoseCave = 0x06067500u, kWantLight = 0x060AA400u, kFar = 0x060AA000u;
-constexpr std::uint32_t kEntries = 0x00303C00u, kShadowDelta = 0x060AB000u - kEntries, kEntrySpan = 26u * 0xC8u;
+constexpr std::uint32_t kEntries = 0x060D8000u, kShadowDelta = 0x060DC000u - kEntries, kEntrySpan = 56u * 0xC8u;  // patch_elf.py KINDS_*
 
 // The VU0 data memory of the thread's Cpu: the game's VU0 programs keep temporaries there.
 thread_local std::uint8_t *t_vu0_memory = nullptr;

@@ -42,14 +42,15 @@ constexpr Colour kPale{240, 234, 214}, kDim{176, 166, 146}, kGold{255, 214, 0}, 
 constexpr std::uint64_t kSelect = 0x1, kStart = 0x8, kUp = 0x10, kRight = 0x20, kDown = 0x40, kLeft = 0x80, kTriangle = 0x1000, kCircle = 0x2000, kCross = 0x4000, kSquare = 0x8000;
 
 // council, policy, place: an order is spent on an officer's advice, or on a policy of your choice, and where
-enum class Page { title, level, slots, choose, orders, target, news, battle, council, policy, place, people, tactics, fusion, summary, captives, realms, offer, menu, fight, kingdoms };
+enum class Page { title, level, slots, choose, orders, target, news, battle, council, policy, place, people, tactics, fusion, summary, captives, realms, offer, menu, fight, kingdoms, seconds };
 // menu, fight: the two halves of a season. A season begins with the council, on top of the strategy menu: orders,
 // officers stationed elsewhere, a look around; PROCEED leads to the battle phase: one invasion, or none. As in
 // Dynasty Warriors 5 Empires. orders and target are the big map, for an errand:
 enum class Errand { look, station, invade };
 // tactics: to prepare one with an order, or to take two of them into a battle
 // The list of a territory's officers: to choose who marches, whom an order is for, whom to play, or just to look.
-enum class List { march, policy, lead, look, invade, delegate };
+// invade, defend: who fights, ten at most (kMostLead); second: a sub general for one of them (Page::seconds)
+enum class List { march, policy, lead, look, invade, delegate, defend, second };
 Page g_page = Page::title;
 int g_title_row = 0, g_slot_row = 0;
 std::array<int, 3> g_levels{kNormal, kNormal, 0};  // the battles', the campaign's, and the squads' size (0: ten men)
@@ -63,6 +64,13 @@ List g_list = List::look;
 std::vector<int> g_people;     // in the list
 std::vector<bool> g_goes;      // who marches
 std::vector<int> g_who;        // the same, once they are chosen
+// SUB GENERALS are chosen after the officers: a row for each officer, two places in it, filled at first with who is left.
+struct Seconds {
+    bool defends = false;
+    std::vector<int> mains, pool;                 // the officers; everybody else who could come
+    std::vector<std::array<int, kMostUnder>> under;  // -1: nobody
+    int row = 0, column = 0;
+} g_seconds;
 std::size_t g_line = 0;  // the first line of the news that shows
 int g_row = 0;           // in the council, or in the list of policies
 int g_menu_row = 0, g_fight_row = 0;  // in the two menus
@@ -77,7 +85,7 @@ bool g_taking = false;   // the tactics' page: to take along, not to prepare
 std::vector<Tactic> g_taken;
 // A found weapon beside the player's own: the effects of both (0 his, 1 the found one's), and which go into the one he keeps.
 std::string g_captive_said;  // what came of the decision on the first captive; empty: still to decide
-struct Report { Battle battle; bool won = false; std::string what; std::array<std::vector<int>, 2> points, before; int side = 0; } g_report;  // the last battle
+struct Report { Battle battle; bool won = false; std::string what; std::array<std::vector<int>, 2> points, before; int side = 0, page = 0; } g_report;  // the last battle
 struct Fusion { Weapon own{}, found{}; std::array<std::array<bool, 5>, 2> in{}; int side = 1, row = 0; } g_fusion;
 std::vector<std::uint32_t> g_board;  // the map as it is now, under everything else
 std::array<int, kLands> g_board_owner{}, g_board_men{};
@@ -91,6 +99,8 @@ const Person &person(int p) { return g_campaign.people[static_cast<std::size_t>(
 std::string levels_of(const Campaign &c);
 // Smaller when it would not fit into `most`.
 void text_in(float x, float y, const std::string &s, float size, float most, Colour c) { text(x, y, s, std::min(size, size * most / std::max(1.0f, text_width(s, size))), c); }
+// "2/3 squads": what he has, and what his rank allows.
+std::string of_most(int p) { return std::to_string((person(p).men + kSquadMen - 1) / kSquadMen) + "/" + std::to_string(max_men(p) / kSquadMen) + " squads"; }
 std::string count_of(int n, const std::string &what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
 
 // Whether the chosen policy can be done there, for the place or for somebody who lives there.
@@ -151,7 +161,7 @@ void draw_panel(int land) {
     box(kX + 1, kY + 124, kX + 47, kY + 182, r.colour, 0.45f);
     put(face(r.face), 0, 0, 64, 80, kX + 1, kY + 124, 46, 58);
     put(force_names(), 0, static_cast<float>(r.forces) * 32, 184, 32, kX + 53, kY + 122, 128, 22.3f);
-    text(kX + 53, kY + 142, std::to_string(real_men(men_in(land))) + " troops", 0.72f, kGold);
+    text(kX + 53, kY + 142, squads(men_in(land)), 0.72f, kGold);
     text(kX + 53, kY + 157, count_of(static_cast<int>(people_in(land).size()), "officer") + ", fortify " + std::to_string(g_campaign.walls[static_cast<std::size_t>(land)]) + "/5", 0.6f, kPale);
     text(kX + 53, kY + 170, t.today, 0.6f, kDim);
     text(kX + 53, kY + 183, t.second.stage >= 0 ? std::to_string(f.year) + (g_side ? " A.D., field 2 of 2" : " A.D., field 1 of 2") : std::to_string(f.year) + " A.D.", 0.6f, kDim);
@@ -181,7 +191,7 @@ void draw_battle() {
     const int from = g_attack.from, to = g_attack.to;
     const Territory &t = territory(to);
     const Field &f = g_side && t.second.stage >= 0 ? t.second : t.field;
-    window(110, 96, 530, 372);
+    window(110, 96, 530, 376);
     put(stage_picture(f.stage), 0, 0, 256, 128, 192, 104, 256, 128);
     put(stage_names(f.stage), 0, static_cast<float>(stage_name_row(f.stage)) * 48, 304, 48, 168, 230, 304, 48);
     const Realm &a = realm(owner_of(from)), &d = realm(owner_of(to));
@@ -190,13 +200,15 @@ void draw_battle() {
         const float x = side ? 456.0f : 124.0f;
         box(x, 284, x + 60, 359, r.colour, 0.45f);
         put(face(r.face), 0, 0, 64, 80, x, 284, 60, 75);
-        const std::vector<int> who = side ? people_in(to) : g_attack.who;
-        const std::string men = std::to_string(real_men(men_of(who))) + " troops", people = count_of(static_cast<int>(who.size()), "officer"), role = side ? "defends" : "attacks";
-        const float tx = side ? 448 - text_width(men, 0.9f) : 192.0f;
+        const std::vector<int> who = mains_of(g_attack, side != 0);
+        const int under = static_cast<int>(fighters(g_attack, side != 0).size() - who.size());
+        const std::string men = squads(men_of(who)), people = count_of(static_cast<int>(who.size()), "officer"), more = under ? count_of(under, "sub general") : "", role = side ? "defends" : "attacks";
+        const float size = std::min(0.9f, 0.9f * 122 / text_width(men, 0.9f)), tx = side ? 448 - text_width(men, size) : 192.0f;  // (side by side)
         text(side ? 448 - text_width(r.name, 0.9f) : 192.0f, 284, r.name, 0.9f, kPale);
         text(side ? 448 - text_width(role, 0.7f) : 192.0f, 306, role, 0.7f, kDim);
-        text(tx, 324, men, 0.9f, kGold);
-        text(side ? 448 - text_width(people, 0.7f) : 192.0f, 344, people, 0.7f, kDim);
+        text(tx, 324, men, size, kGold);
+        text(side ? 448 - text_width(people, 0.64f) : 192.0f, 340, people, 0.64f, kDim);
+        text(side ? 448 - text_width(more, 0.64f) : 192.0f, 353, more, 0.64f, kDim);
     }
 }
 
@@ -217,15 +229,15 @@ void portrait(int p, float x, float y, float w, float h, bool lit) {
 // The officers of a territory, or of an army: their men, their drill, and who is chosen.
 void draw_people() {
     const std::size_t shown = std::min<std::size_t>(g_people.size(), 7), first = std::min(g_people.size() - shown, static_cast<std::size_t>(std::max(0, g_row - 3)));
-    const bool ticks = g_list == List::march || g_list == List::invade;
+    const bool ticks = g_list == List::march || g_list == List::invade || g_list == List::defend;
     const float tall = 66 + 46 * static_cast<float>(shown), top = (426 - tall) / 2;
     window(70, top, 570, top + tall);
     const std::string where = territory(g_at).name;
-    text(84, top + 5, g_list == List::march ? where + ": select who moves" : g_list == List::invade ? "Invade " + where + ": select officers" : g_list == List::delegate ? "Delegate: select an officer" : g_list == List::policy ? g_policy == Policy::persuade ? where + ": select an officer" : std::string(kPolicyInfo[static_cast<std::size_t>(g_policy)].name) + ": select an officer" : g_list == List::lead ? "Select your officer" : where, 0.95f, kPale);
+    text(84, top + 5, g_list == List::march ? where + ": select who moves" : g_list == List::invade ? "Invade " + where + ": select officers" : g_list == List::defend ? "Defend " + where + ": select officers" : g_list == List::second ? "Sub general for " + person_name(who_of(g_seconds.mains[static_cast<std::size_t>(g_seconds.row)])) : g_list == List::delegate ? "Delegate: select an officer" : g_list == List::policy ? g_policy == Policy::persuade ? where + ": select an officer" : std::string(kPolicyInfo[static_cast<std::size_t>(g_policy)].name) + ": select an officer" : g_list == List::lead ? "Select your officer" : where, 0.95f, kPale);
     int men = 0;
     for (std::size_t i = 0; i < g_people.size(); ++i) men += !ticks || g_goes[i] ? person(g_people[i]).men : 0;
-    const std::string sum = std::to_string(real_men(men)) + " troops";
-    text(556 - text_width(sum, 0.78f), top + 8, sum, 0.78f, kGold);
+    const std::string sum = squads(men);
+    if (g_list != List::second) text(556 - text_width(sum, 0.78f), top + 8, sum, 0.78f, kGold);
     for (std::size_t i = first; i < first + shown; ++i) {
         const Person &p = person(g_people[i]);
         const float y = top + 34 + static_cast<float>(i - first) * 46;
@@ -238,14 +250,50 @@ void draw_people() {
         const float x = ticks ? 106.0f : 82.0f;
         portrait(g_people[i], x, y + 1, 34, 42, here);
         text(x + 44, y + 3, person_name(who_of(g_people[i])), 0.84f, here ? kGold : tired ? kDim : kPale);
-        text(x + 44, y + 24, tired ? p.marched ? "Already fought this turn" : "Already moved this turn" : g_list == List::invade ? "From " + std::string(territory(p.land).name) + ", rank " + std::to_string(rank_of(g_people[i])) : g_list == List::policy && g_policy == Policy::persuade ? (persuade_chance(g_campaign.you, g_people[i]) ? "Rank " + std::to_string(rank_of(g_people[i])) + ", success: " + std::to_string(persuade_chance(g_campaign.you, g_people[i])) + "%" : "Cannot be persuaded") : "Rank " + std::to_string(rank_of(g_people[i])) + ", drill " + std::to_string(p.drill) + "/5 (+" + std::to_string(p.drill * 6) + "%)", 0.66f, kDim);
-        // As the game's TROOPS bar.
-        box(330, y + 18, 470, y + 28, {40, 36, 46});
-        box(330, y + 18, 330 + 0.14f * static_cast<float>(p.men), y + 28, {80, 200, 80});
-        const std::string n = std::to_string(real_men(p.men)) + " troops";
+        text(x + 44, y + 24, tired ? p.marched ? "Already fought this turn" : "Already moved this turn" : g_list == List::invade ? "From " + std::string(territory(p.land).name) + ", rank " + rank_name(rank_of(g_people[i])) : g_list == List::policy && g_policy == Policy::persuade ? (persuade_chance(g_campaign.you, g_people[i]) ? "Rank " + rank_name(rank_of(g_people[i])) + ", success: " + std::to_string(persuade_chance(g_campaign.you, g_people[i])) + "%" : "Cannot be persuaded") : "Rank " + rank_name(rank_of(g_people[i])) + ", drill " + std::to_string(p.drill) + "/5 (+" + std::to_string(p.drill * 6) + "%)", 0.66f, kDim);
+        // A mark for every squad: those he has, those his rank allows, and the rest.
+        if (g_list == List::second) continue;
+        for (int k = 0; k < kMostSquad; ++k) {
+            const float at = 318 + 12 * static_cast<float>(k);
+            box(at, y + 17, at + 9, y + 29, k * kSquadMen < p.men ? Colour{80, 200, 80} : k * kSquadMen < max_men(g_people[i]) ? Colour{84, 78, 92} : Colour{30, 27, 36});
+        }
+        const std::string n = of_most(g_people[i]);
         text(552 - text_width(n, 0.78f), y + 12, n, 0.78f, kGold);
     }
-    const std::string foot = g_people.empty() ? "No officers here." : g_list == List::march ? "Troops move with their officer. Max 6 officers per territory." : g_list == List::invade ? std::to_string(std::count(g_goes.begin(), g_goes.end(), true)) + " of 6 officers selected" + (g_people.size() > shown ? " (scroll for more)" : "") : g_list == List::delegate ? "Uses all remaining orders: 1 policy per order" : g_list == List::lead ? "You play as this officer, with the officer's own troops." : "";
+    const std::string foot = g_people.empty() ? "No officers here." : g_list == List::march ? "Squads move with their officer. Max " + std::to_string(kMostHere) + " officers per territory." : g_list == List::invade || g_list == List::defend ? std::to_string(std::count(g_goes.begin(), g_goes.end(), true)) + " of " + std::to_string(kMostLead) + " officers selected" + (g_people.size() > shown ? " (scroll for more)" : "") : g_list == List::delegate ? "Uses all remaining orders: 1 policy per order" : g_list == List::lead ? "You play as this officer, with the officer's own squads." : "";
+    text_centred(320, top + tall - 24, g_note.empty() ? foot : g_note, 0.7f, g_note.empty() ? kDim : kGold);
+}
+
+// Whose sub generals: an officer to a row, his two places beside him.
+void draw_seconds() {
+    const Seconds &s = g_seconds;
+    const std::size_t rows = s.mains.size();
+    constexpr float kTall = 34;
+    const float tall = 60 + kTall * static_cast<float>(rows), top = std::max(6.0f, (426 - tall) / 2);
+    window(40, top, 600, top + tall);
+    text(54, top + 4, std::string(s.defends ? "Defend " : "Invade ") + territory(g_at).name + ": select sub generals", 0.95f, kPale);
+    const std::string sum = squads(men_of(s.mains));
+    text(586 - text_width(sum, 0.78f), top + 7, sum, 0.78f, kGold);
+    int chosen = 0;
+    const auto one = [&](int p, float x, float y, float wide, Colour c) {
+        portrait(p, x, y + 1, 24, 30, true);
+        const std::string who = person_name(who_of(p)), men = std::find(s.mains.begin(), s.mains.end(), p) != s.mains.end() ? of_most(p) : "Rank " + rank_name(rank_of(p));
+        text(x + 30, y + 1, who, std::min(0.74f, 0.74f * (wide - 34) / text_width(who, 0.74f)), c);
+        text(x + 30, y + 18, men, 0.54f, kDim);
+    };
+    for (std::size_t i = 0; i < rows; ++i) {
+        const float y = top + 32 + static_cast<float>(i) * kTall;
+        one(s.mains[i], 50, y, 180, static_cast<int>(i) == s.row ? kGold : kPale);
+        for (std::size_t k = 0; k < kMostUnder; ++k) {
+            const float x = 236 + 180 * static_cast<float>(k);
+            const bool here = static_cast<int>(i) == s.row && static_cast<int>(k) == s.column;
+            box(x, y, x + 174, y + 32, {40, 36, 46}, 0.7f);
+            if (here) chosen_row(x, y, x + 174, y + 32);
+            if (const int p = s.under[i][k]; p >= 0) one(p, x + 4, y, 170, here ? kGold : kPale), ++chosen;
+            else text(x + 34, y + 9, "Empty", 0.66f, here ? kGold : kDim);
+        }
+    }
+    const std::string foot = std::to_string(chosen) + " of " + std::to_string(std::min(rows * kMostUnder, s.pool.size())) + " sub generals selected";
     text_centred(320, top + tall - 24, g_note.empty() ? foot : g_note, 0.7f, g_note.empty() ? kDim : kGold);
 }
 
@@ -317,7 +365,7 @@ void draw_tactics() {
             x = 106;
         }
         text(x, y, info.name, 0.76f, here ? kGold : can ? kPale : kDim);
-        text_in(x, y + 17, real_men_in(info.effect) + (at_start(t) ? ". Active from the start" : ". Use from the pause menu"), 0.58f, (g_taking ? 474 : 488) - x, kDim);
+        text_in(x, y + 17, std::string(info.effect) + (at_start(t) ? ". Active from the start" : ". Use from the pause menu"), 0.58f, (g_taking ? 474 : 488) - x, kDim);
         const std::string cost = std::to_string(info.gold) + " gold", have = stock(t) ? "stored: " + std::to_string(stock(t)) : "";
         if (!g_taking) text(552 - text_width(cost, 0.72f), y, cost, 0.72f, can ? kGold : Colour{235, 90, 90});
         text(552 - text_width(have, 0.58f), y + (g_taking ? 9 : 17), have, 0.58f, kPale);
@@ -326,6 +374,7 @@ void draw_tactics() {
     text_centred(320, top + tall - 24, g_note.empty() ? foot : g_note, 0.7f, g_note.empty() ? kDim : kGold);
 }
 
+int summary_pages() { return static_cast<int>((g_report.battle.army[g_report.side].size() + 9) / 10); }
 // Everybody who fought, what he did, and what it made of him.
 void draw_summary() {
     const Battle &b = g_report.battle;
@@ -338,40 +387,55 @@ void draw_summary() {
     const std::string shown = g_report.side ? std::string(realm(lord).name) : whose;
     text(606 - text_width(shown, 0.74f), 67, shown, 0.74f, kGold);
     const auto head = [](float right, const char *s) { text(right - text_width(s, 0.62f), 89, s, 0.62f, kDim); };
-    head(248, "Squads"), head(312, "Officers"), head(362, "Gates"), head(414, "Points"), text(430, 89, "Rank", 0.62f, kDim);
+    head(248, "Squads"), head(312, "Officers"), head(414, "Points"), text(430, 89, "Rank", 0.62f, kDim);
     box(28, 105, 612, 106.5f, kFrame);
-    for (std::size_t i = 0; i < army.size() && i < 6; ++i) {
+    // (six fill the page; of more each has one line instead of two)
+    const bool many = army.size() > 6;
+    const float tall = many ? 28.0f : 44.0f;
+    // Each officer, then his sub generals.
+    std::vector<std::size_t> order;
+    for (std::size_t i = 0; i < army.size(); ++i) {
+        if (army[i].under >= 0) continue;
+        order.push_back(i);
+        for (std::size_t k = 0; k < army.size(); ++k)
+            if (army[k].under == army[i].unit) order.push_back(k);
+    }
+    const std::size_t first = static_cast<std::size_t>(g_report.page) * 10;
+    for (std::size_t n = first; n < order.size() && n < first + 10; ++n) {
+        const std::size_t i = order[n];
         const Battle::Leader &l = army[i];
-        const float y = 109 + static_cast<float>(i) * 44;
+        const float y = 109 + static_cast<float>(n - first) * tall;
         const bool you = g_report.side == 0 && l.person == b.player;
-        if (you) chosen_row(26, y, 614, y + 42);
-        portrait(l.person, 32, y + 1, 32, 40, true);
-        text(72, y + 2, person_name(who_of(l.person)), 0.8f, you ? kGold : kPale);
-        text(72, y + 22, person(l.person).lord < 0 ? std::string("Captured") : (l.fell ? std::string("Beaten, ") : std::string()) + std::to_string(real_men(person(l.person).men)) + " troops", 0.62f, l.fell || person(l.person).lord < 0 ? Colour{235, 90, 90} : kDim);
-        const auto number = [&](float right, int n, Colour c) { const std::string s = std::to_string(n); text(right - text_width(s, 0.8f), y + 10, s, 0.8f, c); };
-        number(248, l.squads, kPale), number(312, l.officers, kPale), number(362, l.gates, kPale);
+        if (you) chosen_row(26, y, 614, y + tall - 2);
+        if (many) portrait(l.person, 34, y + 1, 20, 25, true);
+        else portrait(l.person, 32, y + 1, 32, 40, true);
+        text(many ? 62.0f : 72.0f, y + (many ? 0.0f : 2.0f), person_name(who_of(l.person)), many ? 0.68f : 0.8f, you ? kGold : l.under >= 0 ? kDim : kPale);
+        text(many ? 62.0f : 72.0f, y + (many ? 15.0f : 22.0f), person(l.person).lord < 0 ? std::string("Captured") : (l.fell ? std::string("Beaten, ") : std::string()) + (l.under >= 0 ? std::string("Sub general") : of_most(l.person)), many ? 0.52f : 0.62f, l.fell || person(l.person).lord < 0 ? Colour{235, 90, 90} : kDim);
+        const auto number = [&](float right, int n, Colour c) { const std::string s = std::to_string(n); text(right - text_width(s, 0.8f), y + (many ? 5.0f : 10.0f), s, many ? 0.74f : 0.8f, c); };
+        number(248, l.squads, kPale), number(312, l.officers, kPale);
         const int got = g_report.points[static_cast<std::size_t>(g_report.side)][i], before = g_report.before[static_cast<std::size_t>(g_report.side)][i], now = rank_of(l.person);
         number(414, got, kGold);
         // The way to the next rank, what he got in this battle brighter.
         const int from = points_for(now), to = now < kMostRank ? points_for(now + 1) : from + 1, had = std::clamp(person(l.person).points - got, from, to), has = std::clamp(person(l.person).points, from, to);
         const auto along = [&](int p) { return 430 + 118 * static_cast<float>(p - from) / static_cast<float>(to - from); };
-        text(430, y + 2, "Rank " + std::to_string(now), 0.76f, now > before ? kGold : kPale);
-        if (now > before) text(602 - text_width("Rank up!", 0.76f), y + 2, "Rank up!", 0.76f, kGold);
-        box(430, y + 27, 548, y + 35, {40, 36, 46}), box(430, y + 27, along(had), y + 35, {70, 120, 200}), box(along(had), y + 27, now < kMostRank ? along(has) : 548, y + 35, kGold);
-        const std::string next = now < kMostRank ? std::to_string(to - person(l.person).points) + " to go" : "highest";
-        text(556, y + 23, next, 0.56f, kDim);
+        text(430, y + (many ? 0.0f : 2.0f), "Rank " + rank_name(now), many ? 0.64f : 0.76f, now > before ? kGold : kPale);
+        if (now > before) text(602 - text_width("Rank up!", many ? 0.64f : 0.76f), y + (many ? 0.0f : 2.0f), "Rank up!", many ? 0.64f : 0.76f, kGold);
+        const float bar = y + (many ? 17.0f : 27.0f), thick = many ? 6.0f : 8.0f;
+        box(430, bar, 548, bar + thick, {40, 36, 46}), box(430, bar, along(had), bar + thick, {70, 120, 200}), box(along(had), bar, now < kMostRank ? along(has) : 548, bar + thick, kGold);
+        const std::string next = now < kMostRank ? std::to_string(to - person(l.person).points) + " to go" : "";
+        text(556, bar - 4, next, many ? 0.5f : 0.56f, kDim);
     }
     std::string foot;
     if (g_report.side == 0) {
         for (const Battle::Leader &l : army)
             if (l.person == b.player) {
                 std::size_t i = static_cast<std::size_t>(&l - army.data());
-                if (const int up = rank_of(l.person) - g_report.before[0][i]; up > 0) foot = "You: max life +" + std::to_string(up * kARank.life) + ", musou +" + std::to_string(up * kARank.musou) + ", attack +" + std::to_string(up * kARank.attack) + ", defense +" + std::to_string(up * kARank.defence);
+                if (const int up = rank_of(l.person) - g_report.before[0][i]; up > 0) foot = (squads_at(rank_of(l.person)) > squads_at(g_report.before[0][i]) ? "You: max squads " + std::to_string(squads_at(rank_of(l.person))) + ", " : std::string("You: ")) + "max life +" + std::to_string(up * kARank.life) + ", musou +" + std::to_string(up * kARank.musou) + ", attack +" + std::to_string(up * kARank.attack) + ", defense +" + std::to_string(up * kARank.defence);
             }
         for (std::size_t i = 0; i < b.new_weapons.size() && i < 2; ++i) foot += (foot.empty() ? "" : "   ") + std::string("New weapon: ") + weapon_name(b.new_weapons[i]);
     }
-    if (foot.empty()) foot = "Each rank: officer +5%, troops +2% (HP, attack, defense)";
-    text_centred(320, 398, foot, 0.72f, foot[0] == 'E' ? kDim : kGold);
+    if (foot.empty()) foot = "Each rank: officer +5%, squads +2% (HP, attack, defense). 2 ranks: +1 max squad";
+    text_centred(320, 398, foot, std::min(0.72f, 0.72f * 580 / text_width(foot, 0.72f)), foot[0] == 'E' ? kDim : kGold);
 }
 
 std::vector<int> rivals() {
@@ -425,13 +489,13 @@ void draw_captive() {
     box(146, 136, 226, 236, realm(c.lord).colour, 0.45f);
     put(face_in(face_of(who_of(c.person)), c.lord), 0, 0, 64, 80, 146, 136, 80, 100);
     text(242, 136, person_name(who_of(c.person)), 1, kGold);
-    text(242, 162, std::string("Served ") + realm(c.lord).name + ", rank " + std::to_string(rank_of(c.person)), 0.76f, kPale);
+    text(242, 162, std::string("Served ") + realm(c.lord).name + ", rank " + rank_name(rank_of(c.person)), 0.76f, kPale);
     if (person(c.person).thanks) text(242, 184, "Released before: hire chance +" + std::to_string(20 * person(c.person).thanks) + "%", 0.72f, kDim);
     const bool room = place_for(g_campaign.you, -1) >= 0;
     if (g_captive_said.empty()) {
         text(242, 212, room ? "Hire: " + std::to_string(hire_chance(g_campaign.you, c.person, c.lord)) + "% success" : "Hire: no territory has room", 0.8f, kGold);
-        text_centred(320, 262, real_men_in("Hire: joins with 100 troops. If it fails: becomes a free officer"), 0.68f, kDim);
-        text_centred(320, 284, "Release: returns home. People +3, next hire chance +20%", 0.68f, kDim);
+        text_centred(320, 262, "Hire: joins with 1 squad. If it fails: becomes a free officer", 0.64f, kDim);
+        text_centred(320, 284, "Release: returns home. People +3, next hire chance +20%", 0.64f, kDim);
     } else text_centred(320, 272, g_captive_said, 0.86f, kGold);
 }
 
@@ -505,7 +569,7 @@ struct Row { const char *name, *about; };
 constexpr std::array<Row, 7> kMenuRows{{{"COUNCIL", "1 order: 2 policies of 1 officer. Pick from 4 officers."},
                                         {"DELEGATE", "1 officer uses all remaining orders for you."},
                                         {"POLICIES", "1 order: 1 policy of your choice."},
-                                        {"STATION", "Move officers and their troops between your territories."},
+                                        {"STATION", "Move officers and their squads between your territories."},
                                         {"INFO", "Map, all officers and kingdom stats."},
                                         {"QUIT", "Save and return to New Game / Load Game."},
                                         {"PROCEED", "Go to the battle phase. Unused orders are lost."}}};
@@ -584,7 +648,7 @@ void draw_kingdoms() {
             text(150, y + 28, "Defeated", 0.74f, kDim);
             continue;
         }
-        text(150, y + 27, std::to_string(lands_of(k)) + (lands_of(k) == 1 ? " territory, " : " territories, ") + count_of(officers, "officer") + ", " + std::to_string(real_men(men)) + " troops", 0.74f, kPale);
+        text(150, y + 27, std::to_string(lands_of(k)) + (lands_of(k) == 1 ? " territory, " : " territories, ") + count_of(officers, "officer") + ", " + squads(men), 0.74f, kPale);
         const int with = g_campaign.truce_with[static_cast<std::size_t>(k)];
         text(150, y + 48, std::to_string(g_campaign.gold[static_cast<std::size_t>(k)]) + " gold, people " + std::to_string(mood_of(k)) + "/100" + (with >= 0 ? std::string(", allied with ") + realm(with).name + ": " + count_of(g_campaign.truce_left[static_cast<std::size_t>(k)], "turn") : ""), 0.7f, kDim);
     }
@@ -675,6 +739,19 @@ void draw_outside() {
     }
 }
 
+// The squads of each territory when a campaign begins, for the pages before one.
+const std::array<int, kLands> &at_the_start() {
+    static const std::array<int, kLands> men = [] {
+        const Campaign now = g_campaign;
+        new_campaign(kShu, 1);
+        std::array<int, kLands> out{};
+        for (int l = 0; l < kLands; ++l) out[static_cast<std::size_t>(l)] = men_in(l) / kSquadMen;
+        g_campaign = now;
+        return out;
+    }();
+    return men;
+}
+
 void draw() {
     if (!load_art()) {
         g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0xFF100810u);
@@ -684,11 +761,11 @@ void draw() {
     }
     g_picture.resize(static_cast<std::size_t>(kWide * kTall));
     std::array<int, kLands> owners = g_campaign.owner, men{};
-    for (int i = 0; i < kLands; ++i) men[static_cast<std::size_t>(i)] = (real_men(men_in(i)) + 50) / 100;
+    for (int i = 0; i < kLands; ++i) men[static_cast<std::size_t>(i)] = men_in(i) / kSquadMen;
     const bool outside = g_page == Page::choose || g_page == Page::title || g_page == Page::level || g_page == Page::slots;
     const int lit = g_page == Page::choose ? g_kingdom : -1;
     if (outside)
-        for (std::size_t i = 0; i < kLands; ++i) owners[i] = kTerritories[i].owner, men[i] = kTerritories[i].men * (g_levels[2] + 1);
+        for (std::size_t i = 0; i < kLands; ++i) owners[i] = kTerritories[i].owner, men[i] = at_the_start()[i];
     if (g_board.empty() || owners != g_board_owner || men != g_board_men || lit != g_board_lit) {
         draw_map(owners, men, lit);
         g_board = g_picture, g_board_owner = owners, g_board_men = men, g_board_lit = lit;
@@ -767,6 +844,7 @@ void draw() {
     if (g_page == Page::council) draw_council();
     else if (g_page == Page::policy) draw_policies();
     else if (g_page == Page::people) draw_people();
+    else if (g_page == Page::seconds) draw_seconds();
     else if (g_page == Page::tactics) draw_tactics();
     else if (g_page == Page::fusion) draw_fusion();
     else if (g_page == Page::summary) draw_summary();
@@ -798,19 +876,29 @@ void draw() {
     case Page::people:
         if (g_list != List::look) button(x, 427, '+', "Select");
         if (g_list == List::march) button(x, 427, 'x', "Select"), button(x, 427, 'S', "Where to");
-        else if (g_list == List::invade) button(x, 427, 'x', "Select"), button(x, 427, 'S', "Invade");
+        else if (g_list == List::invade || g_list == List::defend) button(x, 427, 'x', "Select"), button(x, 427, 'S', "Next");
+        else if (g_list == List::second) button(x, 427, 'x', "Choose");
         else if (g_list == List::delegate) button(x, 427, 'x', "Choose");
         else if (g_list == List::policy) button(x, 427, 'x', kPolicyInfo[static_cast<std::size_t>(g_policy)].name);
         else if (g_list == List::lead) button(x, 427, 'x', "Choose");
         button(x, 427, 't', "Back");
         break;
+    case Page::seconds: {
+        const Seconds &s = g_seconds;
+        const bool none = std::all_of(s.under.begin(), s.under.end(), [](const auto &u) { return u[0] < 0 && u[1] < 0; });
+        button(x, 427, '+', "Select"), button(x, 427, 'x', s.under[static_cast<std::size_t>(s.row)][static_cast<std::size_t>(s.column)] < 0 ? "Choose" : "Remove");
+        button(x, 427, 'q', none ? "Fill all" : "Clear all"), button(x, 427, 'S', s.defends ? "Defend" : "Invade"), button(x, 427, 't', "Back");
+        break;
+    }
     case Page::realms: button(x, 427, '+', "Select"), button(x, 427, 'x', "Ask"), button(x, 427, 't', "Back"); break;
     case Page::offer: button(x, 427, 'x', "Accept"), button(x, 427, 't', "Refuse"); break;
     case Page::captives:
         if (g_captive_said.empty()) button(x, 427, 'x', "Hire"), button(x, 427, 't', "Release");
         else button(x, 427, 'x', "Continue");
         break;
-    case Page::summary: button(x, 427, 'x', "Continue"), button(x, 427, '+', g_report.side ? "Our army" : "The enemy's army"); break;
+    case Page::summary: button(x, 427, 'x', "Continue"), button(x, 427, '+', g_report.side ? "Our army" : "The enemy's army");
+        if (const int pages = summary_pages(); pages > 1) button(x, 427, 'q', "Page " + std::to_string(g_report.page + 1) + " of " + std::to_string(pages));
+        break;
     case Page::fusion: button(x, 427, '+', "Select"), button(x, 427, 'x', "Select"), button(x, 427, 'S', "Fuse"), button(x, 427, 'q', "Use the found one"), button(x, 427, 't', "Keep yours"); break;
     case Page::tactics:
         button(x, 427, '+', "Select");
@@ -819,7 +907,7 @@ void draw() {
         button(x, 427, 't', "Back");
         break;
     case Page::place: button(x, 427, '+', "Select"), button(x, 427, 'x', kPolicyInfo[static_cast<std::size_t>(g_policy)].name), button(x, 427, 't', "Back"); break;
-    case Page::target: button(x, 427, '+', "Select"), button(x, 427, 'x', "Send " + std::to_string(real_men(men_of(g_who))) + " troops"), button(x, 427, 't', "Back"); break;
+    case Page::target: button(x, 427, '+', "Select"), button(x, 427, 'x', "Send " + squads(men_of(g_who))), button(x, 427, 't', "Back"); break;
     case Page::news: button(x, 427, 'x', g_line + kLines < g_campaign.news.size() ? "More" : "Continue"); break;
     case Page::battle:
         button(x, 427, 'x', owner_of(g_attack.from) == g_campaign.you ? "Lead the attack" : "Lead the defence"), button(x, 427, 'o', "Leave it to the officers");
@@ -944,7 +1032,7 @@ void to_title() {
 // After everything the player decides (never from a test battle).
 void save() {
     if (std::getenv("PS2_EMP_BATTLE") || !g_campaign.running) return;
-    const bool attacked = (g_page == Page::battle || (g_page == Page::people && g_list == List::lead) || (g_page == Page::tactics && g_taking)) && owner_of(g_attack.from) != g_campaign.you;
+    const bool attacked = (g_page == Page::battle || (g_page == Page::people && g_list == List::lead) || (g_page == Page::tactics && g_taking) || (g_seconds.defends && (g_page == Page::seconds || (g_page == Page::people && (g_list == List::defend || g_list == List::second))))) && owner_of(g_attack.from) != g_campaign.you;
     save_campaign(attacked ? &g_attack : nullptr);
 }
 
@@ -988,10 +1076,11 @@ void battle_over() {
     // What everybody has left goes home with him.
     for (int side = 0; side < 2; ++side)
         for (Battle::Leader l : b.army[side]) {
+            if (l.under >= 0) continue;  // (a sub general's squads were not there)
             const int began = g_campaign.people[static_cast<std::size_t>(l.person)].men;
             if (won == (side == 1)) l.men = std::min(l.men, began * 7 / 10);
-            l.men = std::min(l.men, kMostMen);  // (a beaten army runs: three in ten are lost at least)
-            g_campaign.people[static_cast<std::size_t>(l.person)].men = l.men / 10 * 10;
+            l.men = std::min(l.men, max_men(l.person));  // (a beaten army runs: three in ten are lost at least)
+            g_campaign.people[static_cast<std::size_t>(l.person)].men = (l.men + kSquadMen / 2) / kSquadMen * kSquadMen;
             std::fprintf(stderr, "[emp]   %s: %d men left%s\n", person_name(who_of(l.person)).c_str(), l.men, l.fell ? ", beaten" : "");
         }
     for (int side = 0; side < 2; ++side)
@@ -1004,12 +1093,12 @@ void battle_over() {
     g_report.battle = b, g_report.won = won, g_report.what = b.field.name;
     for (std::size_t side = 0; side < 2; ++side)
         for (const Battle::Leader &l : b.army[side]) {
-            int got = 50 + (won == (side == 0) ? 100 : 0) + l.squads * 10 + l.officers * 80 + l.gates * 40;
+            int got = 50 + (won == (side == 0) ? 100 : 0) + l.squads * 10 + l.officers * 80;
             if (side == 0 && l.person == b.player) got += std::min(200, b.kills);
             if (l.fell) got /= 2;
             g_report.before[side].push_back(rank_of(l.person)), g_report.points[side].push_back(got);
             g_campaign.people[static_cast<std::size_t>(l.person)].points += got;
-            std::fprintf(stderr, "[emp]   %s: %d squads, %d officers, %d gates: %d points, rank %d\n", person_name(who_of(l.person)).c_str(), l.squads, l.officers, l.gates, got, rank_of(l.person));
+            std::fprintf(stderr, "[emp]   %s: %d squads, %d officers, %d points, rank %d\n", person_name(who_of(l.person)).c_str(), l.squads, l.officers, got, rank_of(l.person));
         }
     // Of the losers those who were beaten may be captured: every second of theirs, every third of ours.
     const int winner_of_it = won ? g_campaign.you : foe;
@@ -1054,11 +1143,17 @@ bool test_battle() {
     if (const char *points = std::getenv("PS2_EMP_POINTS"))
         for (Person &p : g_campaign.people) p.points = std::atoi(points);
     // PS2_EMP_PLAY=<n>: the nth of those who fight; PS2_EMP_MEN=<men>: everybody has so many; PS2_EMP_FULL=1: six on each side.
+    // (PS2_EMP_FULL=<n>: so many on each side, 1 = six; PS2_EMP_TURN=<n>: as if it were that turn)
+    if (const char *turn = std::getenv("PS2_EMP_TURN")) g_campaign.season = std::max(0, std::atoi(turn) - 1);
+    const int full = std::getenv("PS2_EMP_FULL") && std::atoi(std::getenv("PS2_EMP_FULL")) > 1 ? std::atoi(std::getenv("PS2_EMP_FULL")) : 6;
     if (std::getenv("PS2_EMP_FULL"))
         for (int i = 0, a = 0, b = 0; i < kPersons; ++i) {
             Person &p = g_campaign.people[static_cast<std::size_t>(i)];
             const bool attacker = i / kPerKingdom == owner_of(from), defender = i / kPerKingdom == owner_of(to);
-            if (attacker || defender) p = attacker ? a++ < 6 ? Person{owner_of(from), from, 300, 0, 0, false} : Person{} : b++ < 6 ? Person{owner_of(to), to, 300, 0, 0, false} : Person{};
+            const int third = 3 - owner_of(from) - owner_of(to);  // (more than a kingdom has: some of the third)
+            if (i / kPerKingdom == third && full > kPerKingdom) p = i % 2 ? Person{owner_of(from), from, 20, 0, 0, false} : Person{owner_of(to), to, 20, 0, 0, false};
+            if (i / kPerKingdom == third && i % kPerKingdom >= 2 * (full - kPerKingdom)) p = {};
+            if (attacker || defender) p = attacker ? a++ < full ? Person{owner_of(from), from, 20, 0, 0, false} : Person{} : b++ < full ? Person{owner_of(to), to, 20, 0, 0, false} : Person{};
         }
     if (const char *men = std::getenv("PS2_EMP_MEN"))
         for (Person &p : g_campaign.people)
@@ -1071,7 +1166,7 @@ bool test_battle() {
             if (*t == '/') side = 1;
             else if (*t >= '0' && *t <= '9') g_battle.tactics[side].push_back(static_cast<Tactic>(*t - '0'));
         }
-    const std::vector<int> mine = people_in(defend ? to : from);
+    const std::vector<int> mine = mains_of(g_battle.march, defend);
     g_battle.player = mine[static_cast<std::size_t>(play ? std::atoi(play) : 0) % mine.size()];
     return true;
 }
@@ -1122,6 +1217,7 @@ void go_on() {
             march(m);
             continue;
         }
+        arrange(m);
         g_attack = m, g_at = m.to, g_side = 0;
         g_page = Page::battle;
         return;
@@ -1172,8 +1268,59 @@ void to_menu(int row) { g_page = Page::menu, g_menu_row = row; }
 void open_list(List what, const std::vector<int> &who) {
     g_list = what, g_people = who, g_row = 0;
     g_goes.assign(who.size(), false);
-    for (std::size_t i = 0; i < who.size(); ++i) g_goes[i] = what == List::invade ? i < static_cast<std::size_t>(kMostHere) : what == List::march && !person(who[i]).marched && !person(who[i]).moved;
+    for (std::size_t i = 0; i < who.size(); ++i) g_goes[i] = what == List::invade || what == List::defend ? i < static_cast<std::size_t>(kMostLead) : what == List::march && !person(who[i]).marched && !person(who[i]).moved;
     g_page = Page::people;
+}
+
+bool is_under(int p) {
+    return std::any_of(g_seconds.under.begin(), g_seconds.under.end(), [&](const auto &u) { return u[0] == p || u[1] == p; });
+}
+// Those who are left and nobody's sub generals yet.
+std::vector<int> left_over() {
+    std::vector<int> out = g_seconds.pool;
+    std::erase_if(out, is_under);
+    return out;
+}
+void fill_seconds() {
+    for (std::size_t k = 0; k < kMostUnder; ++k)
+        for (auto &u : g_seconds.under)
+            if (const std::vector<int> left = left_over(); u[k] < 0 && !left.empty()) u[k] = left.front();
+}
+// The officers are chosen (g_who); everyone else of g_people could be a sub general. What was chosen before stays, where it still can.
+void open_seconds(bool defends) {
+    Seconds now;
+    now.defends = defends, now.mains = g_who;
+    for (const int p : g_people)
+        if (std::find(g_who.begin(), g_who.end(), p) == g_who.end()) now.pool.push_back(p);
+    std::stable_sort(now.pool.begin(), now.pool.end(), [](int a, int b) { return rank_of(a) > rank_of(b); });  // (they come without squads)
+    now.under.assign(now.mains.size(), {-1, -1});
+    bool any = false;
+    for (std::size_t i = 0; i < now.mains.size(); ++i)
+        for (std::size_t k = 0; k < kMostUnder; ++k) {
+            const int p = main_of(g_attack, now.mains[i]) >= 0 ? -1 : [&] {
+                std::size_t n = 0;
+                for (const auto &[one, main] : g_attack.under)
+                    if (main == now.mains[i] && std::find(now.pool.begin(), now.pool.end(), one) != now.pool.end() && n++ == k) return one;
+                return -1;
+            }();
+            now.under[i][k] = p, any = any || p >= 0;
+        }
+    g_seconds = now;
+    if (!any) fill_seconds();
+    g_page = Page::seconds;
+}
+// And they are chosen too: who fights.
+void seconds_chosen() {
+    const Seconds &s = g_seconds;
+    std::vector<int> all = s.mains;
+    std::erase_if(g_attack.under, [&](const auto &u) { return std::find(s.mains.begin(), s.mains.end(), u.first) != s.mains.end() || std::find(s.pool.begin(), s.pool.end(), u.first) != s.pool.end(); });
+    for (std::size_t i = 0; i < s.mains.size(); ++i)
+        for (const int p : s.under[i])
+            if (p >= 0) all.push_back(p), g_attack.under.push_back({p, s.mains[i]});
+    (s.defends ? g_attack.stay : g_attack.who) = all;
+    arrange(g_attack);
+    if (s.defends) open_list(List::lead, mains_of(g_attack, true));
+    else g_side = 0, g_page = Page::battle;
 }
 
 // Off to the battle that was decided on, with the officer and the tactics that were chosen.
@@ -1474,7 +1621,7 @@ int press(std::uint64_t pressed, std::uint64_t held) {
     case Page::people:
         if (pressed & kTriangle) {
             if (g_list == List::delegate) to_menu(1);
-            else g_page = g_list == List::policy ? Page::place : g_list == List::lead ? Page::battle : Page::orders;
+            else g_page = g_list == List::policy ? Page::place : g_list == List::lead || g_list == List::defend ? Page::battle : g_list == List::second ? Page::seconds : Page::orders;
             return kTurnBack;
         }
         if (g_list == List::march && (pressed & kStart)) {
@@ -1492,13 +1639,18 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             g_page = Page::target;
             return kDone;
         }
-        if (g_list == List::invade && (pressed & kStart)) {
+        if ((g_list == List::invade || g_list == List::defend) && (pressed & kStart)) {
             g_who.clear();
             for (std::size_t i = 0; i < g_people.size(); ++i)
                 if (g_goes[i]) g_who.push_back(g_people[i]);
             if (g_who.empty()) {
                 g_note = "Select at least 1 officer.";
                 return kTurnBack;
+            }
+            if (g_list == List::defend) {
+                open_seconds(true);
+                if (g_seconds.pool.empty()) seconds_chosen();
+                return kDone;
             }
             const March m{person(g_who.front()).land, g_at, g_who};
             if (people_in(g_at).empty()) {  // nobody defends it: it falls at once
@@ -1507,8 +1659,10 @@ int press(std::uint64_t pressed, std::uint64_t held) {
                 go_on();
                 return kDone;
             }
-            g_attack = m, g_side = 0;
-            g_page = Page::battle;
+            if (g_attack.to != m.to || g_attack.from != m.from) g_attack.under.clear();
+            g_attack.from = m.from, g_attack.to = m.to, g_attack.who = m.who, g_attack.stay.clear();
+            open_seconds(false);
+            if (g_seconds.pool.empty()) seconds_chosen();
             return kDone;
         }
         if ((pressed & kCross) && g_list != List::look && !g_people.empty()) {
@@ -1519,9 +1673,15 @@ int press(std::uint64_t pressed, std::uint64_t held) {
                 g_news_title = "The orders of " + person_name(who_of(who));
                 return kDone;
             }
-            if (g_list == List::invade) {
-                if (!g_goes[static_cast<std::size_t>(g_row)] && std::count(g_goes.begin(), g_goes.end(), true) >= kMostHere) {
-                    g_note = "Max 6 officers.";
+            if (g_list == List::second) {
+                Seconds &s = g_seconds;
+                s.under[static_cast<std::size_t>(s.row)][static_cast<std::size_t>(s.column)] = who;
+                g_page = Page::seconds;
+                return kDone;
+            }
+            if (g_list == List::invade || g_list == List::defend) {
+                if (!g_goes[static_cast<std::size_t>(g_row)] && std::count(g_goes.begin(), g_goes.end(), true) >= kMostLead) {
+                    g_note = "Max " + std::to_string(kMostLead) + " officers.";
                     return kTurnBack;
                 }
                 g_goes[static_cast<std::size_t>(g_row)] = !g_goes[static_cast<std::size_t>(g_row)];
@@ -1554,10 +1714,43 @@ int press(std::uint64_t pressed, std::uint64_t held) {
         if (dy == 0 || g_people.empty() || g_list == List::look) return -1;
         g_row = (g_row + (dy > 0 ? 1 : static_cast<int>(g_people.size()) - 1)) % static_cast<int>(g_people.size());
         return kMove;
+    case Page::seconds: {
+        Seconds &s = g_seconds;
+        int &at = s.under[static_cast<std::size_t>(s.row)][static_cast<std::size_t>(s.column)];
+        if (pressed & kTriangle) {
+            const std::vector<int> mains = s.mains;
+            if (s.defends) open_list(List::defend, people_in(g_attack.to));
+            else open_list(List::invade, invaders(g_campaign.you, g_at));
+            for (std::size_t i = 0; i < g_people.size(); ++i) g_goes[i] = std::find(mains.begin(), mains.end(), g_people[i]) != mains.end();
+            return kTurnBack;
+        }
+        if (pressed & kStart) {
+            seconds_chosen();
+            return kDone;
+        }
+        if (pressed & kSquare) {
+            if (std::all_of(s.under.begin(), s.under.end(), [](const auto &u) { return u[0] < 0 && u[1] < 0; })) fill_seconds();
+            else std::fill(s.under.begin(), s.under.end(), std::array<int, kMostUnder>{-1, -1});
+            return kMove;
+        }
+        if (pressed & kCross) {
+            if (at >= 0) at = -1;
+            else if (const std::vector<int> left = left_over(); !left.empty()) open_list(List::second, left);
+            else {
+                g_note = "No officers left.";
+                return kTurnBack;
+            }
+            return kDone;
+        }
+        if (dx != 0) s.column ^= 1;
+        else if (dy != 0) s.row = (s.row + (dy > 0 ? 1 : static_cast<int>(s.mains.size()) - 1)) % static_cast<int>(s.mains.size());
+        else return -1;
+        return kMove;
+    }
     case Page::tactics: {
         const std::vector<Tactic> list = tactics_shown();
         if (pressed & kTriangle) {
-            if (g_taking) open_list(List::lead, owner_of(g_attack.from) == g_campaign.you ? g_attack.who : people_in(g_attack.to));
+            if (g_taking) open_list(List::lead, mains_of(g_attack, owner_of(g_attack.from) != g_campaign.you));
             else g_page = Page::policy, g_row = static_cast<int>(Policy::prepare);
             return kTurnBack;
         }
@@ -1644,8 +1837,12 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             go_on();
             return kDone;
         }
+        if ((pressed & kSquare) && summary_pages() > 1) {
+            g_report.page = (g_report.page + 1) % summary_pages();
+            return kMove;
+        }
         if (dx + dy == 0) return -1;
-        g_report.side ^= 1;
+        g_report.side ^= 1, g_report.page = 0;
         return kMove;
     case Page::fusion: {
         const auto done = [&](const Weapon *keep) {
@@ -1710,7 +1907,8 @@ int press(std::uint64_t pressed, std::uint64_t held) {
         const bool mine = owner_of(g_attack.from) == g_campaign.you;
         if ((pressed & kTriangle) && mine) {
             open_list(List::invade, invaders(g_campaign.you, g_attack.to));
-            for (std::size_t i = 0; i < g_people.size(); ++i) g_goes[i] = std::find(g_attack.who.begin(), g_attack.who.end(), g_people[i]) != g_attack.who.end();
+            const std::vector<int> mains = mains_of(g_attack, false);
+            for (std::size_t i = 0; i < g_people.size(); ++i) g_goes[i] = std::find(mains.begin(), mains.end(), g_people[i]) != mains.end();
             return kTurnBack;
         }
         if (pressed & kCircle) {
@@ -1720,7 +1918,12 @@ int press(std::uint64_t pressed, std::uint64_t held) {
             return kDone;
         }
         if (pressed & kCross) {
-            open_list(List::lead, mine ? g_attack.who : people_in(g_attack.to));
+            if (const std::vector<int> all = people_in(g_attack.to); !mine && all.size() > 1) {
+                g_seconds.defends = true;
+                const std::vector<int> mains = mains_of(g_attack, true);
+                open_list(List::defend, all);
+                for (std::size_t i = 0; i < all.size(); ++i) g_goes[i] = std::find(mains.begin(), mains.end(), all[i]) != mains.end();
+            } else open_list(List::lead, mains_of(g_attack, !mine));
             return kDone;
         }
         return -1;

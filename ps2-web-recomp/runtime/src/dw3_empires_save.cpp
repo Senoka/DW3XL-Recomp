@@ -18,7 +18,7 @@ namespace ps2::empires {
 
 namespace {
 
-constexpr int kVersion = 11;  // 2: the men are the officers'; 3: tactics; 4: weapons; 5: points; 6: captives; 7: mood, truces; 8: the two halves of a season; 9: difficulty; 10: two of them; 11: the squads' size
+constexpr int kVersion = 12;  // 2: the men are the officers'; 3: tactics; 4: weapons; 5: points; 6: captives; 7: mood, truces; 8: the two halves of a season; 9: difficulty; 10: two of them; 11: the squads' size; 12: men in squads, sixteen ranks
 
 std::filesystem::path place(int slot) {
     if (g_options.memcard_path.empty()) return {};
@@ -147,7 +147,15 @@ bool read_campaign(int slot, Campaign &campaign) {
     if (ninth) lines["battles"] = lines["difficulty"];
     const bool tenth = ninth || lines["empires"] == std::vector<long long>{10};
     if (tenth) lines["squad"] = {1};
-    bool good = tenth || lines["empires"] == std::vector<long long>{kVersion};
+    const bool eleventh = tenth || lines["empires"] == std::vector<long long>{11};
+    if (eleventh) {  // a hundred men are a squad now, as many as his rank allows; muster is for a territory
+        auto &people = lines["people"], &points = lines["points"], &council = lines["council"];
+        for (std::size_t i = 0; i < points.size() && i * 5 + 2 < people.size(); ++i)
+            if (long long &men = people[i * 5 + 2]; men > 0) men = std::clamp((men + 50) / 100, 1LL, static_cast<long long>(squads_at(rank_with(static_cast<int>(points[i]))))) * kSquadMen;
+        for (std::size_t i = 0; i < council.size(); ++i)
+            if ((i % 5 == 1 || i % 5 == 3) && council[i] == static_cast<long long>(Policy::muster)) council[i] = kPolicies;
+    }
+    bool good = eleventh || lines["empires"] == std::vector<long long>{kVersion};
     const auto one = [&](const char *name, long long low, long long high) {
         const auto &l = lines[name];
         if (l.size() != 1 || l[0] < low || l[0] > high) return good = false, low;
