@@ -55,6 +55,7 @@ Copy-File (Join-Path $Proj 'recomplauncher.json') (Join-Path $Stage 'recomplaunc
 Run-Python @((Join-Path $Pack 'make_engine.py'), (Join-Path $Stage 'game\make'), '--llvm', $Llvm)
 Copy-File (Join-Path $Proj 'tools\SDL2-2.32.10\lib\x64\SDL2.dll') (Join-Path $Stage 'game\SDL2.dll')
 Copy-File (Join-Path $Proj 'tools\wgpu\lib\wgpu_native.dll') (Join-Path $Stage 'game\wgpu_native.dll')
+Copy-File (Join-Path $Llvm 'bin\libunwind.dll') (Join-Path $Stage 'game\libunwind.dll')   # (wgpu_native.dll needs it)
 foreach ($file in 'dw3_dlss.dll', 'nvngx_dlss.dll', 'dxcompiler.dll', 'dxil.dll') { Copy-File (Join-Path $Proj "tools\upscaler\$file") (Join-Path $Stage "game\$file") }   # DLSS (dlss\README.md)
 
 # 3. The patch list the program applies while it runs, and the delta that rebuilds its patched

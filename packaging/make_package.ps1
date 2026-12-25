@@ -104,7 +104,7 @@ foreach ($file in 'lib\x64\SDL2.dll', 'lib\x64\SDL2.lib', 'lib\x64\SDL2main.lib'
 $wgpu = Join-Path $Proj 'tools\wgpu'
 Copy-Tree (Join-Path $wgpu 'include') (Join-Path $Stage 'tools\wgpu\include') @()
 Copy-Tree (Join-Path $wgpu 'wgpu-native-meta') (Join-Path $Stage 'tools\wgpu\wgpu-native-meta') @()
-foreach ($file in 'lib\wgpu_native.dll', 'lib\wgpu_native.dll.lib') { Copy-File (Join-Path $wgpu $file) (Join-Path $Stage "tools\wgpu\$file") }
+foreach ($file in 'lib\wgpu_native.dll', 'lib\libunwind.dll', 'lib\wgpu_native.dll.lib') { Copy-File (Join-Path $wgpu $file) (Join-Path $Stage "tools\wgpu\$file") }
 
 # 7. Licences.
 Copy-Tree (Join-Path $Pack 'licenses') (Join-Path $Stage 'LICENSES') @()

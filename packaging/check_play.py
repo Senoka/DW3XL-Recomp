@@ -24,8 +24,34 @@ import sys
 BAD_EXT = {'.iso', '.elf', '.state', '.ps2', '.irx', '.tm2', '.pss', '.bns', '.cap', '.dmp', '.wav', '.ppm', '.bin', '.img', '.cso', '.chd', '.obj', '.pdb', '.map', '.pnach', '.lib', '.a'}
 PROGRAMS = {'.exe', '.dll'}
 WINDOW = 'dynasty warriors 3 xtreme legends.exe'     # the setup window (launcher/src)
-ALLOWED_PROGRAMS = {WINDOW, 'game/sdl2.dll', 'game/wgpu_native.dll', 'game/dw3_dlss.dll', 'game/nvngx_dlss.dll', 'game/dxcompiler.dll', 'game/dxil.dll', 'game/make/bin/eerecomp.exe', 'game/make/bin/vurecomp.exe', 'game/make/bin/ioprecomp.exe'}
+ALLOWED_PROGRAMS = {WINDOW, 'game/sdl2.dll', 'game/wgpu_native.dll', 'game/libunwind.dll', 'game/dw3_dlss.dll', 'game/nvngx_dlss.dll', 'game/dxcompiler.dll', 'game/dxil.dll', 'game/make/bin/eerecomp.exe', 'game/make/bin/vurecomp.exe', 'game/make/bin/ioprecomp.exe'}
 COMPILER = 'game/make/llvm/'
+def needs(data):
+    """The DLLs a program loads as it starts."""
+    pe = struct.unpack_from('<I', data, 0x3C)[0]
+    count, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    parts = [struct.unpack_from('<IIII', data, pe + 24 + optional + 40 * i + 8) for i in range(count)]
+    def at(address):
+        return next(address - va + raw for size, va, held, raw in parts if va <= address < va + max(size, held))
+    table = struct.unpack_from('<I', data, pe + 24 + (112 if struct.unpack_from('<H', data, pe + 24)[0] == 0x20B else 96) + 8)[0]
+    names = []
+    while table:
+        name = struct.unpack_from('<I', data, at(table) + 12)[0]
+        if not name:
+            break
+        names.append(data[at(name):data.index(b'\0', at(name))].decode().lower())
+        table += 20
+    return names
+
+
+def part_of_windows(name):
+    if name.startswith(('api-ms-win-', 'ext-ms-')):
+        return True
+    if name.startswith(('vcruntime', 'msvcp', 'concrt', 'vcomp')):
+        return False     # (often there, but only because some other program brought it)
+    return os.path.exists(os.path.join(os.environ.get('SystemRoot', 'C:\\Windows'), 'System32', name))
+
+
 def common():
     """CRC-32's table and the powers of ten, which are in most programs."""
     crc = []
@@ -127,7 +153,12 @@ def main():
                 problems.append('%s: holds a private string (%d characters, starts "%s")' % (rel, len(text), text[:2]))
                 break
 
-        third_party = rel.startswith(COMPILER) or rel.lower() in ('game/sdl2.dll', 'game/wgpu_native.dll', 'game/nvngx_dlss.dll', 'game/dxcompiler.dll', 'game/dxil.dll')
+        if os.path.splitext(rel)[1].lower() in PROGRAMS:
+            for name in needs(data):
+                if not part_of_windows(name) and not os.path.exists(os.path.join(os.path.dirname(path), name)):
+                    problems.append('%s: needs %s, which is not in the package' % (rel, name))
+
+        third_party = rel.startswith(COMPILER) or rel.lower() in ('game/sdl2.dll', 'game/wgpu_native.dll', 'game/libunwind.dll', 'game/nvngx_dlss.dll', 'game/dxcompiler.dll', 'game/dxil.dll')
         if third_party:
             continue
         hits = 0

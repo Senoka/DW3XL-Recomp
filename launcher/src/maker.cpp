@@ -301,7 +301,7 @@ std::string make(const setup::Places &places, const Bytes &slus, const Bytes &ov
         progress(0.95 + 0.04 * ++linked / static_cast<double>(versions.size()), "Putting the game together");
     });
     if (failed) return "The parts of the game could not be put together. Is the drive full?" + look;
-    for (const wchar_t *library : {L"SDL2.dll", L"wgpu_native.dll"})
+    for (const wchar_t *library : setup::kLibraries)
         if (!CopyFileW((places.game / library).c_str(), (places.programs / library).c_str(), FALSE)) return full;
     for (const Version &v : versions)
         if (!MoveFileExW((work / v.exe).c_str(), (places.programs / v.exe).c_str(), MOVEFILE_REPLACE_EXISTING)) return "The game is still open, so it cannot be replaced. Close it, then try again.";

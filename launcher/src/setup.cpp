@@ -236,7 +236,7 @@ bool save_choices(const Places &places, const Choices &c) {
 
 std::string package_problem(const Places &places) {
     std::error_code error;
-    std::vector<std::string> needed{"SDL2.dll", "wgpu_native.dll", "program_id.txt", "settings.default.ini"};
+    std::vector<std::string> needed{"SDL2.dll", "wgpu_native.dll", "libunwind.dll", "program_id.txt", "settings.default.ini"};
     for (const char *name : {"make/id.txt", "make/bin/eerecomp.exe", "make/bin/vurecomp.exe", "make/bin/ioprecomp.exe", "make/engine/libps2runtime.a", "make/llvm/bin/clang++.exe", "make/llvm/bin/ld.lld.exe", "make/recipe/vu.txt"}) needed.push_back(name);
     for (const Program &s : kPrograms) needed.insert(needed.end(), {s.patches, s.list});
     for (const std::string &name : needed)
@@ -249,6 +249,11 @@ std::string package_problem(const Places &places) {
         wanted = here;
     }
     return "";
+}
+
+std::string stopped(unsigned long code) {
+    if (code == 0xC0000135) return "A file the game needs is missing (3221225781). Unpack or install the whole download again.";
+    return "The game stopped with an error (" + std::to_string(code) + ").";
 }
 
 std::string wanted_program(const Places &places) { return hex(load(places.game / kPrograms[0].patches), 12, 32); }
@@ -349,6 +354,10 @@ unsigned long play(const Places &places, const Choices &choices, const Run &run,
     words.insert(words.end(), run.more.begin(), run.more.end());
     std::wstring line;
     for (const std::wstring &w : words) line += (line.empty() ? L"" : L" ") + quoted(w);
+
+    // (a game made by 1.8 or older has no libunwind.dll beside it)
+    for (const wchar_t *library : kLibraries)
+        if (!fs::exists(places.programs / library, error)) CopyFileW((places.game / library).c_str(), (places.programs / library).c_str(), TRUE);
 
     SetEnvironmentVariableW(L"PS2_UPSCALER_DIR", places.game.c_str());  // (dw3_dlss.dll and what it needs)
     SetEnvironmentVariableW(L"PS2_WINDOW_TITLE", L"Dynasty Warriors 3 Xtreme Legends");

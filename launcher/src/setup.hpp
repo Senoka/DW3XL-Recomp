@@ -52,6 +52,12 @@ using Values = std::map<std::string, std::string>;
 Values load_values(const fs::path &file);
 bool save_values(const fs::path &file, const Values &changed);
 
+// What the game loads as it starts, kept beside it (wgpu_native.dll needs libunwind.dll).
+inline constexpr const wchar_t *kLibraries[] = {L"SDL2.dll", L"wgpu_native.dll", L"libunwind.dll"};
+
+// What to tell when the game ended with this code.
+std::string stopped(unsigned long code);
+
 // Starts the game and waits for it to end. `started` is called once it runs. Returns its exit code;
 // `problem` is set when it could not be started at all.
 struct Run {

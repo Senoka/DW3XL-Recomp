@@ -165,7 +165,7 @@ int play(const setup::Places &places, Words &w) {
         const unsigned long ended = setup::play(places, choices, {w.rest, {}}, problem);
         if (!ended) return 0;
         code = problem.empty() ? static_cast<int>(ended) : kNotStarted;
-        if (problem.empty()) problem = "The game stopped with an error (" + std::to_string(ended) + ").";
+        if (problem.empty()) problem = setup::stopped(ended);
     }
     // A launcher shows its own page for this; everyone else gets ours.
     if (places.launcher) {

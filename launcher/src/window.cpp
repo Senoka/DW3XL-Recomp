@@ -549,7 +549,7 @@ private:
             const unsigned long code = setup::play(places_, choices, {start_.more, [this] { PostMessageW(hwnd_, kStarted, 0, 0); }}, problem);
             if (code) {
                 std::lock_guard<std::mutex> lock(mutex_);
-                stopped_ = problem.empty() ? "The game stopped with an error (" + std::to_string(code) + ")." : problem;
+                stopped_ = problem.empty() ? setup::stopped(code) : problem;
             }
             PostMessageW(hwnd_, kEnded, code, 0);
         });

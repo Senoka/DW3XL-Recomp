@@ -216,7 +216,7 @@ function Main {
     # --- the folder itself --------------------------------------------------------------
     Step 'Checking this folder'
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'A 64-bit version of Windows is needed.' }
-    foreach ($needed in 'tools\llvm\bin\clang.exe', 'tools\llvm\bin\lld-link.exe', 'tools\llvm\bin\llvm-ar.exe', 'tools\wgpu\lib\wgpu_native.dll', 'tools\SDL2-2.32.10\lib\x64\SDL2.dll',
+    foreach ($needed in 'tools\llvm\bin\clang.exe', 'tools\llvm\bin\lld-link.exe', 'tools\llvm\bin\llvm-ar.exe', 'tools\wgpu\lib\wgpu_native.dll', 'tools\wgpu\lib\libunwind.dll', 'tools\SDL2-2.32.10\lib\x64\SDL2.dll',
         'ps2-web-recomp\CMakeLists.txt', 'dw3xl\make_patched.py', 'kit\vu_recipes.json', 'kit\expected.json') {
         if (-not (Test-Path -LiteralPath (Join-Path $Root $needed))) { Fail "This folder is incomplete: $needed is missing. Unzip the whole package again." }
     }

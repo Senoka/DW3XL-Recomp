@@ -19,7 +19,7 @@ wgpu-native (game\wgpu_native.dll)
     https://github.com/gfx-rs/wgpu-native
     MIT or Apache License 2.0, at your choice: Apache-2.0.txt
 
-llvm-mingw (game\make\llvm), only the parts that are used, unchanged
+llvm-mingw (game\make\llvm, game\libunwind.dll), only the parts that are used, unchanged
     https://github.com/mstorsjo/llvm-mingw
     LLVM, clang, lld, libc++: Apache License 2.0 with LLVM exceptions: LLVM-LICENSE.txt
     mingw-w64 headers and libraries: public domain, Zope Public License and others: game\make\llvm\LICENSE.TXT
