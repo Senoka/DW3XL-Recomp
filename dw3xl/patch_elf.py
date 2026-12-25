@@ -652,6 +652,11 @@ def draw_code(original_word):
 # effects of the second GRAPHICS page on the picture. DW3_NO_EFFECTS=1 leaves it out.
 EFFECTS_CAVE = 0x0606BC00
 EFFECTS_HOOK = {0x001475B8: (0x8F838590, 0x08000000 | (EFFECTS_CAVE >> 2))}   # lw v1,-0x7A70(gp) -> j the cave (delay slot: andi v0,v1,4)
+# The game's own rain (0x1FC0F0) and snow (0x171E80, which draws other things too) leave a view out that is not theirs.
+# There the runtime can have them left out altogether, when WEATHER draws better ones: both were lw v1,-0x79C0(gp).
+# And firelight (kinds 19 to 23): 0x1F8FFC throws dice every frame for how high it stands, was swc1 f0,0x24(s0).
+EFFECTS_HOOK.update({0x001F907C: (0xE6000024, 0x0000000D)})
+EFFECTS_HOOK.update({0x001FC120: (0x8F838640, 0x0000000D), 0x00171EBC: (0x8F838640, 0x0000000D)})
 EFFECTS_CODE = {
     EFFECTS_CAVE: [0x0000000D,   # break: the runtime's cue (s0 = the view)
                    0x8F838590,   # lw v1,-0x7A70(gp)

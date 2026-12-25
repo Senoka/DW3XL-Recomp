@@ -5,6 +5,7 @@
 // loaded it is the third pair of the two. File 2024 has the stage list's pictures, file 2 the faces.
 // A file of pictures is: how many, then the size of each in 16 bytes, then the pictures (TIM2).
 #include "dw3_empires.hpp"
+#include "ps2/buttons.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/memory.hpp"
 #include "gs/gif.hpp"
@@ -20,10 +21,9 @@ namespace ps2::empires {
 namespace {
 
 constexpr std::uint32_t kFirstSector = 0x0024B140u, kTables = 0x0024B160u, kOriginalLoaded = 0x002D8170u - 0x7CF8u;
-constexpr std::uint32_t kStageList = 2024, kFaces = 2, kFaceCount = 57;
-constexpr std::uint32_t kMenuPictures = 0x002D0DC4u;  // the main menu's, in memory
+constexpr std::uint32_t kStageList = 2024, kFaces = 2, kFaceCount = 57, kOptions = 2030, kLists = 2035;
 
-std::vector<Image> g_stage_list, g_faces;
+std::vector<Image> g_stage_list, g_faces, g_options, g_lists;  // (the last two: OPTIONS, DATA BASE)
 
 std::uint32_t word(const std::vector<std::uint8_t> &f, std::size_t at) {
     return at + 4 <= f.size() ? static_cast<std::uint32_t>(f[at] | f[at + 1] << 8 | f[at + 2] << 16) | static_cast<std::uint32_t>(f[at + 3]) << 24 : 0;
@@ -66,13 +66,14 @@ Image decode(const std::vector<std::uint8_t> &f, std::size_t at) {
     return out;
 }
 
-std::vector<Image> decode_all(const std::vector<std::uint8_t> &f, std::uint32_t most) {
+// only: those pictures, the others stay empty; none: all.
+std::vector<Image> decode_all(const std::vector<std::uint8_t> &f, std::uint32_t most, std::initializer_list<std::uint32_t> only = {}) {
     std::vector<Image> out;
     const std::uint32_t count = word(f, 0);
     if (count == 0 || count > most) return out;
     std::size_t at = (count + 4) / 4 * std::size_t{16};
     for (std::uint32_t i = 0; i < count && at < f.size(); ++i) {
-        out.push_back(decode(f, at));
+        out.push_back(only.size() == 0 || std::find(only.begin(), only.end(), i) != only.end() ? decode(f, at) : Image{});
         at += word(f, 4 + 4 * i) * std::size_t{16};
     }
     return out;
@@ -100,9 +101,16 @@ bool load_art() {
         return false;
     }
     clean_plate(g_stage_list[2]);
+    g_options = decode_all(read_file(kOptions), 64, {0, 5, 9}), g_lists = decode_all(read_file(kLists), 64, {2, 3, 4});
     return true;
 }
 
+const Image &wall() { return from(g_options, 0); }
+const Image &frames() { return from(g_options, 9); }
+const Image &lights() { return from(g_options, 5); }
+const Image &letter_sheet() { return from(g_lists, 2); }
+const Image &big_buttons() { return from(g_lists, 3); }
+const Image &big_light() { return from(g_lists, 4); }
 const Image &map_picture() { return from(g_stage_list, 0); }
 const Image &plate() { return from(g_stage_list, 2); }
 const Image &ball() { return from(g_stage_list, 5); }
@@ -126,6 +134,47 @@ const Image &face_in(int number, int kingdom) {
             const std::uint32_t low = g * 3 / 10, some = g * 45 / 100;
             p = (p & 0xFF000000u) | (kingdom == kWei ? low | some << 8 | g << 16 : g | low << 8 | low << 16);
         }
+    }
+    return out;
+}
+
+// The pictures of the controller's buttons, as they are in the graphics memory now (dw3_buttons.cpp): 24 x 24 each, a
+// table of colours for every one.
+const Image &button_picture(int number) {
+    static std::array<Image, 13> all;
+    static std::array<Image, 13> xbox;
+    Image &out = all[static_cast<std::size_t>(number)];
+    if (buttons::xbox()) {
+        Image &x = xbox[static_cast<std::size_t>(number)];
+        if (!x.pixels.empty()) return x;
+        if (std::array<std::uint32_t, 576> painted; buttons::picture(number, painted)) {
+            x.w = x.h = 24, x.pixels.assign(painted.begin(), painted.end());
+            return x;
+        }
+    }
+    if (!out.pixels.empty()) return out;
+    const auto read = [](std::uint64_t from, std::uint64_t pos, std::uint64_t reg, std::uint8_t *to, std::uint32_t bytes) {
+        const std::uint64_t start[] = {0x1000000000008000ull | 4, 0xE, from, 0x50, pos, 0x51, reg, 0x52, 1, 0x53};
+        gif::transfer(2, reinterpret_cast<const std::uint8_t *>(start), 5);
+        gs::read_image(to, bytes / 16);
+        const std::uint64_t stop[] = {0x1000000000008000ull | 4, 0xE, from, 0x50, 0, 0x51, 0, 0x52, 3, 0x53};
+        gif::transfer(2, reinterpret_cast<const std::uint8_t *>(stop), 5);
+    };
+    constexpr std::uint64_t kSheet = 0x37A0, kTables = 0x3EBC, kLeft = 368, kWide = 320, kTop = 232;  // (312 are used, from 376 on)
+    std::vector<std::uint8_t> sheet(static_cast<std::size_t>(kWide / 2 * 24));
+    read(kSheet | 16ull << 16 | static_cast<std::uint64_t>(gs::PSMT4) << 24, kLeft | kTop << 16, kWide | 24ull << 32, sheet.data(), static_cast<std::uint32_t>(sheet.size()));
+    for (std::size_t n = 0; n < all.size(); ++n) {
+        alignas(16) std::array<std::uint32_t, 16> colours{};
+        read((kTables + n) | 1ull << 16, 0, 8 | 2ull << 32, reinterpret_cast<std::uint8_t *>(colours.data()), 64);
+        Image &i = all[n];
+        i.w = i.h = 24;
+        i.pixels.resize(24 * 24);
+        for (std::size_t y = 0; y < 24; ++y)
+            for (std::size_t x = 0; x < 24; ++x) {
+                const std::size_t at = 8 + 24 * n + x;
+                const std::uint32_t c = colours[sheet[y * kWide / 2 + at / 2] >> (at & 1 ? 4 : 0) & 15];
+                i.pixels[y * 24 + x] = (c & 0xFFFFFFu) | std::min(255u, (c >> 24) * 2) << 24;
+            }
     }
     return out;
 }
@@ -170,19 +219,6 @@ bool write_tactics_word() {
     std::copy(word.begin(), word.end(), reinterpret_cast<std::uint8_t *>(image.data() + 2));
     gif::transfer(2, reinterpret_cast<const std::uint8_t *>(image.data()), static_cast<std::uint32_t>(image.size() / 2));
     return true;
-}
-
-// The main menu's words (EMPIRES among them) and its brown wall are in memory while the menu is there.
-Image menu_picture(std::uint32_t number) {
-    const std::uint32_t archive = ld32(kMenuPictures);
-    if (archive < 0x00100000u || archive > 0x07000000u || ld32(archive) != 24 || number >= 24) return {};
-    std::uint32_t at = archive + 112;
-    for (std::uint32_t i = 0; i < number; ++i) at += ld32(archive + 4 + 4 * i) * 16;
-    const std::uint32_t bytes = ld32(archive + 4 + 4 * number) * 16;
-    if (bytes > 0x100000u || at + bytes > 0x07F00000u) return {};
-    std::vector<std::uint8_t> f(bytes);
-    for (std::uint32_t i = 0; i < bytes; ++i) f[i] = ld8(at + i);
-    return decode(f, 0);
 }
 
 }  // namespace ps2::empires

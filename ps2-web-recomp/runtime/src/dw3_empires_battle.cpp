@@ -1055,20 +1055,15 @@ bool map_moved() {
     return std::exchange(was, now) != now;
 }
 
-constexpr Colour kPale{240, 234, 214}, kGold{255, 214, 0}, kDim{176, 166, 146}, kFrame{150, 14, 30}, kOurs{90, 150, 255}, kTheirs{255, 90, 80};
-void window(float x0, float y0, float x1, float y1) {
-    box(x0 - 1.5f, y0 - 1.5f, x1 + 1.5f, y1 + 1.5f, kFrame);
-    box(x0, y0, x1, y1, {6, 4, 26});
-}
-
+constexpr Colour kPale{240, 234, 214}, kGold{255, 214, 0}, kDim{176, 166, 146}, kOurs{90, 150, 255}, kTheirs{255, 90, 80};
 void cursor(Spot s, Colour c);
 void draw_deploy() {
-    g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0);  // see-through: the game's map is under it
+    g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0), draw_later();  // see-through: the game's map is under it
     draw_everyone([](Spot s) { return g_deploy.on ? s.x > 172 && s.y < 406 : s.y < 382 && (s.x > 180 || s.y < 128 || (s.y > 280 && s.y < 336)); });
     if (!g_deploy.on && !g_deploy.before) return;  // (the pause menu)
     if (!g_deploy.on) {
         window(178, 386, 470, 405);
-        text(186, 387, "SELECT: Deploy your squads", 0.68f, kGold);
+        buttons_in(184, 385, "SELECT: Deploy your squads");
         // Who fights whom, over the stage's own two sides.
         window(76, 15, 345, 105);
         put(stage_names(g_battle.field.stage), 0, static_cast<float>(stage_name_row(g_battle.field.stage)) * 48, 304, 48, 90, 10, 240, 38);
@@ -1102,7 +1097,7 @@ void draw_deploy() {
         cursor(s, c);
         // Who it is, instead of the briefing's buttons.
         window(12, 128, 168, 292);
-        text(22, 131, "DEPLOYMENT", 0.85f, kGold);
+        label(20, 136, "DEPLOYMENT", 0.84f, kGold);
         if (who >= 0) {
             const int id = ld16(unit(0, who) + 0xA);
             put(face_in(face_of(id), g_campaign.you), 0, 0, 64, 80, 22, 158, 48, 60);
@@ -1111,12 +1106,13 @@ void draw_deploy() {
         } else text(22, 164, "Choose an officer", 0.7f, kDim);
         text(22, 226, "Army", 0.66f, kDim);
         text(22, 242, squads(side_men(0)), 0.74f, kOurs);
-        box(0, 410, 640, 436, {10, 6, 34});
-        text(30, 413, g_deploy.held >= 0 ? (fine ? "Cross: Place here     Triangle: Put back" : "Not there: too near the enemy, or no open ground") : "Cross: Pick up     L1 R1: Next officer     Triangle: Done", 0.74f, fine ? kPale : kTheirs);
+        foot(408, 438);
+        if (fine) buttons_in(30, 413, g_deploy.held >= 0 ? "Cross: Place here     Triangle: Put back" : "Cross: Pick up     L1 R1: Next officer     Triangle: Done");
+        else text(30, 413, "Not there: too near the enemy, or no open ground", 0.74f, kTheirs);
     }
 }
 void show() {
-    set_screen(g_picture.data(), kFine);
+    draw_now(), set_screen(g_picture.data(), kFine);
     g_deploy.shown = true;
     g_deploy.dirty = false;
 }
@@ -1217,7 +1213,7 @@ int nearest_officer(int side, float x, float z, int but) {
 }
 
 void draw_orders(int side, int looked_at) {
-    g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0);
+    g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0), draw_later();
     const Orders &o = g_orders;
     const bool picking = o.step > Orders::menu;
     draw_everyone([&](Spot s) { return picking ? s.y < 406 : s.x > 156 && s.x < 486 && s.y > 60 && s.y < 292; });
@@ -1227,7 +1223,7 @@ void draw_orders(int side, int looked_at) {
         if (side == 0 && can_order(looked_at)) {
             window(222, 22, 486, 58);
             text(230, 23, "Orders: " + order_of(looked_at), 0.66f, kPale);
-            text(230, 40, "Cross: Give orders", 0.66f, kGold);
+            buttons_in(229, 38, "Cross: Give orders");
             text(480 - text_width(men, 0.66f), 40, men, 0.66f, kPale);
         } else if (l) {
             const bool more = side == 1 && scouted();
@@ -1245,11 +1241,11 @@ void draw_orders(int side, int looked_at) {
         text(228, 124, "Now: " + order_of(o.who), 0.66f, kDim);
         for (int i = 0; i < 4; ++i) {
             const float y = 158 + static_cast<float>(i) * 25;
-            if (i == o.choice) box(178, y, 462, y + 23, {150, 14, 30});
+            if (i == o.choice) chosen_row(178, y - 1, 462, y + 25);
             text(190, y + 1, kChoices[i], 0.85f, i == o.choice ? kGold : kPale);
         }
-        box(0, 410, 640, 436, {10, 6, 34});
-        text(30, 413, "Cross: Choose     L1 R1: Next officer     Triangle: Back", 0.74f, kPale);
+        foot(408, 438);
+        buttons_in(30, 413, "Cross: Choose     L1 R1: Next officer     Triangle: Back");
         return;
     }
     const Spot from = on_map(now_x(0, o.who), now_z(0, o.who));
@@ -1262,8 +1258,8 @@ void draw_orders(int side, int looked_at) {
     const std::string what = o.step == Orders::enemy ? "Attack " : o.step == Orders::ally ? "Defend " : fine ? "Move here" : "No open ground";
     window(222, 20, 540, 48);
     text_centred(381, 23, officer_name(0, o.who) + ": " + what + (whom >= 0 ? officer_name(whose, whom) : ""), 0.85f, kPale);
-    box(0, 410, 640, 436, {10, 6, 34});
-    text(30, 413, "Cross: Give the order     Triangle: Back", 0.74f, kPale);
+    foot(408, 438);
+    buttons_in(30, 413, "Cross: Give the order     Triangle: Back");
 }
 
 void unit_info(const Cpu &c) {
@@ -1339,7 +1335,7 @@ done:
 
 // The page of the pause menu: how the battle stands, and what can still be done about it.
 void draw_page() {
-    g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0);
+    g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0), draw_later();
     const std::vector<Tactic> mine = for_pause();
     std::vector<Tactic> done = g_battle.used[0];
     const float tall = 118 + 42 * static_cast<float>(mine.size() + done.size()), top = std::max(70.0f, (440 - tall) / 2);
@@ -1359,7 +1355,7 @@ void draw_page() {
     float y = top + 94;
     const auto row = [&](Tactic one, bool here, bool used) {
         const TacticInfo &info = kTacticInfo[static_cast<std::size_t>(one)];
-        if (here) box(126, y, 514, y + 40, {120, 16, 30});
+        if (here) chosen_row(124, y - 1, 516, y + 41);
         text(136, y + 1, info.name, 0.84f, here ? kGold : used ? kDim : kPale);
         text(136, y + 21, info.effect, 0.62f, used ? kDim : kPale);
         if (used) text(504 - text_width("used", 0.7f), y + 3, "used", 0.7f, kDim);
@@ -1507,11 +1503,11 @@ void watch_battle() {
             if (g_said.shown) set_screen(nullptr);
             g_said = {};
         } else if (!g_said.shown) {
-            g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0);
+            g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0), draw_later();
             const float w = text_width(g_said.what, 0.8f) / 2 + 14;
             window(320 - w, 112, 320 + w, 138);
             text_centred(320, 115, g_said.what, 0.8f, g_said.colour);
-            set_screen(g_picture.data(), kFine);
+            draw_now(), set_screen(g_picture.data(), kFine);
             g_said.shown = true;
         }
     } else if (g_deploy.shown) g_said.shown = false;  // (again when the menu is gone)

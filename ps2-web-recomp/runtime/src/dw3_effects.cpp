@@ -6,12 +6,19 @@
 // effects on the picture need to know (gs/gpu/fx.wgsl): the camera, the light, where the player is.
 // The thread that draws finds it in its place among everything else, when the picture is whole and
 // the HUD is not there yet. With every effect off nothing is added.
+#include "dw3_empires.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/settings.hpp"
 #include "ps2/system.hpp"
 
+#ifdef PS2_GPU
+#include "gs/gpu/gpu.hpp"
+#endif
+
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -27,18 +34,70 @@ constexpr std::uint32_t kLights = 0x0032B930u;                // the main light'
 constexpr std::uint32_t kMainColour = 0x0032B8F0u, kAmbient = 0x0032B920u;  // 128 = full
 constexpr std::uint32_t kPlayers = 0x004B03A0u, kPlayerStep = 0x70u;   // +0x24: the player's character
 
+constexpr std::uint32_t kGp = 0x002D8170u;
+constexpr std::uint32_t kRainCue = 0x001FC120u, kSnowCue = 0x00171EBCu, kSnowStep = 0x001FB070u, kFireCue = 0x001F907Cu;  // a snow's own routine (+0x1998)
+// WEATHER (0x1F81E0, 0x1F9A50): each of the 26 kinds is 0x60 bytes: +0 how many showers of rain, +1 of snow, +0xC and
+// +0x10 the fog, +0x50 its colour, +0x58 what else there is. A view has the number of its kind, and the showers there are now.
+constexpr std::uint32_t kKinds = 0x0028C550u, kKind = kGp - 0x7D88u, kRainNow = kGp - 0x7DC0u, kSnowNow = kGp - 0x7DB0u, kSetKind = 0x001F9A50u;
+
+bool own_weather() {
+    static const bool off = [] { const char *e = std::getenv("PS2_FX"); return e && e[0] == '0'; }();
+    return !off && settings::get().effects[settings::kFxWeather] != 0
+#ifdef PS2_GPU
+           && gs::gpu::effects_possible();
+#else
+           && false;
+#endif
+}
+
+// WEATHER TYPE: another kind in the place of the battlefield's own, which is kept for when it is wanted again. The
+// game changes its weather during some battles, and by the place on some fields: what it sets then is its own again.
+// Nothing but the look and the sound goes by the kind.
+void force_weather(const Cpu &c, std::uint32_t view) {
+    static const char *test = std::getenv("PS2_DW3_WEATHER");
+    static std::uint32_t own[2] = {}, forced[2] = {~0u, ~0u};
+    const int want = test ? std::atoi(test) : settings::kWeatherKinds[settings::get().effects[settings::kFxWeatherKind]];
+    const std::uint32_t now = ld32(kKind + view * 4);
+    if (want < 0) {
+        if (forced[view] != ~0u && now == forced[view]) empires::call_game(c, kSetKind, {view, own[view]});
+        forced[view] = ~0u;
+        return;
+    }
+    if (now == static_cast<std::uint32_t>(want) && forced[view] == now) return;
+    if (now != forced[view]) own[view] = now;
+    forced[view] = static_cast<std::uint32_t>(want);
+    if (now != forced[view]) empires::call_game(c, kSetKind, {view, forced[view]});
+}
+
 bool wanted() {
     static const bool off = [] { const char *e = std::getenv("PS2_FX"); return e && e[0] == '0'; }();
     if (off) return false;
     if (settings::upscaler()) return true;
     const settings::Effects &e = settings::get().effects;
-    return std::any_of(e.begin(), e.end(), [](std::uint8_t v) { return v != 0; });
+    for (int i = 0; i < settings::kEffects; ++i)
+        if (e[static_cast<std::size_t>(i)] && i != settings::kFxWeatherKind) return true;  // (which weather there is needs no work on the picture)
+    return false;
 }
 
 }
 
 bool on_break(Cpu &c, std::uint32_t pc) {
+    if (pc == kRainCue || pc == kSnowCue) {  // (v1 is not a0: it is left out)
+        const bool falls = pc == kRainCue || ld32(c.r[17].w[0] + 0x1998u) == kSnowStep;
+        set32(c.r[3], falls && own_weather() ? 0xFFu : ld32(kGp - 0x79C0u));
+        return true;
+    }
+    if (pc == kFireCue) {
+        // The game's firelight jumps every frame, on a console's screen a flicker, here a strobe on everybody.
+        // With better weather it wavers as a fire does. (0 to 1 down: the light's direction, not yet of length 1)
+        const float t = static_cast<float>(frame_count() % 216000u) / 60.0f;
+        const float own = std::bit_cast<float>(c.f[0]);
+        const float slow = -0.62f + 0.035f * std::sin(t * 2.3f) + 0.02f * std::sin(t * 5.1f + 1.0f) + 0.01f * std::sin(t * 9.7f + 2.0f);
+        st32(c.r[16].w[0] + 0x24u, std::bit_cast<std::uint32_t>(own_weather() ? slow : own));
+        return true;
+    }
     if (pc != kBreak && pc != kViewBreak) return false;
+    if (&c == &g_cpu && pc == kBreak) force_weather(c, c.r[16].w[0] & 1u);
     if (&c != &g_cpu || !wanted()) return true;
     const bool begins = pc == kViewBreak;
     if (begins && (!settings::upscaler() || c.r[17].w[0] != 1)) return true;  // (two players' views are drawn as ever)
@@ -47,7 +106,9 @@ bool on_break(Cpu &c, std::uint32_t pc) {
     std::uint32_t words[32] = {};
     for (std::uint32_t i = 0; i < 16; ++i) words[i] = ld32(kCamera + view * kViewStep + i * 4);
     for (std::uint32_t i = 0; i < 3; ++i) words[16 + i] = ld32(kLights + i * 0x10u);
-    words[19] = view;
+    // The view, and its weather: rain, snow, the kind and what else it has.
+    const std::uint32_t kind = std::min(ld32(kKind + view % 2 * 4), 25u);
+    words[19] = view | std::min(ld32(kRainNow + view % 2 * 4), 31u) << 2 | std::min(ld32(kSnowNow + view % 2 * 4), 31u) << 7 | kind << 12 | (ld32(kKinds + kind * 0x60u + 0x58u) & 0xFFFu) << 17;
     const std::uint32_t man = ld32(kPlayers + view * kPlayerStep + 0x24u);
     if (man >= 0x00100000u && man < 0x08000000u) {
         for (std::uint32_t i = 0; i < 3; ++i) words[20 + i] = ld32(man + 0x150u + i * 4);

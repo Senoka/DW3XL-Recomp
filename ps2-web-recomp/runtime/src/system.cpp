@@ -154,6 +154,8 @@ void apply_presses() {
                 stick |= p.stick;
             }
         iop::sio2::set_buttons(0, mask);
+        iop::sio2::set_axis(0, 0, (stick & 64u) ? 0x00 : (stick & 128u) ? 0xFF : 0x80);
+        iop::sio2::set_axis(0, 1, (stick & 16u) ? 0x00 : (stick & 32u) ? 0xFF : 0x80);
         iop::sio2::set_axis(0, 2, (stick & 4u) ? 0x00 : (stick & 8u) ? 0xFF : 0x80);
         iop::sio2::set_axis(0, 3, (stick & 1u) ? 0x00 : (stick & 2u) ? 0xFF : 0x80);
     }
@@ -744,7 +746,7 @@ bool parse_press(const std::string &spec, Press &press) {
     }
     press.buttons = 0;
     press.stick = 0;
-    static const char *const kStick[4] = {"lup", "ldown", "lleft", "lright"};
+    static const char *const kStick[8] = {"lup", "ldown", "lleft", "lright", "rup", "rdown", "rleft", "rright"};
     std::size_t start = 0;
     while (start <= rest.size()) {
         const auto plus = rest.find('+', start);
@@ -753,7 +755,7 @@ bool parse_press(const std::string &spec, Press &press) {
         for (int i = 0; i < 16; ++i)
             if (name == kNames[i]) bit = i;
         int axis = -1;
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 8; ++i)
             if (name == kStick[i]) axis = i;
         if (bit < 0 && axis < 0) return false;
         if (bit >= 0) press.buttons |= static_cast<std::uint16_t>(1u << bit);

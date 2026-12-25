@@ -53,6 +53,8 @@ bool wide_scene();
 // FSR 1 for the final picture (the fsr setting; PS2_FSR=0/1 overrides it), and how much softer
 // than its sharpest it sharpens, in tenths of a stop (PS2_FSR_SOFT, default 2).
 bool fsr();
+// Letters and flat pictures with round edges instead of square texels (smooth_text; PS2_SMOOTH_TEXT=0/1 overrides it).
+bool smooth_text();
 // Button pictures: 0 by the controller, 1 PlayStation, 2 Xbox (PS2_BUTTONS overrides).
 std::uint32_t button_icons();
 // FSR 2 for the battle's picture (gs/gpu/fsr.wgsl): 0 off, 1 for smooth edges alone, 2 to 4 drawn 1.5, 1.7 and 2 times
@@ -76,6 +78,7 @@ struct Values {
                                          // any squadmate ahead holds a soldier back), 0 = no limit; fights with a player are not changed
     std::uint32_t soldier_models = 2;    // 0 = normal, 1 = the game's lighter soldier models (its 2-player ones), 2 = normal near you, lighter far away; applies when a battle loads
     std::uint32_t widescreen = 0;        // 1 = 16:9 picture with a wider view (0 = the game's 4:3)
+    std::uint32_t smooth_text = 1;       // 1 = letters and flat pictures drawn smooth at higher resolutions, 0 = square texels, as the game draws them
     std::uint32_t fsr = 0;               // 1 = FSR 1 upscaling and sharpening when the resolution is below the window's size
     std::uint32_t button_icons = 0;      // button pictures: 0 = as the controller is, 1 = PlayStation, 2 = Xbox
     std::uint32_t soldier_drawing = 0;   // 0 = shapes and drawing by the graphics card where it can, 1 = by the processor and tile lists, 2 = the card draws, the processor makes the shapes

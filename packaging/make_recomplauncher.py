@@ -33,14 +33,14 @@ def steps(name):
     return ['%g' % float(v.strip().rstrip('f')) for v in body.split(',')]
 
 
-effects = [(key, label, about, re.findall(r'"([^"]+)"', names)) for key, label, about, count, names in re.findall(r'\{"(fx_\w+)", "([^"]+)", "([^"]+)", (\d), \{([^}]+)\}\}', text)]
+effects = [(key, label, about, re.findall(r'"([^"]+)"', names)) for key, label, about, count, names in re.findall(r'\{"(fx_\w+)", "([^"]+)", "([^"]+)", (\d+), \{([^}]+)\}\}', text)]
 preset_names = re.findall(r'"([^"]+)"', re.search(r'kPresetNames\{([^}]+)\}', text).group(1))
 presets = [[v.strip() for v in row.split(',')] for row in re.findall(r'\{((?:\d+, )+\d+)\}', text[text.index('kPresets{{'):text.index('kPresets{{') + 900])]
-assert len(effects) == 16 and len(presets) == len(preset_names) == 5 and all(len(p) == 16 for p in presets)
+assert len(effects) == 20 and len(presets) == len(preset_names) == 5 and all(len(p) == 20 for p in presets)
 
 
 def fx(preset):
-    return {row[0]: value for row, value in zip(effects, presets[preset]) if row[0] not in ('fx_upscaling', 'fx_dlss')}   # (about speed, not looks)
+    return {row[0]: value for row, value in zip(effects, presets[preset]) if row[0] not in ('fx_upscaling', 'fx_dlss', 'fx_weather_kind')}   # (not about looks)
 
 
 used = set()
@@ -82,6 +82,7 @@ settings = [
     setting('scale', 'Resolution', 'Picture', 'How sharp the picture is. Lower it first if the game runs slowly.',
             named(steps('kScales'), {'1': 'Original', '2': '2x, 720p', '3': '3x, 1080p', '4': '4x, 1440p', '6': '6x, 4K'}, '%sx')),
     setting('widescreen', 'Picture Shape', 'Picture', '16:9 shows more at the sides.', [('4:3', '0'), ('16:9', '1')]),
+    setting('smooth_text', 'Smooth Font', 'Picture', 'Letters and menu pictures with smooth edges.', [('Off', '0'), ('On', '1')]),
     setting('fov', 'Field of View', 'Picture', 'How wide the view is in battle, in degrees.', named(steps('kFovs'), {'41.5': 'Original (41.5)'})),
     setting('camera_angle', 'Camera Angle', 'Picture', 'Raises the battle camera, a little more with each step.', named(steps('kCameraAngles'), {'0': 'Original'})),
     setting('camera_speed', 'Camera Speed', 'Picture', 'How fast the right stick turns the battle camera.', named(steps('kCameraSpeeds'), {})),

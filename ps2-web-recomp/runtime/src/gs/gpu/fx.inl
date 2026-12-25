@@ -11,8 +11,8 @@ std::uint32_t g_fx_hw_seen = 0;          // hardware batches of it that belong t
 
 // ---- What the GPU thread keeps
 
-enum FxPass { kFxPrep, kFxShadePass, kFxBlurX, kFxBlurY, kFxLight, kFxMotionPass, kFxBlurDown, kFxBlurDisc, kFxBlurMix, kFxGlowFirst, kFxGlowDown, kFxGlowUp, kFxGrade, kFxFinish, kFxPasses };
-constexpr const char *kFxEntries[kFxPasses] = {"prep", "shade", "blur_x", "blur_y", "light", "motion", "blur_down", "blur_disc", "blur_mix", "glow_first", "glow_down", "glow_up", "grade", "finish"};
+enum FxPass { kFxPrep, kFxShadePass, kFxBlurX, kFxBlurY, kFxLight, kFxWeatherPass, kFxMotionPass, kFxBlurDown, kFxBlurDisc, kFxBlurMix, kFxGlowFirst, kFxGlowDown, kFxGlowUp, kFxGrade, kFxFinish, kFxPasses };
+constexpr const char *kFxEntries[kFxPasses] = {"prep", "shade", "blur_x", "blur_y", "light", "weather", "motion", "blur_down", "blur_disc", "blur_mix", "glow_first", "glow_down", "glow_up", "grade", "finish"};
 constexpr std::uint32_t kGlowLevels = 6;
 enum FxTexture { kTexDummy, kTexDummyDepth, kTexDummyOut16, kTexDummyOut8, kTexA, kTexB, kTexC, kTexD, kTexNormals, kTexShade, kTexShade2, kTexSoft, kTexSoft2, kTexPeople, kTexShadow, kTexGlow, kTexGlowUp = kTexGlow + kGlowLevels, kTexFsrNear = kTexGlowUp + kGlowLevels, kTexFsrReady, kTexFsrMask, kTexFsrShade, kTexFsrObject, kTexFsrResult, kTexFsrHistory, kTexFsrLock = kTexFsrHistory + 2, kTexFsrLumas = kTexFsrLock + 2, kTexDlssColor = kTexFsrLumas + 2, kTexDlssMotion, kTexDlssDepth, kTexDlssOut, kTexDummyOut32, kTexFsrDummyB, kFxTextures };
 struct FxTex {
@@ -25,7 +25,7 @@ WGPUShaderModule g_fx_module = nullptr;
 WGPUBindGroupLayout g_fx_layout = nullptr, g_fx_mesh_layout = nullptr;
 WGPUPipelineLayout g_fx_compute_layout = nullptr, g_fx_draw_layout = nullptr;
 WGPUComputePipeline g_fx_pipelines[kFxPasses] = {};
-WGPURenderPipeline g_fx_shadow = nullptr, g_fx_facing = nullptr, g_fx_moved = nullptr;
+WGPURenderPipeline g_fx_shadow = nullptr, g_fx_weapon = nullptr, g_fx_facing = nullptr, g_fx_moved = nullptr;
 WGPUBuffer g_skinned_before = nullptr;  // the last view's skinned vertices, for the upscaler
 std::uint64_t g_skinned_before_size = 0;
 WGPUBuffer g_fx_params = nullptr;
@@ -145,6 +145,7 @@ bool fx_ready() {
         return new_render(rd);
     };
     shader_later(g_fx_facing, [=] { return over_the_field("vs_facing", "fs_facing", WGPUTextureFormat_RGB10A2Unorm); });
+    shader_later(g_fx_weapon, [=] { return over_the_field("vs_weapon", "fs_weapon", WGPUTextureFormat_RGB10A2Unorm); });
     shader_later(g_fx_moved, [=] { return over_the_field("vs_moved", "fs_moved", WGPUTextureFormat_RGBA16Float); });
     g_skinned_before = make_buffer(g_skinned_before_size = 64, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
 
@@ -160,7 +161,7 @@ bool fx_ready() {
     fx_float(kTexDummyOut16, 1, 1);
     fx_bytes(kTexDummyOut8, 1, 1);
     shaders_after([errors] {
-        bool good = g_fx_shadow && g_fx_facing && g_fx_moved && g_fx_params && g_errors == errors;
+        bool good = g_fx_shadow && g_fx_facing && g_fx_weapon && g_fx_moved && g_fx_params && g_errors == errors;
         for (const WGPUComputePipeline p : g_fx_pipelines) good = good && p;
         if (!good) std::fprintf(stderr, "[gpu] effects: not possible on this graphics card\n");
         g_fx_state = good ? 1 : -1;
@@ -203,7 +204,7 @@ WGPUBindGroup fx_group(std::uint32_t slot, const FxBind &b, bool depth = true) {
 }
 
 // The view's soldiers into a pass that is under way: `cascades` copies of each, or (0) one.
-void fx_people(WGPURenderPassEncoder pass, const std::vector<HwJob> &jobs, const FxJob &f, WGPUBindGroup mesh, bool shadow, bool all = false) {
+void fx_people(WGPURenderPassEncoder pass, const std::vector<HwJob> &jobs, const FxJob &f, WGPUBindGroup mesh, bool shadow, bool all = false, bool packets = false) {
     const std::uint32_t copies = shadow ? static_cast<std::uint32_t>(f.v[22][0]) : 1;
     for (std::uint32_t c = 0; c < copies; ++c) {
         if (shadow) wgpuRenderPassEncoderSetViewport(pass, static_cast<float>(c * f.shadow_size), 0.0f, static_cast<float>(f.shadow_size), static_cast<float>(f.shadow_size), 0.0f, 1.0f);
@@ -214,8 +215,9 @@ void fx_people(WGPURenderPassEncoder pass, const std::vector<HwJob> &jobs, const
             wgpuRenderPassEncoderSetBindGroup(pass, 1, mesh, 1, &offset);
             static std::vector<HwSpan> spans;
             hw_spans(h.draws, false, spans);
-            for (const HwSpan &s : spans)
-                if (s.skinned || shadow || all) wgpuRenderPassEncoderDraw(pass, (s.end - s.first) * 3, 1, s.first * 3 + (s.skinned ? kSkinBase : 0), c);
+            for (const HwSpan &s : spans) {
+                if (packets ? !s.skinned : s.skinned || shadow || all) wgpuRenderPassEncoderDraw(pass, (s.end - s.first) * 3, 1, s.first * 3 + (s.skinned ? kSkinBase : 0), c);
+            }
         }
     }
 }
@@ -286,9 +288,9 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
         groups.push_back(fx_group(slot, b, depth));
         return groups.back();
     };
-    const bool shadows = on[ps2::settings::kFxShadows] != 0 && f.shadow_size, lighting = on[ps2::settings::kFxLighting] != 0;
+    const bool shadows = on[ps2::settings::kFxShadows] != 0 && f.shadow_size, lighting = ps2::settings::lights_people(on), falls = f.v[38][3] > 0.0f;
     WGPUTextureView shadow_view = nullptr, people_view = nullptr, moved_view = nullptr;
-    if (shadows || lighting || f.large_w) {
+    if (shadows || lighting || falls || f.large_w) {
         WGPUBuffer buffers[5] = {g_params, g_data, g_skinned, g_normals, g_skinned_before};
         WGPUBindGroupEntry e[5] = {};
         for (std::uint32_t i = 0; i < 5; ++i) {
@@ -338,11 +340,17 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
             one.hw_from = i, one.hw_to = i + 1;
             wgpuRenderPassEncoderSetViewport(pass, 0.0f, 0.0f, static_cast<float>(job.hw[i].width), static_cast<float>(job.hw[i].height), 0.0f, 1.0f);
             fx_people(pass, job.hw, one, mesh, false, how == g_fx_moved);
+            // (Where the card shapes the bodies, all that comes as packets is weapons. Otherwise bodies do too, and nothing tells them apart.)
+            if (how == g_fx_facing && on[ps2::settings::kFxMetal] && job.hw[i].items) {
+                wgpuRenderPassEncoderSetPipeline(pass, g_fx_weapon);
+                fx_people(pass, job.hw, one, mesh, false, false, true);
+                wgpuRenderPassEncoderSetPipeline(pass, how);
+            }
         }
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
         };
-        if (shadows || lighting) again(people_view = fx_texture(kTexPeople, W, H, WGPUTextureFormat_RGB10A2Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding), g_fx_facing);
+        if (shadows || lighting || falls) again(people_view = fx_texture(kTexPeople, W, H, WGPUTextureFormat_RGB10A2Unorm, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding), g_fx_facing);
         if (f.large_w && f.hw_to > f.hw_from) again(moved_view = fx_texture(kTexFsrObject, W, H, WGPUTextureFormat_RGBA16Float, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding), g_fx_moved);
         if (f.large_w && f.skinned) {  // for the next frame
             const std::uint64_t bytes = static_cast<std::uint64_t>(f.skinned) * kVertexWords * 4;
@@ -373,7 +381,7 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
     };
     const bool shade = on[ps2::settings::kFxShade] != 0;
     WGPUTextureView shade_view = nullptr, normals_view = nullptr;
-    if (shade || shadows || lighting) run(kFxPrep, {.out16 = normals_view = fx_float(kTexNormals, W / 2, H / 2)}, 2, 2);
+    if (shade || shadows || lighting || falls) run(kFxPrep, {.out16 = normals_view = fx_float(kTexNormals, W / 2, H / 2)}, 2, 2);
     if (shade) {
         const WGPUTextureView a = fx_float(kTexShade, W / 2, H / 2), b = fx_float(kTexShade2, W / 2, H / 2);
         run(kFxShadePass, {.t1 = normals_view, .out16 = a}, 2, 2);
@@ -384,6 +392,11 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
     if (shade || shadows || lighting || on[ps2::settings::kFxHaze]) {
         const WGPUTextureView to = next();
         run(kFxLight, {.t0 = now, .t1 = shade_view, .t2 = normals_view, .shadow = shadow_view, .people = people_view, .out16 = to});
+        now = to;
+    }
+    if (falls) {
+        const WGPUTextureView to = next();
+        run(kFxWeatherPass, {.t0 = now, .t2 = normals_view, .people = people_view, .out16 = to});
         now = to;
     }
     if (f.v[26][0] > 0.0f) {
@@ -555,6 +568,27 @@ bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &
     const int shadows = g_hw_on ? on[S::kFxShadows] : 0;
     put(12, way.x, way.y, way.z, shadows ? strength : 0.0);
     put(34, on[S::kFxLighting], std::isfinite(lit) ? main[0] / lit : 1, std::isfinite(lit) ? main[1] / lit : 1, std::isfinite(lit) ? main[2] / lit : 1);
+
+    // Skin and metal, and the colour of all the light there is, by which a thing's own colour is told.
+    double tone[3], top = 1e-6;
+    for (int i = 0; i < 3; ++i) tone[i] = std::isfinite(main[i] + ambient[i]) ? std::max(main[i] * 0.6 + ambient[i], 1.0) : 100.0, top = std::max(top, tone[i]);
+    static constexpr double kMuch[3] = {0, 0.65, 1.0};
+    put(40, tone[0] / top, tone[1] / top, tone[2] / top, kMuch[std::min<int>(on[S::kFxSkin], 2)]);
+    // WEATHER (dw3_effects.cpp has packed it): showers of rain up to 10, of snow up to 25. More and less come in steps
+    // of a shower: here they pass slowly into each other.
+    const int rain = words[19] >> 2 & 31, snow = words[19] >> 7 & 31, kind = words[19] >> 12 & 31, also = words[19] >> 17 & 0xFFF, better = on[S::kFxWeather];
+    static double now[4][2] = {};
+    double *falls = now[view_index];
+    const double want[2] = {std::min(rain / 10.0, 1.0), std::min(snow / 20.0, 1.0)};
+    for (int i = 0; i < 2; ++i) falls[i] = moved_on ? falls[i] + std::clamp(want[i] - falls[i], -0.004, 0.004) : want[i];
+    const bool fire = (kind >= 10 && kind <= 13) || (kind >= 19 && kind <= 23), night = (also & 0x20) != 0, fog = kind == 14 || kind == 15, wet = rain || snow || falls[0] > 0 || falls[1] > 0;
+    const double seconds = (frame % 216000) / 60.0, gust = 1 + 0.5 * std::sin(seconds * 0.31) + 0.3 * std::sin(seconds * 0.83 + 1);
+    put(38, better ? falls[0] : 0, better ? falls[1] : 0, seconds, better);
+    put(39, fire ? 1 : 0, fog ? 1 : 0, fire || night || fog || wet ? 0 : 1, on[S::kFxWeatherKind] == 7 || on[S::kFxWeatherKind] == 8 ? 2 : night);
+    put(41, kMuch[std::min<int>(on[S::kFxMetal], 2)], 0.8 * gust, 0.35 * gust, std::clamp(top / 128.0, 0.15, 1.0));
+
+    static const bool log = std::getenv("PS2_FX_LIGHT_LOG") != nullptr;
+    if (log) std::fprintf(stderr, "[light] %u way %.3f %.3f %.3f main %.0f %.0f %.0f ambient %.0f %.0f %.0f strength %.3f tone %.3f %.3f %.3f fog %.0f %.0f %.0f\n", frame, way.x, way.y, way.z, main[0], main[1], main[2], ambient[0], ambient[1], ambient[2], strength, tone[0] / top, tone[1] / top, tone[2] / top, static_cast<double>(f.v[27][0] * 255), static_cast<double>(f.v[27][1] * 255), static_cast<double>(f.v[27][2] * 255));
 
     // Shadow maps: each covers the view up to its reach, the first the finest.
     static constexpr struct { std::uint32_t size, count; double reach[3]; double soft; int taps; } kSteps[5] = {

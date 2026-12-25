@@ -171,6 +171,7 @@ void show_dimmed(const std::vector<std::uint32_t> &picture, float light) {
 void put_small(const std::vector<std::uint32_t> &from, float x, float y, float w) {
     const int left = static_cast<int>(x * kFine), top = static_cast<int>(y * kFine), wide = static_cast<int>(w * kFine), tall = wide * kTall / kWide;
     if (from.size() < g_picture.size()) return;
+    if (draw_now()) draw_later();
     in_rows(tall, [&from, left, top, wide, tall](int row) {
         if (top + row < 0 || top + row >= kTall) return;
         for (int i = 0; i < wide && left + i < kWide; ++i) {

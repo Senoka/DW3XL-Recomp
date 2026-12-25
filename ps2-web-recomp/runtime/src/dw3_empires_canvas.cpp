@@ -3,8 +3,12 @@
 #include "ps2/buttons.hpp"
 #include "ps2/disc.hpp"
 
-#include <utility>
 #include <algorithm>
+#include <atomic>
+#include <functional>
+#include <optional>
+#include <thread>
+#include <utility>
 #include <cmath>
 #include <cstring>
 
@@ -13,6 +17,20 @@ namespace ps2::empires {
 std::vector<std::uint32_t> g_picture;
 
 namespace {
+
+// Between draw_later() and draw_now() everything drawn is only noted down; then several threads draw all of it, in
+// order, each its own rows of the picture.
+bool g_later = false;
+std::vector<std::function<void()>> g_noted;
+thread_local bool t_drawing = false;
+thread_local int t_top = 0, t_foot = kTall;
+
+template <class F>
+bool later(F &&draw) {
+    if (!g_later || t_drawing) return false;
+    g_noted.emplace_back(std::forward<F>(draw));
+    return true;
+}
 
 void dot(int x, int y, Colour c, float alpha) {
     if (x < 0 || y < 0 || x >= kWide || y >= kTall || alpha <= 0) return;
@@ -31,8 +49,9 @@ void dot(int x, int y, Colour c, float alpha) {
 // Everything within `inside` (a distance in fine pixels, below 0 inside) of a box on the screen.
 template <class F>
 void shape(float x0, float y0, float x1, float y1, Colour c, float alpha, F inside) {
+    if (later([=] { shape(x0, y0, x1, y1, c, alpha, inside); })) return;
     const int left = std::max(0, static_cast<int>(x0 * kFine) - 1), right = std::min(kWide, static_cast<int>(x1 * kFine) + 2);
-    const int top = std::max(0, static_cast<int>(y0 * kFine) - 1), foot = std::min(kTall, static_cast<int>(y1 * kFine) + 2);
+    const int top = std::max(t_top, static_cast<int>(y0 * kFine) - 1), foot = std::min(t_foot, static_cast<int>(y1 * kFine) + 2);
     for (int y = top; y < foot; ++y)
         for (int x = left; x < right; ++x) dot(x, y, c, alpha * std::clamp(0.5f - inside(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f), 0.0f, 1.0f));
 }
@@ -86,6 +105,7 @@ float shade_at(int letter, float x, float y) {
 }
 
 void letters(float x, float y, const std::string &s, float size, Colour c, float alpha) {
+    if (later([=, words = s] { letters(x, y, words, size, c, alpha); })) return;
     const float fine = size * kFine;  // fine pixels to a pixel of the font
     const float sharp = std::max(1.0f, fine * 0.9f);
     for (const char ch : s) {
@@ -95,7 +115,7 @@ void letters(float x, float y, const std::string &s, float size, Colour c, float
         }
         const int letter = ch - 32, left = g_font.left[static_cast<std::size_t>(letter)], width = g_font.width[static_cast<std::size_t>(letter)];
         const int x0 = static_cast<int>(std::floor(x * kFine - fine)), y0 = static_cast<int>(std::floor(y * kFine));
-        for (int py = y0; py < y0 + static_cast<int>(24 * fine) + 2; ++py)
+        for (int py = std::max(y0, t_top); py < std::min(y0 + static_cast<int>(24 * fine) + 2, t_foot); ++py)
             for (int px = x0; px < x0 + static_cast<int>(static_cast<float>(width + 2) * fine) + 2; ++px) {
                 const float v = shade_at(letter, (static_cast<float>(px) + 0.5f - x * kFine) / fine + static_cast<float>(left), (static_cast<float>(py) + 0.5f - y * kFine) / fine);
                 dot(px, py, c, alpha * std::clamp((v - 0.45f) * sharp + 0.5f, 0.0f, 1.0f) * (v > 0.02f ? 1.0f : 0.0f));
@@ -106,9 +126,31 @@ void letters(float x, float y, const std::string &s, float size, Colour c, float
 
 }  // namespace
 
+void draw_later() { g_later = true; }
+bool draw_now() {
+    if (!std::exchange(g_later, false)) return false;
+    const int hands = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 12), parts = hands * 4;
+    std::atomic<int> next{0};
+    const auto work = [&] {
+        t_drawing = true;
+        for (int i; (i = next.fetch_add(1)) < parts;) {
+            t_top = kTall * i / parts, t_foot = kTall * (i + 1) / parts;
+            for (const auto &draw : g_noted) draw();
+        }
+        t_drawing = false, t_top = 0, t_foot = kTall;
+    };
+    std::vector<std::thread> threads;
+    for (int i = 1; i < hands; ++i) threads.emplace_back(work);
+    work();
+    for (std::thread &t : threads) t.join();
+    g_noted.clear();
+    return true;
+}
+
 void box(float x0, float y0, float x1, float y1, Colour c, float alpha) {
+    if (later([=] { box(x0, y0, x1, y1, c, alpha); })) return;
     const int left = static_cast<int>(std::lround(x0 * kFine)), right = static_cast<int>(std::lround(x1 * kFine));
-    for (int y = static_cast<int>(std::lround(y0 * kFine)); y < static_cast<int>(std::lround(y1 * kFine)); ++y)
+    for (int y = std::max(static_cast<int>(std::lround(y0 * kFine)), t_top); y < std::min(static_cast<int>(std::lround(y1 * kFine)), t_foot); ++y)
         for (int x = left; x < right; ++x) dot(x, y, c, alpha);
 }
 void disc(float x, float y, float radius, Colour c, float alpha) {
@@ -128,13 +170,31 @@ void line(float x0, float y0, float x1, float y1, float thick, Colour c, float a
 
 void put(const Image &from, float u, float v, float w, float h, float x, float y, float dw, float dh, float alpha, const Colour *colour) {
     if (from.pixels.empty()) return;
+    if (later([=, image = &from, ink = colour ? std::optional<Colour>(*colour) : std::nullopt] { put(*image, u, v, w, h, x, y, dw, dh, alpha, ink ? &*ink : nullptr); })) return;
     const int left = static_cast<int>(std::lround(x * kFine)), right = static_cast<int>(std::lround((x + dw) * kFine)), top = static_cast<int>(std::lround(y * kFine)), foot = static_cast<int>(std::lround((y + dh) * kFine));
-    for (int py = std::max(top, 0); py < std::min(foot, kTall); ++py)
+    const bool big = static_cast<float>(right - left) > w * 1.3f && static_cast<float>(foot - top) > h * 1.3f;
+    const int x0 = std::clamp(static_cast<int>(u), 0, from.w - 1), y0 = std::clamp(static_cast<int>(v), 0, from.h - 1), x1 = std::clamp(static_cast<int>(std::ceil(u + w)) - 1, x0, from.w - 1), y1 = std::clamp(static_cast<int>(std::ceil(v + h)) - 1, y0, from.h - 1);
+    for (int py = std::max(top, t_top); py < std::min(foot, t_foot); ++py)
         for (int px = std::max(left, 0); px < std::min(right, kWide); ++px) {
             const float fx = std::clamp(u + (static_cast<float>(px - left) + 0.5f) / static_cast<float>(right - left) * w - 0.5f, u, u + w - 1), fy = std::clamp(v + (static_cast<float>(py - top) + 0.5f) / static_cast<float>(foot - top) * h - 0.5f, v, v + h - 1);
             const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
             float sum[4] = {};
-            for (int i = 0; i < 4; ++i) {
+            if (big) {  // (letters and pictures of the console's size have steps otherwise: as gs/gpu/gs.wgsl sample_smooth)
+                const auto weight = [](float d) {
+                    d = std::abs(d);
+                    return d < 1 ? (0.8f * d - 1.45f) * d * d + 0.7666667f : d < 2 ? ((-0.2666667f * d + 1.45f) * d - 2.6f) * d + 1.5333333f : 0.0f;
+                };
+                for (int j = -1; j <= 2; ++j)
+                    for (int i = -1; i <= 2; ++i) {
+                        const std::uint32_t c = from.pixels[static_cast<std::size_t>(std::clamp(iy + j, y0, y1) * from.w + std::clamp(ix + i, x0, x1))];
+                        const float a = weight(fx - static_cast<float>(ix + i)) * weight(fy - static_cast<float>(iy + j)) * static_cast<float>(c >> 24);
+                        for (int k = 0; k < 3; ++k) sum[k] += a * static_cast<float>(c >> (8 * k) & 0xFF);
+                        sum[3] += a;
+                    }
+                for (int k = 0; k < 3; ++k) sum[k] = std::clamp(sum[k], 0.0f, 255 * std::max(sum[3], 0.0f));
+                sum[3] = std::min(sum[3], 255.0f);
+            }
+            for (int i = 0; i < 4 && !big; ++i) {
                 const float part = (i & 1 ? fx - static_cast<float>(ix) : 1 - fx + static_cast<float>(ix)) * (i & 2 ? fy - static_cast<float>(iy) : 1 - fy + static_cast<float>(iy));
                 const std::uint32_t c = from.pixels[static_cast<std::size_t>(std::clamp(iy + (i >> 1), 0, from.h - 1) * from.w + std::clamp(ix + (i & 1), 0, from.w - 1))];
                 const float a = part * static_cast<float>(c >> 24);
@@ -154,8 +214,9 @@ void put(const Image &from, float u, float v, float w, float h, float x, float y
 
 void put_light(const Image &from, float x, float y, float w, float h) {
     if (from.pixels.empty()) return;
+    if (later([=, image = &from] { put_light(*image, x, y, w, h); })) return;
     const int left = static_cast<int>(x * kFine), top = static_cast<int>(y * kFine), wide = static_cast<int>(w * kFine), tall = static_cast<int>(h * kFine);
-    for (int py = std::max(0, -top); py < std::min(tall, kTall - top); ++py)
+    for (int py = std::max(0, t_top - top); py < std::min(tall, t_foot - top); ++py)
         for (int px = std::max(0, -left); px < std::min(wide, kWide - left); ++px) {
             const std::uint32_t c = from.pixels[static_cast<std::size_t>(py * from.h / tall * from.w + px * from.w / wide)];
             std::uint32_t &d = g_picture[static_cast<std::size_t>((top + py) * kWide + left + px)];

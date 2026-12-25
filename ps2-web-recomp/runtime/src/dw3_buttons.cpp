@@ -144,6 +144,19 @@ bool xbox() {
     return choice == 2 || (choice == 0 && g_xbox_pad.load(std::memory_order_relaxed));
 }
 
+bool picture(int number, std::array<std::uint32_t, 576> &out) {
+    for (const Icon &i : kIcons) {
+        if (static_cast<int>(i.table) != number) continue;
+        const Picture p = paint(i);
+        for (std::size_t k = 0; k < out.size(); ++k) {
+            const std::uint32_t c = p.colours[p.pixels[k / 2] >> (k & 1 ? 4 : 0) & 15];
+            out[k] = (c & 0xFFFFFFu) | std::min(255u, (c >> 24) * 2) << 24;
+        }
+        return true;
+    }
+    return false;
+}
+
 void pad_is_xbox(bool yes) { g_xbox_pad.store(yes, std::memory_order_relaxed); }
 
 void uploaded(std::uint64_t bitbltbuf) {

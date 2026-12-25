@@ -8,6 +8,7 @@
 //   dw3_empires_battle.cpp  from a march to a battle of the game: armies, deployment, gates, the result
 //   dw3_empires_map.cpp     the map of China
 //   dw3_empires_canvas.cpp  drawing: shapes, pictures and text
+//   dw3_empires_panels.cpp  windows, buttons and headings out of the game's own menu pictures
 //   dw3_empires_art.cpp     the game's own pictures, from the player's disc
 //   dw3_empires_menu.cpp    its ball on the main menu
 #include <array>
@@ -27,6 +28,10 @@ struct Colour { int r, g, b; };
 
 extern std::vector<std::uint32_t> g_picture;  // kWide x kTall, RGBA
 
+// Many threads together: what is drawn after draw_later() comes into g_picture with draw_now(), which says whether it
+// had to. Pictures (Image) given to put() must stay until then.
+void draw_later();
+bool draw_now();
 void box(float x0, float y0, float x1, float y1, Colour c, float alpha = 1);
 void disc(float x, float y, float radius, Colour c, float alpha = 1);
 void ring(float x, float y, float radius, float thick, Colour c, float alpha = 1);
@@ -42,9 +47,33 @@ void put(const Image &from, float u, float v, float w, float h, float x, float y
 // The same as light: added to what is there.
 void put_light(const Image &from, float x, float y, float w, float h);
 
+// --- panels in the manner of the game's menus (dw3_empires_panels.cpp) ---
+
+void sign(float x, float y, float w, float h);  // EMPIRES in its frame
+void window(float x0, float y0, float x1, float y1);
+void chosen_row(float x0, float y0, float x1, float y1);
+void field(float x0, float y0, float x1, float y1, bool lit);
+void menu_button(float y, float right, float tall, const std::string &name, bool lit, Colour c);
+void tick_box(float x, float y, bool on, bool can = true);
+void wall_behind();
+void foot(float top, float bottom);
+void button(float &x, float y, char which, const std::string &what);  // x o t q + L R S(TART) s(ELECT)
+void buttons_in(float x, float y, const std::string &all);
+// Headings in the menus' capitals (size 1: 13 high, y their top); anything else than A to Z in the game's font.
+float label_width(const std::string &s, float size);
+float word_cover(const std::string &word, float x, float y);  // 0 to 1, x and y at size 1
+void label(float x, float y, const std::string &s, float size, Colour c);
+void label_centred(float x, float y, const std::string &s, float size, Colour c);
+
 // --- the game's pictures ---
 
 bool load_art();
+const Image &wall();                   // the wall behind the menus, 640 x 448
+const Image &frames();                 // red frames, among other things
+const Image &lights();                 // yellow light for the chosen one, for several kinds of frames
+const Image &letter_sheet();           // the alphabet of the data base
+const Image &big_buttons();            // its buttons, 320 x 64 each
+const Image &big_light();              // for one of those
 const Image &map_picture();            // China, 480 x 448
 const Image &plate();                  // the sign at the top, 248 x 56, without words
 const Image &ball();                   // a place on the map, 16 x 16
@@ -55,7 +84,7 @@ const Image &force_names();            // 184 wide, rows of 32
 const Image &stage_picture(int stage); // 256 x 128, in its red frame
 const Image &face(int officer);        // 64 x 80, by the game's number of the officer
 const Image &face_in(int number, int kingdom);  // the same; those the generic officers share (49 to 51) in the kingdom's colour
-Image menu_picture(std::uint32_t number);
+const Image &button_picture(int number);  // 24 x 24: 0 circle, 1 cross, 2 triangle, 3 square, 4 to 6, 9 and 10 the others, 7 L1, 8 R1, 11 L2, 12 R2
 bool write_tactics_word();            // into the pause menu's sheet of words; false: it is not there yet
 
 // --- the land ---

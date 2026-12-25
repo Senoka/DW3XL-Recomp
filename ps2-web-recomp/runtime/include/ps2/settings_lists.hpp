@@ -29,19 +29,23 @@ inline constexpr std::array<std::uint32_t, 6> kFighters{5, 8, 10, 15, 20, 0};
 
 // The effects put on the battle's picture before the HUD is drawn (gs/gpu/fx.wgsl): each has steps,
 // the first of them the game as it is. `about`: what it does, for the menu.
-enum Effect { kFxShadows, kFxSun, kFxLighting, kFxShade, kFxBloom, kFxHaze, kFxBright, kFxColors, kFxDepthBlur, kFxMotion, kFxEdges, kFxUpscaling, kFxDlss, kFxSharpen, kFxVignette, kFxGrain, kEffects };
+enum Effect { kFxShadows, kFxSun, kFxLighting, kFxSkin, kFxMetal, kFxShade, kFxBloom, kFxHaze, kFxWeather, kFxWeatherKind, kFxBright, kFxColors, kFxDepthBlur, kFxMotion, kFxEdges, kFxUpscaling, kFxDlss, kFxSharpen, kFxVignette, kFxGrain, kEffects };
 struct EffectRow {
     const char *key, *label, *about;
     int count;
-    std::array<const char *, 7> names;
+    std::array<const char *, 10> names;
 };
 inline constexpr std::array<EffectRow, kEffects> kEffectRows{{
     {"fx_shadows", "SHADOWS", "The shadows people cast.", 5, {"Original", "Low", "Medium", "High", "Ultra"}},
     {"fx_sun_height", "SUN HEIGHT", "A lower sun casts longer shadows.", 3, {"Original", "Lower", "Low"}},
     {"fx_lighting", "LIGHTING", "Light on people, point by point.", 3, {"Original", "Soft", "Rich"}},
+    {"fx_skin", "SKIN", "Soft light in skin, as in real skin.", 3, {"Original", "Soft", "Full"}},
+    {"fx_metal", "METAL", "Weapons and armor reflect like metal.", 3, {"Original", "Soft", "Full"}},
     {"fx_shade", "DEPTH SHADE", "Darker where things meet.", 4, {"Off", "Low", "Medium", "High"}},
     {"fx_bloom", "GLOW", "Bright things shine.", 4, {"Off", "Low", "Medium", "High"}},
     {"fx_haze", "HAZE", "Mist that lies over the field.", 3, {"Off", "Light", "Thick"}},
+    {"fx_weather", "WEATHER", "Better rain, snow, fog and fire.", 3, {"Original", "Improved", "Full"}},
+    {"fx_weather_kind", "WEATHER TYPE", "The weather in every battle.", 10, {"Original", "Clear", "Light rain", "Storm", "Light snow", "Heavy snow", "Fog", "Night", "Night storm", "Fire"}},
     {"fx_brightness", "BRIGHTNESS", "Lifts the dark parts of the picture.", 4, {"Original", "Light", "Medium", "Strong"}},
     {"fx_colors", "COLORS", "The mood of the picture.", 7, {"Original", "Vivid", "Warm", "Cold", "Film", "Ink", "Mono"}},
     {"fx_depth_blur", "FAR BLUR", "The distance out of focus.", 3, {"Off", "Light", "Strong"}},
@@ -57,17 +61,22 @@ using Effects = std::array<std::uint8_t, kEffects>;
 // PRESET's steps; a choice that is none of them shows as Custom.
 inline constexpr std::array<const char *, 5> kPresetNames{"Off", "Low", "Medium", "High", "Ultra"};
 inline constexpr std::array<Effects, 5> kPresets{{
-    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0},
-    {2, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0},
-    {3, 1, 2, 2, 2, 1, 1, 1, 1, 0, 2, 0, 0, 2, 1, 0},
-    {4, 1, 2, 3, 2, 1, 1, 1, 1, 1, 2, 0, 0, 2, 1, 1},
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0},
+    {2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0},
+    {3, 1, 2, 2, 2, 2, 2, 1, 1, 0, 1, 1, 1, 0, 2, 0, 0, 2, 1, 0},
+    {4, 1, 2, 2, 2, 3, 2, 1, 2, 0, 1, 1, 1, 1, 2, 0, 0, 2, 1, 1},
 }};
-// Upscaling and DLSS are about speed and the graphics card, not looks: presets leave them as they are.
+// Whether anything is done to how people are lit.
+inline bool lights_people(const Effects &e) { return e[kFxLighting] || e[kFxSkin] || e[kFxMetal]; }
+// The game's own kinds of weather behind WEATHER TYPE's steps (dw3_effects.cpp).
+inline constexpr std::array<int, 10> kWeatherKinds{-1, 0, 3, 4, 1, 2, 14, 16, 7, 23};
+// Upscaling and DLSS are about speed and the graphics card, not looks, and which weather there is is a choice of its own: presets leave them as they are.
+inline bool of_a_preset(int effect) { return effect != kFxUpscaling && effect != kFxDlss && effect != kFxWeatherKind; }
 inline Effects preset_on(const Effects &e, int preset) {
     Effects to = kPresets[preset];
-    to[kFxUpscaling] = e[kFxUpscaling];
-    to[kFxDlss] = e[kFxDlss];
+    for (int i = 0; i < kEffects; ++i)
+        if (!of_a_preset(i)) to[i] = e[i];
     return to;
 }
 // The one a choice comes closest to.
@@ -76,7 +85,7 @@ inline int nearest_preset(const Effects &e) {
     for (int i = 0; i < static_cast<int>(kPresets.size()); ++i) {
         int off = 0;
         for (int k = 0; k < kEffects; ++k)
-            if (k != kFxUpscaling && k != kFxDlss) off += e[k] > kPresets[i][k] ? e[k] - kPresets[i][k] : kPresets[i][k] - e[k];
+            if (of_a_preset(k)) off += e[k] > kPresets[i][k] ? e[k] - kPresets[i][k] : kPresets[i][k] - e[k];
         if (off < least) least = off, best = i;
     }
     return best;

@@ -10,7 +10,7 @@
 // "Small": the picture as drawn, f(9).x samples a pixel of the game's. "Large": as it is wanted, f(35).z a pixel.
 
 struct Fx {
-    v: array<vec4<f32>, 40>,
+    v: array<vec4<f32>, 44>,
 }
 
 @group(0) @binding(0) var<uniform> fx: Fx;            // as fx.wgsl's; 35: how far aside, large samples a pixel, start anew;

@@ -477,6 +477,7 @@ const F_FBA: u32 = 4096u;
 const F_TCC: u32 = 8192u;
 const F_BILINEAR: u32 = 16384u;
 const F_AEM: u32 = 32768u;
+const F_SMOOTH: u32 = 65536u;  // not the GS's: a flat picture or letter that would show its square texels
 
 fn load_setup(at: u32) -> Setup {
     var s = setup_fields(at);
@@ -642,7 +643,72 @@ fn packed_index(base: u32, t: u32) -> u32 {
     return (decoded[base + (t >> 2u)] >> ((t & 3u) * 8u)) & 0xFFu;
 }
 
+// What a sprite takes from its texture, first and last texel; nothing beyond it is his. (raster sets it)
+var<private> smooth_box: vec4<i32> = vec4<i32>(0, 0, -1, -1);
+// Pictures are often placed half a texel in, to hit the middle of one with the console's single sample a pixel. Drawn
+// larger that cuts half a texel off one side and shows half of a stranger's at the other: this much is taken back.
+var<private> smooth_shift: vec2<f32> = vec2<f32>(0.0, 0.0);
+
+// Drawn at half its height, as the menus are: every other row of such art stands out a little at the sides, for a screen
+// that shows them in turn. Those need the rounder filter from row to row.
+var<private> smooth_rows: bool = false;
+
+fn box_between(low: vec2<f32>, high: vec2<f32>, size: vec2<f32>) -> vec4<i32> {
+    smooth_rows = high.y - low.y > size.y * 1.5;
+    let part = fract(low);
+    let half_in = abs(part - 0.5) < vec2<f32>(0.04) & abs(fract(high) - part) < vec2<f32>(0.04);
+    smooth_shift = select(vec2<f32>(0.0), vec2<f32>(0.5), half_in);
+    let first = vec2<i32>(floor(low - smooth_shift + 0.05));
+    return vec4<i32>(first, max(vec2<i32>(ceil(high - smooth_shift - 0.05)) - 1, first));
+}
+
+// A letter or picture drawn many times its size, with round edges instead of steps: each place is a smooth mean of the
+// sixteen texels around it.
+fn sample_smooth(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
+    let u = uin - smooth_shift.x - 0.5;
+    let v = vin - smooth_shift.y - 0.5;
+    let x0 = i32(floor(u));
+    let y0 = i32(floor(v));
+    let f = vec2<f32>(u - f32(x0), v - f32(y0));
+    let g = 1.0 - f;
+    // Mitchell and Netravali's cubic with B 0.7 and C 0.15: rounder than their own choice, sharper than a B-spline.
+    let p = 1.0 + f;
+    let q = 1.0 + g;
+    let wa = ((-0.2666667 * p + 1.45) * p - 2.6) * p + 1.5333333;
+    let wb = (0.8 * f - 1.45) * f * f + 0.7666667;
+    let wc = (0.8 * g - 1.45) * g * g + 0.7666667;
+    let wd = ((-0.2666667 * q + 1.45) * q - 2.6) * q + 1.5333333;
+    let wx = vec4<f32>(wa.x, wb.x, wc.x, wd.x);
+    var wy = vec4<f32>(wa.y, wb.y, wc.y, wd.y);
+    if (smooth_rows) {  // (the B-spline)
+        wy = vec4<f32>(g.y * g.y * g.y, (3.0 * f.y - 6.0) * f.y * f.y + 4.0, (3.0 * g.y - 6.0) * g.y * g.y + 4.0, f.y * f.y * f.y) / 6.0;
+    }
+    var seen = vec3<f32>(0.0);
+    var plain = vec3<f32>(0.0);
+    var cover = 0.0;
+    for (var j = 0; j < 4; j = j + 1) {
+        for (var i = 0; i < 4; i = i + 1) {
+            let c = fetch(s, clamp(x0 + i - 1, smooth_box.x, smooth_box.z), clamp(y0 + j - 1, smooth_box.y, smooth_box.w), k);
+            let w = wx[i] * wy[j];
+            let a = f32(c >> 24u);
+            let rgb = vec3<f32>(f32(c & 0xFFu), f32((c >> 8u) & 0xFFu), f32((c >> 16u) & 0xFFu));
+            plain = plain + rgb * w;
+            seen = seen + rgb * w * a;
+            cover = cover + a * w;
+        }
+    }
+    var rgb = plain;
+    if (cover > 0.5) {
+        rgb = seen / cover;  // (what is not there has no say in the colour)
+    }
+    let out = vec4<u32>(clamp(vec4<f32>(rgb, cover) + 0.5, vec4<f32>(0.0), vec4<f32>(255.0)));
+    return out.x | (out.y << 8u) | (out.z << 16u) | (out.w << 24u);
+}
+
 fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
+    if (has(s, F_SMOOTH) && smooth_box.z >= smooth_box.x) {
+        return sample_smooth(s, uin, vin, k);
+    }
     if (!has(s, F_BILINEAR)) {
         return fetch(s, i32(floor(uin)), i32(floor(vin)), k);
     }
@@ -1085,6 +1151,32 @@ fn vertex_tex(v: u32) -> vec4<f32> {
     return vec4<f32>(fat(v + 4u), fat(v + 5u), fat(v + 6u), f32(data[v + 7u] & 0xFFu));
 }
 
+fn texel_of(s: Setup, v: u32) -> vec2<f32> {
+    let t = vertex_tex(v);
+    if (has(s, F_FST)) {
+        return t.xy / 16.0;
+    }
+    return t.xy / select(t.z, 1.0, t.z == 0.0) * vec2<f32>(f32(1u << s.tw), f32(1u << s.th));
+}
+
+// The texels of a triangle that is half of a flat picture (the HUD is made of those): the whole picture's. Nothing
+// (z < x) for one that leans, or is drawn smaller than its texels.
+fn box_of(s: Setup, v0: u32, v1: u32, v2: u32) -> vec4<i32> {
+    let a = texel_of(s, v0);
+    let b = texel_of(s, v1);
+    let c = texel_of(s, v2);
+    let low = min(a, min(b, c));
+    let high = max(a, max(b, c));
+    let p = vec2<f32>(fat(v0), fat(v0 + 1u));
+    let q = vec2<f32>(fat(v1), fat(v1 + 1u));
+    let r = vec2<f32>(fat(v2), fat(v2 + 1u));
+    let size = max(p, max(q, r)) - min(p, min(q, r));
+    if (any(high - low > size * (0.95 * f32(SCALE)))) {
+        return vec4<i32>(0, 0, -1, -1);
+    }
+    return box_between(low, high, size);
+}
+
 fn z_at(z0: u32, d: f32) -> u32 {
     let step = floor(d);
     if (step >= 0.0) {
@@ -1103,9 +1195,13 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
     let flat = (head & PRIM_FLAT) != 0u;
     let v1 = v0 + VERTEX_WORDS;
     var at: Attr;
+    smooth_box = vec4<i32>(0, 0, -1, -1);  // (of the primitive before)
     switch kind {
         case 0u {
             let v2 = v1 + VERTEX_WORDS;
+            if (SCALE > 1u && has(s, F_SMOOTH) && !has(s, F_BILINEAR)) {
+                smooth_box = box_of(s, v0, v1, v2);
+            }
             let x0 = fat(v0);
             let y0 = fat(v0 + 1u);
             let x1 = fat(v1);
@@ -1169,10 +1265,23 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
                 du = du / q * f32(1u << s.tw);
                 dv = dv / q * f32(1u << s.th);
             }
+            // Only where a texel is wider than a pixel: smaller, it would lose what little there is.
+            let smooth_it = SCALE > 1u && has(s, F_SMOOTH) && abs(du) <= abs(dx) * 0.95 * f32(SCALE) && abs(dv) <= abs(dy) * 0.95 * f32(SCALE);
+            if (smooth_it) {
+                var start = vec2<f32>(a.x, a.y);
+                if (has(s, F_FST)) {
+                    start = start / 16.0;
+                } else {
+                    let q = select(b.z, 1.0, b.z == 0.0);
+                    start = start / q * vec2<f32>(f32(1u << s.tw), f32(1u << s.th));
+                }
+                let stop = start + vec2<f32>(du, dv);
+                smooth_box = box_between(min(start, stop), max(start, stop), abs(vec2<f32>(dx, dy)));
+            }
             var ux = px;
             var uy = py;
             let direct = s.tpsm == 0x00u || s.tpsm == 0x01u || s.tpsm == 0x02u || s.tpsm == 0x0Au || s.tpsm >= 0x30u;
-            let point = has(s, F_TME) && (!has(s, F_BILINEAR) || direct);
+            let point = has(s, F_TME) && (!has(s, F_BILINEAR) || direct) && !smooth_it;
             if (point && abs(du) >= abs(dx) * 0.999) {
                 ux = f32(x);
             }

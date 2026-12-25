@@ -78,7 +78,7 @@ constexpr std::uint32_t kArtBlock = 0x2A20u, kArtW = 128, kArtH = 64;
 constexpr std::uint32_t kSentinel = 0x0A7FFFE0u;
 constexpr std::int32_t kBudget = 0x40000000;
 
-enum Row { kView, kTroops, kSoldiersShown, kBattle, kSquad, kResolution, kCpu, kWide, kFov, kAngle, kSpeed, kFsr, kModels, kFighting, kSounds, kDefault, kBack, kRows };
+enum Row { kView, kTroops, kSoldiersShown, kBattle, kSquad, kResolution, kCpu, kWide, kFov, kAngle, kSpeed, kFsr, kSmooth, kModels, kFighting, kSounds, kDefault, kBack, kRows };
 
 std::uint32_t g_gp = 0;
 std::uint32_t g_row = 0;         // the row the page was left on
@@ -335,7 +335,8 @@ void word(Packet &p, const char *text, float x, float y, float room, std::uint32
             continue;
         }
         const Shape s = shape_of(*text);
-        p.piece(s.picture, s.u, s.v, s.w, 10, x, y, z, c);
+        // (with the soft row above and below it, and the soft column at each side)
+        p.piece(s.picture, s.u - 1, s.v - 1, s.w + 2, 12, x - 1, y - 1, z, c);
         if (s.tail) p.piece(kDrawn, 80, 1, 15, 12, x, y, z, c);
         x += s.w + gap;
     }
@@ -365,9 +366,9 @@ void title(Packet &p, float x, float y, std::uint32_t z, Colour c) {
 
 using settings::Values;
 
-constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLDIERS", "BATTLE SIZE", "SQUAD SIZE", "RESOLUTION", "CPU POWER", "WIDESCREEN", "FIELD OF VIEW", "CAMERA ANGLE", "CAMERA SPEED", "FSR UPSCALING", "SOLDIER MODELS", "FIGHTERS", "BATTLE SOUNDS", "DEFAULT", "BACK"};
+constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLDIERS", "BATTLE SIZE", "SQUAD SIZE", "RESOLUTION", "CPU POWER", "WIDESCREEN", "FIELD OF VIEW", "CAMERA ANGLE", "CAMERA SPEED", "FSR UPSCALING", "SMOOTH FONT", "SOLDIER MODELS", "FIGHTERS", "BATTLE SOUNDS", "DEFAULT", "BACK"};
 // Top to bottom. The page is round: the long names sit where it is widest.
-constexpr Row kOrder[kRows] = {kResolution, kWide, kFsr, kFov, kAngle, kSpeed, kView, kTroops, kSoldiersShown, kModels, kBattle, kSquad, kFighting, kSounds, kCpu, kDefault, kBack};
+constexpr Row kOrder[kRows] = {kResolution, kWide, kSmooth, kFsr, kFov, kAngle, kSpeed, kView, kTroops, kSoldiersShown, kModels, kBattle, kSquad, kFighting, kSounds, kCpu, kDefault, kBack};
 
 // The second page: a preset, the effects, and the same two last rows.
 constexpr int kShown = 8;  // settings that fit
@@ -407,6 +408,7 @@ Step step_of(Row row, const Values &v) {
     case kCpu: return {nearest(kCpuSpeeds, v.ee_rate), static_cast<int>(kCpuSpeeds.size())};
     case kWide: return {v.widescreen ? 0 : 1, 2};
     case kFsr: return {v.fsr ? 0 : 1, 2};
+    case kSmooth: return {v.smooth_text ? 0 : 1, 2};
     case kModels: return {v.soldier_models == 0 ? 0 : v.soldier_models == 2 ? 1 : 2, 3};
     case kFighting: return {nearest(kFighters, v.soldier_fighters), static_cast<int>(kFighters.size())};
     case kSounds: return {v.battle_sounds == 1 ? 0 : v.battle_sounds ? 1 : 2, 3};
@@ -429,6 +431,7 @@ void set_step(Row row, Values &v, int at) {
     case kCpu: v.ee_rate = kCpuSpeeds[at]; break;
     case kWide: v.widescreen = at == 0 ? 1u : 0u; break;
     case kFsr: v.fsr = at == 0 ? 1u : 0u; break;
+    case kSmooth: v.smooth_text = at == 0 ? 1u : 0u; break;
     case kModels: v.soldier_models = at == 0 ? 0u : at == 1 ? 2u : 1u; break;
     case kFighting: v.soldier_fighters = kFighters[at]; break;
     case kSounds: v.battle_sounds = at == 0 ? 1u : at == 1 ? 2u : 0u; break;
@@ -522,6 +525,8 @@ About about(Row row, const Values &v) {
         return {v.ee_rate == 100 ? "Speed of the console.\nBig battles slow down, as on a PS2." : say("Speed of the console.\n%u%%, so big battles run smoothly.", v.ee_rate), ""};
     case kWide:
         return {v.widescreen ? "Shape of the picture.\n16:9, with a wider view." : "Shape of the picture.\n4:3, as in the original game.", (v.widescreen != 0) != g_options.widescreen ? "After restarting the game." : ""};
+    case kSmooth:
+        return {v.smooth_text ? "Letters and menu pictures.\nWith smooth edges." : "Letters and menu pictures.\nAs in the original game.", ""};
     case kFsr:
         return {"A clearer picture when RESOLUTION\nis lower than your screen's.", ""};
     case kModels:
@@ -561,6 +566,8 @@ About about_at(int i, const Values &v) {
             else if (gs::gpu::dlss_state() < 0) a.note = "Not on this PC.";
 #endif
         }
+        else if (i - 1 == settings::kFxWeatherKind && !step) a.text = std::string(row.about) + "\nEach battlefield's own.";
+        else if (i - 1 == settings::kFxWeatherKind && !v.effects[settings::kFxWeather]) a.note = "Best with WEATHER on.";
         else if (i - 1 == settings::kFxSun && !v.effects[settings::kFxShadows]) a.note = "Needs SHADOWS.";
         else if ((i - 1 == settings::kFxShadows || i - 1 == settings::kFxShade) && step >= 3) a.note = "For fast graphics cards.";
     }
@@ -696,7 +703,7 @@ void draw_page(Packet &p) {
         if (lists(i)) {
             box(kBoxes, 272, 288, c, 32, 236);
             word(p, "V", 414, middle - 5, 20, 32, c);
-        } else if (!g_second && i < settings_rows() && (kOrder[i] == kWide || kOrder[i] == kFsr)) {
+        } else if (!g_second && i < settings_rows() && (kOrder[i] == kWide || kOrder[i] == kFsr || kOrder[i] == kSmooth)) {
             const Step s = step_at(i, v);
             for (int k = 0; k < 2; ++k) {
                 const float x = k ? 370.0f : 240.0f;
@@ -868,6 +875,7 @@ void page_input(Cpu &c) {
         v.ee_rate = original.ee_rate;
         v.fov = original.fov;
         v.fsr = original.fsr;
+        v.smooth_text = 0;
         v.soldier_models = 0;
         v.soldier_fighters = 5;
         v.battle_sounds = 0;
@@ -888,7 +896,7 @@ void page_input(Cpu &c) {
         if (to == s.at && !own) return;
         step_to(row, v, to);
         keep(v);
-        sound(c, !g_second && (kOrder[row] == kWide || kOrder[row] == kFsr) ? 1 : 0xE);
+        sound(c, !g_second && (kOrder[row] == kWide || kOrder[row] == kFsr || kOrder[row] == kSmooth) ? 1 : 0xE);
     }
 }
 

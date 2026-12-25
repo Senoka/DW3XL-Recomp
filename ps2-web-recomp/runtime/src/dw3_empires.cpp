@@ -90,7 +90,6 @@ struct Fusion { Weapon own{}, found{}; std::array<std::array<bool, 5>, 2> in{}; 
 std::vector<std::uint32_t> g_board;  // the map as it is now, under everything else
 std::array<int, kLands> g_board_owner{}, g_board_men{};
 int g_board_lit = -2;
-Image g_words;           // the main menu's words
 
 const Realm &realm(int k) { return kRealms[static_cast<std::size_t>(k)]; }
 const Territory &territory(int i) { return kTerritories[static_cast<std::size_t>(i)]; }
@@ -115,39 +114,6 @@ bool can_be_for(int land) {
     for (const int p : people_in(land))
         if (can_do(g_campaign.you, g_policy, p)) return true;
     return false;
-}
-
-// The dark window with the red frame, as the game's questions have.
-void window(float x0, float y0, float x1, float y1) {
-    box(x0 - 2, y0 - 2, x1 + 2, y1 + 2, kFrame);
-    box(x0, y0, x1, y1, {6, 4, 16}, 0.93f);
-}
-
-void button(float &x, float y, char which, const std::string &what) {
-    if (which == 'S' || which == 's') {
-        const std::string name = which == 'S' ? "START" : "SELECT";
-        const float w = text_width(name, 0.5f) + 8;
-        box(x, y + 4, x + w, y + 16, {70, 66, 80});
-        text(x + 4, y + 4, name, 0.5f, kPale);
-        x += w + 5;
-    } else if (which == '+') {
-        box(x + 4.5f, y + 4, x + 8.5f, y + 16, kGold), box(x + 0.5f, y + 8, x + 12.5f, y + 12, kGold);
-        x += 17;
-    } else {
-        const float cx = x + 6.5f, cy = y + 10;
-        disc(cx, cy, 6.5f, {40, 38, 50});
-        if (buttons::xbox()) {
-            const char *letter = which == 'x' ? "A" : which == 'o' ? "B" : which == 'q' ? "X" : "Y";
-            const Colour ink = which == 'x' ? Colour{112, 204, 70} : which == 'o' ? Colour{236, 72, 62} : which == 'q' ? Colour{76, 156, 240} : Colour{250, 192, 44};
-            text_centred(cx, y + 3.4f, letter, 0.62f, ink);
-        } else if (which == 'o') ring(cx, cy, 3.2f, 1.4f, {255, 120, 110});
-        else if (which == 'x') line(cx - 2.8f, cy - 2.8f, cx + 2.8f, cy + 2.8f, 1.5f, {130, 170, 255}), line(cx + 2.8f, cy - 2.8f, cx - 2.8f, cy + 2.8f, 1.5f, {130, 170, 255});
-        else if (which == 'q') line(cx - 3, cy - 3, cx + 3, cy - 3, 1.4f, {240, 150, 210}), line(cx + 3, cy - 3, cx + 3, cy + 3, 1.4f, {240, 150, 210}), line(cx + 3, cy + 3, cx - 3, cy + 3, 1.4f, {240, 150, 210}), line(cx - 3, cy + 3, cx - 3, cy - 3, 1.4f, {240, 150, 210});
-        else line(cx, cy - 3.6f, cx + 3.3f, cy + 2.2f, 1.4f, {90, 220, 160}), line(cx + 3.3f, cy + 2.2f, cx - 3.3f, cy + 2.2f, 1.4f, {90, 220, 160}), line(cx - 3.3f, cy + 2.2f, cx, cy - 3.6f, 1.4f, {90, 220, 160});
-        x += 17;
-    }
-    text(x, y + 1, what, 0.68f, kPale);
-    x += text_width(what, 0.68f) + 16;
 }
 
 void draw_panel(int land) {
@@ -218,7 +184,6 @@ void purse(float right, float y) {
     const std::string s = count_of(g_campaign.orders, "order") + ", " + std::to_string(gold()) + " gold";
     text(right - text_width(s, 0.74f), y, s, 0.74f, kGold);
 }
-void chosen_row(float x0, float y0, float x1, float y1) { box(x0, y0, x1, y1, {120, 16, 30}, 0.75f); }
 
 void portrait(int p, float x, float y, float w, float h, bool lit) {
     const int k = person(p).lord >= 0 ? person(p).lord : p / kPerKingdom;
@@ -244,8 +209,7 @@ void draw_people() {
         const bool here = static_cast<int>(i) == g_row && g_list != List::look, tired = g_list == List::march && (p.marched || p.moved);
         if (here) chosen_row(76, y, 564, y + 44);
         if (ticks) {
-            box(82, y + 14, 98, y + 30, tired ? Colour{60, 54, 60} : kPale), box(84, y + 16, 96, y + 28, kDark);
-            if (g_goes[i]) line(85, y + 22, 89, y + 27, 2.2f, kGold), line(89, y + 27, 96, y + 15, 2.2f, kGold);
+            tick_box(83, y + 14, g_goes[i], !tired);
         }
         const float x = ticks ? 106.0f : 82.0f;
         portrait(g_people[i], x, y + 1, 34, 42, here);
@@ -300,7 +264,7 @@ void draw_seconds() {
 // Four officers with two ideas each, one order for both; the last row is the ruler's own choice.
 void draw_council() {
     window(70, 58, 570, 404);
-    text(84, 63, "War council", 1, kPale);
+    label(84, 69, "WAR COUNCIL", 1, kPale);
     purse(556, 67);
     for (int i = 0; i < 4; ++i) {
         const Advice &a = g_campaign.council[static_cast<std::size_t>(i)];
@@ -322,7 +286,7 @@ void draw_council() {
 
 void draw_policies() {
     window(70, 58, 570, 406);
-    text(84, 62, "Policies", 1, kPale);
+    label(84, 68, "POLICIES", 1, kPale);
     purse(556, 66);
     for (int i = 0; i < kPolicies; ++i) {
         const PolicyInfo &p = kPolicyInfo[static_cast<std::size_t>(i)];
@@ -360,8 +324,7 @@ void draw_tactics() {
         if (here) chosen_row(76, y, 564, y + each - 1);
         float x = 84;
         if (g_taking) {
-            box(82, y + 8, 98, y + 24, kPale), box(84, y + 10, 96, y + 22, kDark);
-            if (std::find(g_taken.begin(), g_taken.end(), t) != g_taken.end()) line(85, y + 16, 89, y + 21, 2.2f, kGold), line(89, y + 21, 96, y + 9, 2.2f, kGold);
+            tick_box(83, y + 8, std::find(g_taken.begin(), g_taken.end(), t) != g_taken.end());
             x = 106;
         }
         text(x, y, info.name, 0.76f, here ? kGold : can ? kPale : kDim);
@@ -481,7 +444,7 @@ void draw_captive() {
     if (g_campaign.captives.empty()) return;
     const Campaign::Captive c = g_campaign.captives.front();
     window(110, 100, 530, 340);
-    text(124, 105, "A captive", 1, kPale);
+    label(124, 111, "A CAPTIVE", 1, kPale);
     if (const std::size_t more = g_campaign.captives.size() - 1; more) {
         const std::string s = std::to_string(more) + " more";
         text(516 - text_width(s, 0.72f), 110, s, 0.72f, kDim);
@@ -553,8 +516,7 @@ void draw_fusion() {
             }
             const bool here = g_fusion.side == column && g_fusion.row == i, in = g_fusion.in[static_cast<std::size_t>(column)][static_cast<std::size_t>(i)];
             if (here) chosen_row(x - 6, y, x + 178, y + 32);
-            box(x, y + 8, x + 15, y + 23, kPale), box(x + 2, y + 10, x + 13, y + 21, kDark);
-            if (in) line(x + 2.5f, y + 15, x + 6, y + 20, 2.2f, kGold), line(x + 6, y + 20, x + 13, y + 8, 2.2f, kGold);
+            tick_box(x, y + 8, in);
             text(x + 22, y + 5, say_effect(w, i), 0.72f, here ? kGold : in ? kPale : kDim);
         }
         if (!any) text(x, 133, "No effects", 0.72f, kDim);
@@ -585,19 +547,13 @@ std::vector<int> targets() {
 }
 
 void draw_phase(bool fight, bool behind) {
-    // Dark blue, lighter in the middle, and the big ring of the game's menus.
-    for (int y = 0; y < kTall; ++y) {
-        const float v = 1 - std::abs(static_cast<float>(y) / kTall - 0.5f) * 1.6f;
-        const std::uint32_t b = static_cast<std::uint32_t>(14 + 34 * v), g = static_cast<std::uint32_t>(6 + 12 * v), r = static_cast<std::uint32_t>(6 + 8 * v);
-        std::fill_n(g_picture.begin() + static_cast<std::ptrdiff_t>(y) * kWide, kWide, 0xFF000000u | r | g << 8 | b << 16);
-    }
-    ring(250, 224, 250, 5, {110, 10, 24}), ring(250, 224, 244, 1.5f, {60, 6, 20});
+    wall_behind();
+    ring(250, 224, 250, 6, {112, 8, 12}), ring(250, 224, 242, 1.5f, {70, 6, 10});
+    window(236, 84, 632, 361);
     put_small(g_board, 236, 84, 396);
-    box(234.5f, 82.5f, 633.5f, 84, kFrame), box(234.5f, 361.2f, 633.5f, 362.7f, kFrame), box(234.5f, 82.5f, 236, 362.7f, kFrame), box(632, 82.5f, 633.5f, 362.7f, kFrame);
-    put(plate(), 0, 0, 248, 56, 6, 4, 205, 46);
-    put(g_words, 0, 8 * 32, 160, 32, 22, 6, 172, 40);
+    sign(6, 4, 205, 46);
     window(228, 10, 632, 56);
-    text(238, 11, fight ? "BATTLE PHASE" : "STRATEGY PHASE", 0.9f, kGold);
+    label(238, 16, fight ? "BATTLE PHASE" : "STRATEGY PHASE", 0.88f, kGold);
     text(622 - text_width(date(), 0.8f), 13, date(), 0.8f, kPale);
     const int with = g_campaign.truce_with[static_cast<std::size_t>(g_campaign.you)];
     const std::string purse_now = std::to_string(gold()) + " gold (+" + std::to_string(income_of(g_campaign.you)) + ")";
@@ -609,9 +565,8 @@ void draw_phase(bool fight, bool behind) {
     for (std::size_t i = 0; i < n; ++i) {
         const Row &r = fight ? kFightRows[i] : kMenuRows[i];
         const bool here = static_cast<int>(i) == at, can = fight ? i || !targets().empty() : i > 2 || g_campaign.orders > 0;
-        const float y = i + 1 == n ? 330.0f : 86 + static_cast<float>(i) * 37, x1 = 196;  // (the last one stands apart)
-        box(0, y - 2, x1 + 2, y + 28, here ? kGold : kFrame), box(0, y, x1, y + 26, here ? Colour{70, 52, 6} : Colour{16, 12, 44});
-        text(x1 - 14 - text_width(r.name, 0.84f), y + 3, r.name, 0.84f, here ? kGold : can ? kPale : kDim);
+        const float y = i + 1 == n ? 330.0f : 80 + static_cast<float>(i) * 39;  // (the last one stands apart)
+        menu_button(y, 214, 36, r.name, here, here ? kGold : can ? kPale : kDim);
     }
     if (behind) return;
     // The orders as lamps, what everybody has, and what the row is for.
@@ -620,11 +575,12 @@ void draw_phase(bool fight, bool behind) {
     const int all = std::max(orders_of(g_campaign.you), g_campaign.orders);
     static constexpr Colour kOff{70, 66, 74};
     for (int i = 0; i < all; ++i) put(ball(), 0, 0, 16, 16, 306 + static_cast<float>(i) * 19, 373, 15, 15, 1, i < g_campaign.orders ? &kGold : &kOff);
-    float x = 466;
-    for (int k = 0; k < kKingdoms; ++k) {
+    float x = 624;  // (from the right)
+    for (int k = kKingdoms; k-- > 0;) {
+        x -= 16 + text_width(std::string(realm(k).name) + " " + std::to_string(lands_of(k)), 0.7f);
         put(ball(), 0, 0, 16, 16, x, 374, 13, 13, 1, &realm(k).colour);
         text(x + 16, 371, std::string(realm(k).name) + " " + std::to_string(lands_of(k)), 0.7f, k == g_campaign.you ? kGold : kPale);
-        x += 56;
+        x -= 10;
     }
     const std::string about = !g_note.empty() ? g_note : fight && at == 0 && targets().empty() ? "Not possible: no ready officers next to a rival." : (fight ? kFightRows[static_cast<std::size_t>(at)] : kMenuRows[static_cast<std::size_t>(at)]).about;
     text(246, 394, about, std::min(0.7f, 0.7f * 376 / std::max(1.0f, text_width(about, 0.7f))), g_note.empty() ? kDim : kGold);
@@ -632,7 +588,7 @@ void draw_phase(bool fight, bool behind) {
 
 void draw_kingdoms() {
     window(70, 96, 570, 366);
-    text(84, 101, "The kingdoms", 1, kPale);
+    label(84, 107, "THE KINGDOMS", 1, kPale);
     const std::string level = levels_of(g_campaign);
     text(556 - text_width(level, 0.74f), 106, level, 0.74f, kDim);
     for (int k = 0; k < kKingdoms; ++k) {
@@ -678,20 +634,19 @@ bool any_campaign() { return std::any_of(g_slots.begin(), g_slots.end(), [](cons
 
 // Before a campaign: New Game and Load Game, the difficulty, the slots.
 void draw_outside() {
-    box(0, 0, 640, 448, {4, 2, 14}, 0.66f);
-    ring(320, 236, 330, 5, {110, 10, 24}), ring(320, 236, 322, 1.5f, {60, 6, 20});
-    put(plate(), 0, 0, 248, 56, 168, 26, 304, 69);
-    put(g_words, 0, 8 * 32, 160, 32, 192, 30, 256, 59);
+    wall_behind();
+    ring(320, 236, 330, 6, {112, 8, 12}), ring(320, 236, 320, 1.5f, {70, 6, 10});
+    sign(168, 26, 304, 69);
     float x = 14;
-    box(0, 426, 640, 448, {10, 6, 24}, 0.88f);
+    foot(423, 448);
     if (g_page == Page::title) {
         static constexpr const char *kNames[] = {"NEW GAME", "LOAD GAME", "BACK"};
         static constexpr const char *kAbout[] = {"Select difficulty, squad size and kingdom.", "Continue a saved campaign.", "To the main menu."};
         for (int i = 0; i < 3; ++i) {
             const float y = 160 + static_cast<float>(i) * 58 + (i == 2 ? 14.0f : 0.0f);
             const bool here = i == g_title_row, can = i != 1 || any_campaign();
-            box(198, y - 2, 442, y + 40, here ? kGold : kFrame), box(200, y, 440, y + 38, here ? Colour{70, 52, 6} : Colour{16, 12, 44});
-            text_centred(320, y + 6, kNames[i], 1.1f, here ? kGold : can ? kPale : kDim);
+            field(196, y - 3, 444, y + 41, here);
+            label_centred(320, y + 11, kNames[i], 1.2f, here ? kGold : can ? kPale : kDim);
         }
         text_centred(320, 372, g_note.empty() ? kAbout[g_title_row] : g_note, 0.8f, g_note.empty() ? kPale : kGold);
         button(x, 427, '+', "Select"), button(x, 427, 'x', "Enter"), button(x, 427, 't', "Main menu");
@@ -700,7 +655,7 @@ void draw_outside() {
         const int columns = kLevelColumns;
         const float wide = columns == 3 ? 174.0f : 202.0f, left = 320 - wide * static_cast<float>(columns) / 2;
         window(left - 8, 116, 648 - left, 384);
-        text_centred(320, 121, "New game", 1, kPale);
+        label_centred(320, 126, "NEW GAME", 1, kPale);
         for (int column = 0; column < columns; ++column) {
             const float x0 = left + 4 + static_cast<float>(column) * wide, x1 = x0 + wide - 8;
             const bool here = column == g_level_column;
@@ -709,14 +664,14 @@ void draw_outside() {
             for (int i = 0; i < kLevels; ++i) {
                 const float y = 186 + static_cast<float>(i) * 37;
                 const bool chosen = g_levels[static_cast<std::size_t>(column)] == i;
-                if (chosen) box(x0, y, x1, y + 33, here ? kGold : kFrame), box(x0 + 1.5f, y + 1.5f, x1 - 1.5f, y + 31.5f, here ? Colour{120, 16, 30} : Colour{40, 10, 24});
+                if (chosen) field(x0, y, x1, y + 33, here);
                 text_centred((x0 + x1) / 2, y + 5, column == 2 ? std::to_string((i + 1) * 10) : std::string(kLevel[static_cast<std::size_t>(i)].name), 0.88f, chosen ? here ? kGold : kPale : kDim);
             }
         }
         button(x, 427, '+', "Select"), button(x, 427, 'x', "Enter"), button(x, 427, 't', "Back");
     } else {
         window(110, 116, 530, 400);
-        text_centred(320, 121, g_replacing ? "Select a campaign to overwrite" : "Load game", 1, kPale);
+        label_centred(320, 127, g_replacing ? "OVERWRITE CAMPAIGN" : "LOAD GAME", 1, kPale);
         for (int i = 0; i < kSlots; ++i) {
             const Campaign &c = g_slots[static_cast<std::size_t>(i)];
             const float y = 152 + static_cast<float>(i) * 74;
@@ -752,7 +707,14 @@ const std::array<int, kLands> &at_the_start() {
     return men;
 }
 
+void draw_all();
 void draw() {
+    static const bool timed = std::getenv("PS2_EMP_TIME") != nullptr;
+    const auto from = std::chrono::steady_clock::now();
+    draw_all();
+    if (timed) std::fprintf(stderr, "[time] page %d drawn in %.1f ms\n", static_cast<int>(g_page), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+}
+void draw_all() {
     if (!load_art()) {
         g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0xFF100810u);
         text_centred(320, 200, "The game's pictures could not be read.", 1, kPale);
@@ -771,7 +733,7 @@ void draw() {
         g_board = g_picture, g_board_owner = owners, g_board_men = men, g_board_lit = lit;
     } else g_picture = g_board;
 
-    if (g_words.pixels.empty()) g_words = menu_picture(8);
+    draw_later();
     const bool strategy = g_page == Page::council || g_page == Page::policy || g_page == Page::realms || (g_page == Page::tactics && !g_taking) || (g_page == Page::people && g_list == List::delegate)
                           || (g_page == Page::news && !g_news_title.empty());
     const bool phase = strategy || g_page == Page::menu || g_page == Page::fight;
@@ -781,8 +743,7 @@ void draw() {
         return;
     }
     // The sign, with the menu's own word.
-    put(plate(), 0, 0, 248, 56, 6, 4, 205, 46);
-    put(g_words, 0, 8 * 32, 160, 32, 22, 6, 172, 40);
+    sign(6, 4, 205, 46);
 
     if (phase) draw_phase(g_page == Page::fight, strategy);
     else if (g_page != Page::choose) {
@@ -860,7 +821,7 @@ void draw() {
     if (g_page == Page::news) draw_news();
     if (g_page == Page::battle) draw_battle();
     // What the buttons do, along the foot.
-    box(0, 426, 640, 448, {10, 6, 24}, 0.88f);
+    foot(423, 448);
     float x = 14;
     switch (g_page) {
     case Page::choose: button(x, 427, '+', "Select"), button(x, 427, 'x', "Begin"), button(x, 427, 't', "Back"); break;
@@ -919,6 +880,7 @@ void draw() {
 }
 
 void g_picture_done() {
+    draw_now();
     if (!g_hold) set_screen(g_picture.data(), kFine);
     static const char *shots = std::getenv("PS2_EMP_SHOTS");  // a folder: every screen, at full detail
     if (!shots) return;
@@ -937,6 +899,12 @@ void g_picture_done() {
 bool g_open = false;
 std::uint64_t g_seen = 0;  // the frame the menu last asked
 std::uint64_t g_turned = 0;
+
+// SELECT + START is the game's own reset, back to the main menu: whoever reads the pad sets this word (0x170190), and
+// every loop of the game ends on it. In Empires it leaves the mode altogether. A battle that is left this way was
+// never fought: the campaign on the disk is the one from before it. (QUIT in the pause menu is a defeat.)
+constexpr std::uint32_t kReset = 0x002D8170u - 0x78D0u;
+bool g_reset = false;
 
 void close() {
     g_open = false;
@@ -959,12 +927,12 @@ bool g_over_menu = false;  // the game's own menu is what gets dark
 
 void draw_card(const Step &s, float light, float open) {
     g_picture.assign(static_cast<std::size_t>(kWide * kTall), 0xFF000000u);
+    draw_later();
     box(320 - 250 * open, 224, 320 + 250 * open, 225.6f, kFrame), box(320 - 180 * open, 282, 320 + 180 * open, 283, kFrame);
-    put(plate(), 0, 0, 248, 56, 196, 142, 248, 56);
-    if (g_words.pixels.empty()) g_words = menu_picture(8);
-    put(g_words, 0, 8 * 32, 160, 32, 216, 145, 208, 48);
+    sign(196, 142, 248, 56);
     text_centred(320, 232, s.big, 1.5f, kPale);
     text_centred(320, 292, s.small, 0.9f, kGold);
+    draw_now();
     show_dimmed(g_picture, light);
 }
 
@@ -1951,6 +1919,7 @@ void dump() {
 }  // namespace
 
 void step() {
+    if ((g_open || g_battle.phase != Battle::none) && ld32(kReset)) g_reset = true;
     dump();
     watch_battle();
     if (g_open && frame_count() > g_seen + 60 && g_battle.phase == Battle::none) g_show.clear(), close();  // (a saved state loaded while the screen was open)
@@ -1959,10 +1928,22 @@ void step() {
 bool on_break(Cpu &c, std::uint32_t pc) {
     if (pc == kPicturesBreak) {
         c.r[18].d[0] = c.r[2].d[0];
+        const auto from = std::chrono::steady_clock::now();
         if (ld32(kOriginalLoaded)) write_menu_pictures(c.r[2].w[0]);
+        if (std::getenv("PS2_EMP_TIME")) std::fprintf(stderr, "[time] the menu's pictures: %.1f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
         return true;
     }
     if (pc != kInputBreak) return battle_break(c, pc);
+    if (std::exchange(g_reset, false) || (g_open && ld32(kReset))) {
+        std::fprintf(stderr, "[emp] reset%s\n", g_battle.phase != Battle::none ? ": the battle does not count" : "");
+        st32(kReset, 0);
+        const bool map = g_open && g_battle.phase == Battle::none;
+        if (g_battle.phase != Battle::none) end_battle(), g_battle = {};
+        g_campaign.running = false;  // (nothing more is saved)
+        g_show.clear(), g_over_menu = false;
+        if (map) leave_mode();       // the map goes dark, and the main menu is behind it
+        else close();
+    }
     if (g_battle.phase == Battle::leaving) {  // the menu's own way out: it has been left alone long enough
         g_seen = frame_count();
         st64(kPressed, 0);
@@ -1973,7 +1954,7 @@ bool on_break(Cpu &c, std::uint32_t pc) {
     }
     if (g_battle.phase != Battle::none) {
         battle_over();
-        g_open = true, g_words = {};
+        g_open = true;
         show({{Step::card, 1, {}, {}, {}}, {Step::reveal, 26, {}, {}, {}}});
     }
     const std::uint64_t pressed = ld64(kPressed);
@@ -1991,7 +1972,6 @@ bool on_break(Cpu &c, std::uint32_t pc) {
         if (!g_open) {
             sound(c, 2);
             g_open = true;
-            g_words = {};
             if (!std::getenv("PS2_EMP_BATTLE")) to_title();
             if (test_battle()) g_open = false;
             else {  // the menu goes dark, the mode says its name, and the first page comes up

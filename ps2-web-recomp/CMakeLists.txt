@@ -64,6 +64,7 @@ add_library(ps2runtime STATIC
     runtime/src/dw3_empires.cpp
     runtime/src/dw3_empires_menu.cpp
     runtime/src/dw3_empires_canvas.cpp
+    runtime/src/dw3_empires_panels.cpp
     runtime/src/dw3_empires_art.cpp
     runtime/src/dw3_empires_battle.cpp
     runtime/src/dw3_empires_map.cpp

@@ -1966,7 +1966,7 @@ void ensure_capacity(std::uint64_t data_words, std::uint64_t param_count) {
 // list, parameter records, arena and deferred cache writes into a job, so the GS thread can start
 // building the next one at once.
 // Effects to be put on the picture (fx.inl).
-constexpr std::uint32_t kFxWords = 40, kFxSlots = 4, kFxSlotBytes = 1024;
+constexpr std::uint32_t kFxWords = 44, kFxSlots = 4, kFxSlotBytes = 1024;
 
 struct FxJob {
     float v[kFxWords][4] = {};           // fx.wgsl's f()
@@ -3352,6 +3352,11 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     static const bool probe_point = std::getenv("PS2_PROBE_POINT") != nullptr;  // (cost probe, wrong picture: no bilinear filtering)
     if (((c.tex1 >> 5) & 1u) && !probe_point) flags |= 16384u;
     if ((st.texa >> 15) & 1u) flags |= 32768u;
+    // Letters and pictures with a palette, drawn flat (gs.wgsl sample_smooth). With the GS's own filter only sprites: triangles
+    // with that are the world and the people in it.
+    const std::uint32_t texels = static_cast<std::uint32_t>(c.tex0 >> 20) & 0x3Fu;
+    const bool drawn = texels == 0 && (c.tex0 & 0x3FFFu) == 0x2A20u && (c.tex0 >> 26 & 0xFFu) == 0x67u;  // (dw3_menu.cpp's own letters)
+    if ((attr & 0x10u) && (drawn || texels == 0x13u || texels == 0x14u || texels == 0x1Bu || texels == 0x24u || texels == 0x2Cu) && ps2::settings::smooth_text()) flags |= 65536u;
     const std::uint32_t zpsm = 0x30u | (static_cast<std::uint32_t>(c.zbuf >> 24) & 0xFu);
     w[0] = flags;
     w[1] = (static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u;
@@ -4500,10 +4505,12 @@ void effects(const State &s, const std::uint32_t *words) {
     f.v[10][3] = static_cast<float>(steps);
     f.v[29][0] = static_cast<float>(f.x), f.v[29][1] = static_cast<float>(f.y), f.v[29][2] = static_cast<float>(f.x + f.w - 1), f.v[29][3] = static_cast<float>(f.y + f.h - 1);
     for (int i = 0; i < 3; ++i) f.v[27][i] = static_cast<float>((row[21] >> (8 * i)) & 0xFFu) / 255.0f;
+    static const bool light_log = std::getenv("PS2_FX_LIGHT_LOG") != nullptr;
+    if (light_log) std::fprintf(stderr, "[fogcol] %u %06X\n", words[24], row[21] & 0xFFFFFFu);
     const std::uint32_t setup = arena_append(row, sizeof row);
     f.param = push_params({0, 0, setup, f.width, f.height, steps, f.x | (f.y << 16), f.large_w ? f.large_w | (f.large_h << 16) : f.w | (f.h << 16), f.large_w ? 1u : 0u,
                            0u, 0u, 0u, 0u, 0u, 0u, f.large_w ? f2u(map.samples / static_cast<float>(g_scale)) : 0u});
-    if (set.effects[ps2::settings::kFxShadows] || set.effects[ps2::settings::kFxLighting]) {
+    if (set.effects[ps2::settings::kFxShadows] || ps2::settings::lights_people(set.effects) || f.v[38][3] > 0.0f) {
         // Which way each vertex faces, worked out with the vertices (skin.wgsl).
         for (std::uint32_t i = f.hw_from; i < f.hw_to; ++i) {
             if (!g_hw_jobs[i].items) continue;

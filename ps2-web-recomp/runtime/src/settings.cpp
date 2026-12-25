@@ -122,6 +122,8 @@ std::uint32_t current_auto_limit() { return g_auto_cap; }
 
 namespace {
 
+std::atomic<bool> g_smooth_text{true};
+void note_smooth_text(bool on) { g_smooth_text.store(on, std::memory_order_relaxed); }
 Values clamped(Values v) {
     v.scale = std::clamp<std::uint32_t>(v.scale, 1u, 6u);
     if (v.unit_limit != 0) v.unit_limit = std::clamp<std::uint32_t>(v.unit_limit, 8u, kMaxUnits);  // 0 = Auto
@@ -132,6 +134,7 @@ Values clamped(Values v) {
     if (v.soldier_fighters != 0) v.soldier_fighters = std::clamp(v.soldier_fighters, 5u, 40u);  // 0 = no limit
     v.widescreen = std::min(v.widescreen, 1u);
     v.fsr = std::min(v.fsr, 1u);
+    v.smooth_text = std::min(v.smooth_text, 1u);
     v.button_icons = std::min(v.button_icons, 2u);
     v.soldier_models = std::min(v.soldier_models, 2u);
     v.cpu_threads = std::min(v.cpu_threads, 16u);
@@ -157,6 +160,7 @@ void load(const std::string &path) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_path = path;
     g_loaded = true;
+    std::array<bool, kEffects> said{};  // which effects the file has a line for
     Values v;
     if (std::ifstream in(path); in) {
         std::string line;
@@ -176,6 +180,7 @@ void load(const std::string &path) {
             else if (key == "soldier_fighters") v.soldier_fighters = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "widescreen") v.widescreen = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "button_icons") v.button_icons = static_cast<std::uint32_t>(std::atoi(value.c_str()));
+            else if (key == "smooth_text") v.smooth_text = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "fsr") v.fsr = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "soldier_models") v.soldier_models = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "soldier_drawing") v.soldier_drawing = static_cast<std::uint32_t>(std::atoi(value.c_str()));
@@ -186,10 +191,14 @@ void load(const std::string &path) {
             else if (key == "camera_speed") v.camera_speed = static_cast<std::uint32_t>(std::max(std::atoi(value.c_str()), 0));
             else
                 for (int i = 0; i < kEffects; ++i)
-                    if (key == kEffectRows[i].key) v.effects[i] = static_cast<std::uint8_t>(std::clamp(std::atoi(value.c_str()), 0, 99));
+                    if (key == kEffectRows[i].key) v.effects[i] = static_cast<std::uint8_t>(std::clamp(std::atoi(value.c_str()), 0, 99)), said[static_cast<std::size_t>(i)] = true;
         }
     }
+    // Older settings know nothing of these: with light by the pixel, whose shine they take the place of, they are on.
+    for (const int i : {kFxSkin, kFxMetal, kFxWeather})
+        if (!said[static_cast<std::size_t>(i)] && said[kFxLighting]) v.effects[static_cast<std::size_t>(i)] = std::min<std::uint8_t>(v.effects[kFxLighting], 2);
     g_values = clamped(v);
+    note_smooth_text(g_values.smooth_text != 0);
     g_startup_scale = g_values.scale;
     set_ee_rate(std::getenv("PS2_EE_RATE") ? static_cast<std::uint32_t>(std::atoi(std::getenv("PS2_EE_RATE"))) : ee_rate_for(g_values));
     std::fprintf(stderr, "[settings] %s: scale %ux, unit limit %u, view distance %.2fx, soldier distance %.2fx%s\n", path.c_str(), g_values.scale,
@@ -238,6 +247,8 @@ bool save() {
         << "widescreen=" << g_values.widescreen << "\n"
         << "# button_icons: the button pictures in menus: 0 = as your controller is, 1 = PlayStation, 2 = Xbox (counts from the next loading).\n"
         << "button_icons=" << g_values.button_icons << "\n"
+        << "# smooth_text: 1 = letters and menu pictures with smooth edges at higher resolutions, 0 = with square pixels, as the console has them\n"
+        << "smooth_text=" << g_values.smooth_text << "\n"
         << "# fsr: 1 = FSR 1 upscaling and sharpening (AMD FidelityFX Super Resolution 1.0) when the resolution chosen is below the window's size,\n"
         << "# so a lower scale looks closer to a higher one; 0 = off (plain smoothing). Takes effect at once.\n"
         << "fsr=" << g_values.fsr << "\n"
@@ -275,6 +286,7 @@ const Values &get() { return g_values; }
 void set(const Values &v) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_values = clamped(v);
+    note_smooth_text(g_values.smooth_text != 0);
     if (!std::getenv("PS2_EE_RATE")) set_ee_rate(ee_rate_for(g_values));  // takes effect at once
 }
 
@@ -1456,6 +1468,13 @@ bool dlss() {
 std::uint32_t button_icons() {
     static const char *const forced = std::getenv("PS2_BUTTONS");
     return forced ? static_cast<std::uint32_t>(std::clamp(std::atoi(forced), 0, 2)) : g_values.button_icons;
+}
+
+// (asked for every change of texture: without the lock)
+bool smooth_text() {
+    static const char *const forced = std::getenv("PS2_SMOOTH_TEXT");
+    static const bool want = forced && std::atoi(forced) != 0;
+    return forced ? want : g_smooth_text.load(std::memory_order_relaxed);
 }
 
 bool fsr() {
