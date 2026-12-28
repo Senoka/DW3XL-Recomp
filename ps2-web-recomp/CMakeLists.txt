@@ -61,16 +61,7 @@ add_library(ps2runtime STATIC
     runtime/src/dw3_crowd.cpp
     runtime/src/dw3_skips.cpp
     runtime/src/dw3_menu.cpp
-    runtime/src/dw3_empires.cpp
-    runtime/src/dw3_empires_menu.cpp
-    runtime/src/dw3_empires_canvas.cpp
-    runtime/src/dw3_empires_panels.cpp
-    runtime/src/dw3_empires_art.cpp
-    runtime/src/dw3_empires_battle.cpp
-    runtime/src/dw3_empires_map.cpp
-    runtime/src/dw3_empires_rules.cpp
-    runtime/src/dw3_empires_save.cpp
-    runtime/src/dw3_empires_weapons.cpp
+    runtime/src/dw3_menu_art.cpp
     runtime/src/dw3_buttons.cpp
     runtime/src/dw3_camera.cpp
     runtime/src/dw3_squads.cpp

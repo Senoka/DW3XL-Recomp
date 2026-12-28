@@ -288,7 +288,7 @@ CELL_FREE_CODE = {
                      0x00000000,    # nop
                      0x03E00008,    # jr ra
                      0x00001021,    # move v0,zero: never refused
-                     0x0000000D,    # game: break, for lbu t0,0x36(a0): with Empires, an officer under orders may pass (dw3_empires_battle.cpp)
+                     0x90880036,    # game: lbu t0,0x36(a0)
                      0x900C0000 | CELL_CAPS,       # lbu t4..t7: the caps
                      0x900D0000 | CELL_CAPS + 1,
                      0x900E0000 | CELL_CAPS + 2,
@@ -449,7 +449,7 @@ KEYS_CODE = {
 # the soldiers', each of the 41 famous officers has his own of both, so with 18 of them in one battle the end mark was
 # gone and the game ran into what follows. Both lists and both tables are elsewhere now, with room for 56, which is
 # everybody there is. The shadow of the figures' table (MODEL_LOD_CODE) follows it. The runtime knows the places too
-# (dw3_parallel.cpp, settings.cpp, dw3_empires_battle.cpp).
+# (dw3_parallel.cpp, settings.cpp).
 KINDS = 56
 KINDS_FIGURES, KINDS_SHADOW, KINDS_MOVEMENTS, KINDS_LISTS = 0x060D8000, 0x060DC000, 0x060DB000, 0x060DB400   # the lists: movements, then (+0x40) figures
 KINDS_PLACES = {   # what was there: the lui and the instruction with the low half, wherever the game makes the address
@@ -757,81 +757,8 @@ MENU_CODE = {
                 0x27BD0010],  # addiu sp,sp,0x10
 }
 
-# EMPIRES in the main menu. The game puts LOAD ORIGINAL on the ring's last ball (0x1D81D0) while Dynasty
-# Warriors 3 is not loaded; it always is before the menu here, so the ball is free: it is always put there
-# and is EMPIRES (runtime/src/dw3_empires.cpp has the words, and takes the button when it is chosen).
-EMPIRES_CODE = {
-    0x1D81C8: (0x1440000B, 0x00000000),   # bnez v0,0x1D81F8 -> nop
-    0x1D7CE0: (0x0040902D, 0x0000000D),   # move s2,v0 (the menu's pictures are in memory) -> break
-    0x1D869C: (0xDF8287C8, 0x0000000D),   # ld v0,-0x7838(gp) (the menu looks at the buttons) -> break
-    # From a march to a battle (dw3_empires_battle.cpp).
-    0x1D7DD0: (0x0200102D, 0x0000000D),   # move v0,s0 (what the main menu answers) -> break
-    0x157F10: (0x0C078388, 0x0C000000 | 0x0606BC80 >> 2),   # jal 0x1E0E20 (the stage list) -> the cave
-    0x144F68: (0x8F828590, 0x0000000D),   # lw v0,-0x7A70(gp): after a battle -> break (0x100: no pages of results)
-    0x152190: (0x27BDFF90, 0x0000000D),   # addiu sp,sp,-0x70: something is dropped, a0 = what -> break
-    0x14C77C: (0x3C0342C0, 0x0000000D),   # lui v1,0x42C0 (96: how far a squad marches in a step) -> break
-    0x1EEA64: (0xAF848F50, 0x0000000D),   # sw a0,-0x70B0(gp): the pause menu's list has been made -> break
-    0x1EED24: (0x28E90006, 0x0000000D),   # slti t1,a3,6: how many rows it moves -> break
-    0x1ED6A4: (0x0C07B8A0, 0x0C000000 | 0x0606BCF0 >> 2),   # jal 0x1EE280 (the page of 2P QUIT) -> the cave
-    0x157F44: (0x0C079258, 0x0C000000 | 0x0606BCD0 >> 2),   # jal 0x1E4960 (the officer list) -> the cave
-    0x10EA50: (0x0C04419C, 0x0C000000 | 0x0606BCA0 >> 2),   # jal 0x110670 (the armies have been read) -> the cave
-    0x1ED4EC: (0x8F828F40, 0x0000000D),   # lw v0,-0x70C0(gp) (once a frame in the briefing) -> break
-    0x1BAFB0: (0x9083003D, 0x0000000D),   # lbu v1,0x3D(a0) (may a beaten squad come back?) -> break
-    0x1BB1A8: (0xA220003D, 0x0000000D),   # sb zero,0x3D(s1) (it has) -> break
-    0x174060: (0x0C05D33C, 0x0C000000 | 0x0606BCB0 >> 2),   # jal 0x174CF0 (the stage's story: when this, then that) -> the cave
-    0x1F0C7C: (0x8F828F40, 0x0000000D),   # lw v0,-0x70C0(gp) (once a frame in UNIT INFO) -> break
-    0x216624: (0x0000882D, 0x0000000D),   # move s1,zero (the map's figures of the officers are drawn) -> break
-    0x15A90C: (0x90420000, 0x0000000D),   # lbu v0,(v0) (which force a side is, for its name) -> break
-    0x220C80: (0x84244AF4, 0x0000000D),   # lh a0,0x4AF4(at) (the mode, for how a battle is won) -> break
-}
-EMPIRES_CAVES = {
-    0x0606BC80: [0x24030000,   # addiu v1,zero,0
-                 0x0000000D,   # break: v1 = 1 when the stage is already known
-                 0x14600003,   # bnez v1,done
-                 0x00000000,
-                 0x08078388,   # j 0x1E0E20
-                 0x00000000,
-                 0x03E00008,   # done: jr ra
-                 0x00000000],
-    0x0606BCB0: [0x24030000,   # addiu v1,zero,0
-                 0x0000000D,   # break: v1 = 1 when this battle has no story
-                 0x14600003,   # bnez v1,done
-                 0x00000000,
-                 0x0805D33C,   # j 0x174CF0
-                 0x00000000,
-                 0x03E00008,   # done: jr ra
-                 0x00000000],
-    0x0606BCD0: [0x24030000,   # addiu v1,zero,0
-                 0x0000000D,   # break: v1 = 1 when the officer is already known
-                 0x14600003,   # bnez v1,done
-                 0x00000000,
-                 0x08079258,   # j 0x1E4960
-                 0x00000000,
-                 0x03E00008,   # done: jr ra
-                 0x00000000],
-    0x0606BCF0: [0x24030000,   # addiu v1,zero,0
-                 0x0000000D,   # break: v1 = 1 when the row is TACTICS
-                 0x14600003,   # bnez v1,page
-                 0x00000000,
-                 0x0807B8A0,   # j 0x1EE280
-                 0x00000000,
-                 0x27BDFFF0,   # page: addiu sp,sp,-16
-                 0xFFBF0000,   # sd ra,0(sp)
-                 0x0000000D,   # again: break: the page; v0 = what the menu does next, 0: go on
-                 0x14400005,   # bnez v0,done
-                 0x00000000,
-                 0x0C07B48C,   # jal 0x1ED230: a frame of the menu
-                 0x00000000,
-                 0x1000FFFA,   # b again
-                 0x00000000,
-                 0xDFBF0000,   # done: ld ra,0(sp)
-                 0x03E00008,   # jr ra
-                 0x27BD0010],  # addiu sp,sp,16
-    0x0606BCA0: [0x0000000D,   # break: the armies
-                 0x0804419C,   # j 0x110670
-                 0x00000000,
-                 0x00000000],
-}
+# The main menu's pictures are in memory: the runtime makes its words and balls cleaner (dw3_menu_art.cpp).
+MENU_ART_CODE = {0x1D7CE0: (0x0040902D, 0x0000000D)}   # move s2,v0 -> break
 
 # How far from his leader a man may fight. In 0x184210 one who is more than 1300 units away (the
 # squared distance 0x49CE4C80 at 0x18430C) leaves his enemy and walks to him. Nine men stand within
@@ -2050,13 +1977,10 @@ def main():
         for base, words in MENU_CODE.items():
             assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
             patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
-    if not os.environ.get('DW3_NO_EMPIRES'):
-        for address, (was, now) in EMPIRES_CODE.items():
+    if not os.environ.get('DW3_NO_MENU_ART'):
+        for address, (was, now) in MENU_ART_CODE.items():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))
-        for base, words in EMPIRES_CAVES.items():
-            assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
-            patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
     if not os.environ.get('DW3_NO_LEASH'):
         set_now = {q[1]: q[3] for q in patches if q[1] == LEADER_PLACE}
         place = set_now.get(LEADER_PLACE, original_word(LEADER_PLACE))

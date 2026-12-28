@@ -59,7 +59,7 @@ PLAY
 Keyboard:  Enter = Start        Backspace = Select
            Z = Cross   X = Circle   A = Square   S = Triangle
            Q / W = L1 / R1      1 / 2 = L2 / R2
-           Arrow keys = D-pad and left stick     I J K L = left stick
+           Arrow keys = D-pad and left stick
            F10 = settings page   F11 = fullscreen   F9 = disc tray
 Any gamepad that Windows recognises works too.
 

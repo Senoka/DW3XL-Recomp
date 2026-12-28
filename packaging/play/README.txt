@@ -57,7 +57,7 @@ KEYS
 Keyboard:  Enter = Start        Backspace = Select
            Z = Cross   X = Circle   A = Square   S = Triangle
            Q / W = L1 / R1      1 / 2 = L2 / R2
-           Arrow keys = D-pad and left stick     I J K L = left stick
+           Arrow keys = D-pad and left stick
            F10 = settings page   F11 = fullscreen   F9 = disc tray
 Any gamepad that Windows recognises works too, in the window as well.
 
@@ -66,22 +66,7 @@ not needed. If you choose it anyway, it asks you to change discs: press F9 (the 
 tray) at each prompt; both discs are already in, so that is all it takes.
 
 Saves go to a PS2 memory card file: saves\dw3xl.ps2 (the layout PCSX2 uses). Back that
-file up to keep your progress. Empires campaigns are beside it: empires.sav, empires2.sav,
-empires3.sav.
-
-
-EMPIRES (A HUGE WORK IN PROGRESS)
----------------------------------
-Expect bugs, rough edges, missing features and balance that is off. Big parts of it will
-still change, and a later version may not be able to load today's campaigns. The rest of
-the game is finished.
-
-A mode of its own, on the main menu. Choose a kingdom and unite the land: each season your
-officers bring you proposals (recruit, drill, fortify, prepare tactics and more), then you
-invade a neighbour or defend against one, in a real battle with your own officers and as
-many soldiers as they have. In battle press START: UNIT INFO gives your officers orders,
-TACTICS uses what you prepared. A campaign saves itself.
-New Game also asks for the campaign's squad size, 10 to 50.
+file up to keep your progress.
 
 
 SETTINGS (Options in the window, F10 in the game, or settings.ini in this folder)

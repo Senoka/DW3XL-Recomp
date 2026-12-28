@@ -6,7 +6,6 @@
 // effects on the picture need to know (gs/gpu/fx.wgsl): the camera, the light, where the player is.
 // The thread that draws finds it in its place among everything else, when the picture is whole and
 // the HUD is not there yet. With every effect off nothing is added.
-#include "dw3_empires.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/settings.hpp"
@@ -19,8 +18,10 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 
 namespace ps2::effects {
 
@@ -50,6 +51,21 @@ bool own_weather() {
 #endif
 }
 
+// One of the game's own routines, on registers of its own.
+void call_game(const Cpu &c, std::uint32_t routine, std::initializer_list<std::uint32_t> args) {
+    constexpr std::uint32_t kSentinel = 0x0A7FFFE0u;
+    static Cpu w;
+    w = c;
+    w.budget = 0x40000000;
+    std::size_t r = 4;
+    for (const std::uint32_t a : args) set32(w.r[r++], a);
+    set32(w.r[29], (c.r[29].w[0] - 0x200u) & ~15u);
+    set32(w.r[31], kSentinel);
+    w.pc = routine;
+    while (w.pc != kSentinel && !(w.pc & kUnwind)) dispatch(w, 0, 0);
+    if (w.pc & kUnwind) std::fprintf(stderr, "[fx] the routine at %08X did not come back\n", routine);
+}
+
 // WEATHER TYPE: another kind in the place of the battlefield's own, which is kept for when it is wanted again. The
 // game changes its weather during some battles, and by the place on some fields: what it sets then is its own again.
 // Nothing but the look and the sound goes by the kind.
@@ -59,14 +75,14 @@ void force_weather(const Cpu &c, std::uint32_t view) {
     const int want = test ? std::atoi(test) : settings::kWeatherKinds[settings::get().effects[settings::kFxWeatherKind]];
     const std::uint32_t now = ld32(kKind + view * 4);
     if (want < 0) {
-        if (forced[view] != ~0u && now == forced[view]) empires::call_game(c, kSetKind, {view, own[view]});
+        if (forced[view] != ~0u && now == forced[view]) call_game(c, kSetKind, {view, own[view]});
         forced[view] = ~0u;
         return;
     }
     if (now == static_cast<std::uint32_t>(want) && forced[view] == now) return;
     if (now != forced[view]) own[view] = now;
     forced[view] = static_cast<std::uint32_t>(want);
-    if (now != forced[view]) empires::call_game(c, kSetKind, {view, forced[view]});
+    if (now != forced[view]) call_game(c, kSetKind, {view, forced[view]});
 }
 
 bool wanted() {

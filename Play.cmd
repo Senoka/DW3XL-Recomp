@@ -1,6 +1,6 @@
 @echo off
 rem Plays DW3 Xtreme Legends in a window. Keys: Enter=Start, Backspace=Select, Z=Cross, X=Circle, A=Square, S=Triangle,
-rem Q/W=L1/R1, 1/2=L2/R2, arrows=D-pad and left stick, I/J/K/L=left stick, F11=fullscreen. Any SDL gamepad works too.
+rem Q/W=L1/R1, 1/2=L2/R2, arrows=D-pad and left stick, F11=fullscreen. Any SDL gamepad works too.
 rem The ORIGINAL (Dynasty Warriors 3) content loads by itself at start-up when the DW3 disc image is
 rem known (Install.cmd asks for it) or the image is a merged one. F9 = open/close the disc tray, for
 rem when the game asks for it (the main menu's ORIGINAL item: press F9 at each of its two tray prompts).

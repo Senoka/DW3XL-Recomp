@@ -1500,7 +1500,7 @@ private:
 
     void page_controls() {
         back_heading(L"Controls", L"A controller works as soon as it is plugged in.");
-        plate(RectF(kLeft - 14, 98, kLeft + 700, 548), 12, hue(0x061019, 0.74f), hue(kGold, 0.26f));
+        plate(RectF(kLeft - 14, 98, kLeft + 700, 566), 12, hue(0x061019, 0.74f), hue(kGold, 0.26f));
         struct Line {
             std::vector<const wchar_t *> keys;
             const wchar_t *pad, *what;
@@ -1513,6 +1513,8 @@ private:
             {{L"Z"}, L"Cross  /  A", L"Jump, get on a horse, confirm"},
             {{L"Q"}, L"L1  /  LB", L"Guard, camera behind you"},
             {{L"W"}, L"R1  /  RB", L"Bow"},
+            {{L"1"}, L"L2  /  LT", L"Officers' names and health on and off"},
+            {{L"2"}, L"R2  /  RT", L"Whole map or local map"},
             {{L"Enter"}, L"Start", L"Pause"},
             {{L"Backspace"}, L"Select  /  Back", L"Select"},
             {{L"F10"}, L"", L"All settings, in the game"},
@@ -1526,7 +1528,7 @@ private:
             for (const wchar_t *k : l.keys) x = cap(x, y, k);
             text(l.pad, RectF(kLeft + 196, y, kLeft + 370, y + 28), kText, 15, hue(kPale));
             text(l.what, RectF(kLeft + 384, y, kLeft + 690, y + 28), kText, 15.5f, hue(kCream));
-            y += 37.2f;
+            y += 32.6f;
         }
         footer(false);
     }

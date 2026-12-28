@@ -1,5 +1,4 @@
 #include "ps2/settings.hpp"
-#include "ps2/empires.hpp"
 
 #include "ps2/disc.hpp"
 #include "ps2/memory.hpp"
@@ -959,23 +958,21 @@ void apply() {
                 twice = g_values.squad_size == 3;
                 size = twice ? 2u : g_values.squad_size;
             }
-            const std::uint32_t campaign = empires::battle_squad();
-            if (campaign) size = campaign, twice = false;   // Empires: the campaign's own
             std::uint32_t members = size * 10;
             static const char *forced = std::getenv("PS2_DW3_SQUAD_MEMBERS");
             if (forced) members = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(forced)), 10u, 100u);
             // The original's squads have as many as the stage gives them, 9 at the most (0: left alone).
-            const bool own = size == 1 && !campaign && !forced;
+            const bool own = size == 1 && !forced;
             st8(kSquadCountWord, own ? 0 : static_cast<std::uint8_t>(members));
             st8(kSquadCountWord + 1, twice ? 1 : 0);
             // How many people and squads one cell of the map takes (patch_elf.py CELL_CAPS): the game's own figures
-            // for 10 a squad, and more for bigger ones. In Empires only the squads count; from 50 on, and there above 10, everyone is let in.
+            // for 10 a squad, and more for bigger ones. From 50 on everyone is let in.
             const std::uint32_t men = g_battle_members.load() ? g_battle_members.load() : members;
             const bool doubled = g_battle_members.load() ? g_battle_twice.load() : twice;
-            static constexpr std::uint8_t kCaps[5][4] = {{28, 37, 46, 9}, {72, 96, 119, 9}, {144, 192, 238, 9}, {110, 150, 170, 17}, {255, 255, 255, 9}};
-            const std::uint8_t *caps = kCaps[campaign ? 4 : doubled ? 3 : men <= 10 ? 0 : men <= 20 ? 1 : 2];
+            static constexpr std::uint8_t kCaps[4][4] = {{28, 37, 46, 9}, {72, 96, 119, 9}, {144, 192, 238, 9}, {110, 150, 170, 17}};
+            const std::uint8_t *caps = kCaps[doubled ? 3 : men <= 10 ? 0 : men <= 20 ? 1 : 2];
             for (std::uint32_t i = 0; i < 4; ++i) st8(0x7F44u + i, caps[i]);
-            if (!cells) st32(kCellFreeWord, men >= 50 || (campaign && men > 10) ? 1u : 0u);
+            if (!cells) st32(kCellFreeWord, men >= 50 ? 1u : 0u);
         }
     }
     // PS2_DW3_GATHER=<n>: test aid, at the n-th vblank puts every living soldier in rings around the
@@ -1091,7 +1088,6 @@ void apply() {
     std::memcpy(&bits, &soldier, 4);
     st32(kSoldierRangeWord, bits);
     dw3bot::step();
-    empires::step();
     // PS2_DW3_AI_PLAYER=<n>: test aid, hands player 1 to the game's AI by giving its character
     // record the CPU flag the game tests (byte +0x232: 0 = human, nonzero = CPU). Records are the
     // 0x290-byte soldier pool from the pointer at gp-0x7B30 (0x2D0640); +0x238 0x4A = empty.

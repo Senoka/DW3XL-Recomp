@@ -450,6 +450,7 @@ function Main {
     Say ''
     Say 'Installed. Start the game with Play.cmd in this folder.' 'Green'
     Say 'Keys: Enter = Start, Z = Cross, X = Circle, A = Square, S = Triangle, arrows = move,'
+    Say '      Q = L1, W = R1, 1 = L2, 2 = R2, Backspace = Select,'
     Say '      F10 = settings, F11 = fullscreen, F9 = disc tray. A gamepad works too.'
     Say 'README.txt has the rest. Keep this folder where it is: the build is tied to this path.'
 }
