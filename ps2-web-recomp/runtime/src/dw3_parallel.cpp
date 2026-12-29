@@ -118,7 +118,9 @@ struct Pool {
         // 4.1 ms where 6 took 2.9), so the rest work on the slow cores, where there is room.
         set_thread_class(thread < kFastHelpers || !slow_processors() ? ThreadClass::critical : ThreadClass::spare);
         std::uint64_t seen = 0;
-        const int spin_for = spins(20000);
+        // A short look for the next piece of a pass, then asleep: watching from pass to pass (20,000) was a fifth of
+        // all the processor time the game used, for the same speed.
+        const int spin_for = spins(1000);
         for (;;) {
             for (int spin = 0; spin < spin_for && generation.load(std::memory_order_acquire) == seen; ++spin) _mm_pause();
             Batch *b;

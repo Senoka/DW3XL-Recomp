@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <functional>
 #include <condition_variable>
@@ -4415,32 +4416,56 @@ void view_begins(const State &, const std::uint32_t *) {
 
 // Who was where the frame before: the same look of the same mesh, nearest in the world and not far. The table for
 // fx.wgsl's vs_moved: a look's first vertex now, its first then (none: all ones), in the order they were made.
+// The people of the picture before are found by their place on the ground: squares kSquare wide, so that whoever is near
+// enough stands in one of four. (Going through everybody of the same look took half of this thread's time at 800 people.)
 void moved_people(FxJob &f) {
     struct Was {
-        std::uint32_t at;
+        std::uint64_t key;
+        std::uint32_t at, next;
         float x, y, z;
         bool taken;
     };
-    static std::unordered_map<std::uint64_t, std::vector<Was>> before;
-    std::unordered_map<std::uint64_t, std::vector<Was>> now;
-    std::vector<std::uint32_t> table;
-    table.reserve(g_seen.size() * 2);
     constexpr float kFar = 60.0f;  // a frame's way, at most
+    constexpr double kSquare = 128.0;
+    constexpr std::uint32_t kNone = ~0u;
+    static std::vector<Was> before, now;
+    static std::vector<std::uint32_t> heads, table;   // heads: where a square of one look begins in `before`
+    const auto square = [](double v) { return v > -1e9 && v < 1e9 ? static_cast<std::int64_t>(std::floor(v / kSquare)) : std::int64_t{0}; };
+    const auto slot = [](std::uint64_t key, std::int64_t x, std::int64_t z) {
+        std::uint64_t h = key * 0x9E3779B97F4A7C15ull ^ static_cast<std::uint64_t>(x) * 0xC2B2AE3D27D4EB4Full ^ static_cast<std::uint64_t>(z) * 0x165667B19E3779F9ull;
+        h ^= h >> 29, h *= 0xBF58476D1CE4E5B9ull;
+        return static_cast<std::size_t>(h >> 32) & (heads.size() - 1);
+    };
+    const bool look = f.moved_on && !before.empty();
+    if (look) {
+        heads.assign(std::bit_ceil(before.size() * 2), kNone);
+        for (std::uint32_t i = 0; i < before.size(); ++i) {
+            std::uint32_t &head = heads[slot(before[i].key, square(before[i].x), square(before[i].z))];
+            before[i].next = head, head = i;
+        }
+    }
+    now.clear(), table.clear();
+    now.reserve(g_seen.size()), table.reserve(g_seen.size() * 2);
     for (const SeenLook &s : g_seen) {
         float at[3];
         for (int i = 0; i < 3; ++i) at[i] = s.place[0] * f.v[0][i] + s.place[1] * f.v[1][i] + s.place[2] * f.v[2][i] + s.place[3] * f.v[3][i];
         const std::uint64_t key = (static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(s.mesh)) << 8) ^ s.look;
-        std::uint32_t from = ~0u;
-        if (const auto it = before.find(key); f.moved_on && it != before.end()) {
-            Was *best = nullptr;
+        std::uint32_t from = kNone;
+        if (look) {
+            std::uint32_t best = kNone;
             float least = kFar * kFar;
-            for (Was &w : it->second) {
-                const float dx = w.x - at[0], dy = w.y - at[1], dz = w.z - at[2], d = dx * dx + dy * dy + dz * dz;
-                if (!w.taken && d < least) least = d, best = &w;
-            }
-            if (best) best->taken = true, from = best->at;
+            const std::int64_t x0 = square(at[0] - 61.0), x1 = square(at[0] + 61.0), z0 = square(at[2] - 61.0), z1 = square(at[2] + 61.0);
+            for (std::int64_t x = x0; x <= x1; ++x)
+                for (std::int64_t z = z0; z <= z1; ++z)
+                    for (std::uint32_t i = heads[slot(key, x, z)]; i != kNone; i = before[i].next) {
+                        const Was &w = before[i];
+                        if (w.taken || w.key != key) continue;
+                        const float dx = w.x - at[0], dy = w.y - at[1], dz = w.z - at[2], d = dx * dx + dy * dy + dz * dz;
+                        if (d < least || (d == least && best != kNone && i < best)) least = d, best = i;   // (as near: the one made first)
+                    }
+            if (best != kNone) before[best].taken = true, from = before[best].at;
         }
-        now[key].push_back({s.at, at[0], at[1], at[2], false});
+        now.push_back({key, s.at, kNone, at[0], at[1], at[2], false});
         table.push_back(s.at);
         table.push_back(from);
     }
