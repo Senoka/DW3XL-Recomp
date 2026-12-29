@@ -33,10 +33,6 @@ more cores is recommended. Linux and the Steam Deck (through Proton) are unteste
 
 Settings, keys and help with problems are in the download's `README.txt`.
 
-## Empires Mode
-
-Empires Mode is in [DW3XL-Crossover](https://github.com/Senoka/DW3XL-Crossover).
-
 ## For the curious
 
 The setup reads the game's program from the disc, applies the patches, translates it to C++ (`ps2-web-recomp/recomp`), compiles that with the
