@@ -64,14 +64,16 @@ std::uint32_t upscaler();
 bool dlss();
 std::uint32_t fsr_softness();
 
-inline constexpr std::uint32_t kMostSquad = 5;   // squad_size's highest: 50 men a squad
+inline constexpr std::uint32_t kMostSquad = 3;   // squad_size: normal, large, huge
+inline constexpr std::uint32_t kSquadMen[kMostSquad + 1] = {0, 5, 10, 25};   // men a squad (normal: the stage's own number, 5 in nearly all)
+inline constexpr const char *kSquadNames[kMostSquad + 1] = {"", "Normal (5)", "Large (10)", "Huge (25)"};
 
 struct Values {
     std::uint32_t scale = 1;        // internal resolution, 1x-6x the PS2's (5x = 4K class; applies on restart)
     std::uint32_t unit_limit = 22;  // 22 = native; the patched executable has kMaxUnits render slots
     float view_distance = 1.0f;     // 1.0 = native
     float soldier_range = 1.0f;     // 1.0 = native; 0 = match view_distance
-    std::uint32_t squad_size = 1;   // from the next battle: 1 original, 2 = 20 per squad, 3 = that and twice the troop squads, 4 = 40 per squad, 5 = 50 per squad
+    std::uint32_t squad_size = 1;   // from the next battle: 1 normal (as in the original), 2 large, 3 huge (kSquadMen)
     std::uint32_t battle_size = 240; // people on the field at once, both armies (native 128); up to the pool size
     std::uint32_t soldier_spacing = 0;   // 1 = soldiers shuffle apart when they stand inside each other
     std::uint32_t soldier_fighters = 10; // how many soldiers may go for one enemy soldier at once: 5 = original game (and its rule that

@@ -126,7 +126,7 @@ void note_smooth_text(bool on) { g_smooth_text.store(on, std::memory_order_relax
 Values clamped(Values v) {
     v.scale = std::clamp<std::uint32_t>(v.scale, 1u, 6u);
     if (v.unit_limit != 0) v.unit_limit = std::clamp<std::uint32_t>(v.unit_limit, 8u, kMaxUnits);  // 0 = Auto
-    v.squad_size = std::clamp<std::uint32_t>(v.squad_size, 1u, kMostSquad);  // (6 to 10 were 60 to 100 a squad until 2026-12-23)
+    v.squad_size = std::clamp<std::uint32_t>(v.squad_size, 1u, kMostSquad);  // (until 1.9 it went to 5, 50 men a squad)
     v.ee_rate = std::clamp<std::uint32_t>(v.ee_rate, 100u, 600u);
     v.battle_size = std::clamp<std::uint32_t>(v.battle_size, 96u, kMaxBattle);
     v.soldier_spacing = std::min(v.soldier_spacing, 1u);
@@ -226,8 +226,7 @@ bool save() {
         << "# Above 1.3 the squads you can see are on the field that far away as well, with a part of their men until they come nearer, and up\n"
         << "# to a third more people than battle_size are there for it.\n"
         << "soldier_distance=" << g_values.soldier_range << "\n"
-        << "# squad_size: 1 = original squads, 2 = up to 20 per squad, 3 = 20 per squad and twice as many troop squads on the map, 4 = 40 per squad,\n"
-        << "# 5 = 50 per squad (counts from the next battle)\n"
+        << "# squad_size: soldiers in each squad, 1 = normal (5, as in the original), 2 = large (10), 3 = huge (25); counts from the next battle\n"
         << "squad_size=" << g_values.squad_size << "\n"
         << "# ee_rate: emulated CPU speed in percent, 100-600 (100 = PS2: big crowds play in slow motion, as on the console; 200 keeps ~120 people at full speed, 450 for 300;\n"
         << "# 600 = as fast as this computer goes)\n"
@@ -289,13 +288,12 @@ void set(const Values &v) {
     if (!std::getenv("PS2_EE_RATE")) set_ee_rate(ee_rate_for(g_values));  // takes effect at once
 }
 
-// The members a squad got when this battle started
+// The squad_size this battle started with
 // (0 = no battle yet), noted in apply() when the section's battle-start pass sets its flag.
 namespace {
-std::atomic<std::uint32_t> g_battle_members{0};
+std::atomic<std::uint32_t> g_battle_squad{0};
 }
-std::atomic<bool> g_battle_twice{false};
-std::uint32_t battle_squad_size() { return g_battle_twice.load() ? 3 : g_battle_members.load() / 10; }
+std::uint32_t battle_squad_size() { return g_battle_squad.load(); }
 
 std::uint32_t startup_scale() {
     if (!g_loaded) {
@@ -949,28 +947,29 @@ void apply() {
         {
             static std::uint32_t last_flag = 0;
             const std::uint32_t flag = ld32(0x06061000u) == 0x44335332u ? ld32(0x06061004u) : 0u;
-            if (flag && !last_flag) g_battle_members.store(ld8(kSquadCountWord) ? ld8(kSquadCountWord) : 10u), g_battle_twice.store(ld8(kSquadCountWord + 1) != 0);
+            static std::uint32_t battle_men = 0;   // (0: no battle yet)
+            if (flag && !last_flag) {
+                const std::uint32_t men = ld8(kSquadCountWord);
+                battle_men = men ? men : kSquadMen[1];
+                g_battle_squad.store(battle_men <= kSquadMen[1] ? 1u : battle_men <= kSquadMen[2] ? 2u : 3u);
+            }
             last_flag = flag;
             std::uint32_t size = 1;
-            bool twice = false;
             if (g_loaded) {
                 std::lock_guard<std::mutex> lock(g_mutex);
-                twice = g_values.squad_size == 3;
-                size = twice ? 2u : g_values.squad_size;
+                size = g_values.squad_size;
             }
-            std::uint32_t members = size * 10;
+            std::uint32_t members = kSquadMen[size];
             static const char *forced = std::getenv("PS2_DW3_SQUAD_MEMBERS");
-            if (forced) members = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(forced)), 10u, 100u);
-            // The original's squads have as many as the stage gives them, 9 at the most (0: left alone).
+            if (forced) members = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(forced)), 5u, 100u);
+            // Normal squads have as many as the stage gives them: 5, a few 2, 3 or 7 (0: left alone).
             const bool own = size == 1 && !forced;
             st8(kSquadCountWord, own ? 0 : static_cast<std::uint8_t>(members));
-            st8(kSquadCountWord + 1, twice ? 1 : 0);
             // How many people and squads one cell of the map takes (patch_elf.py CELL_CAPS): the game's own figures
-            // for 10 a squad, and more for bigger ones. From 50 on everyone is let in.
-            const std::uint32_t men = g_battle_members.load() ? g_battle_members.load() : members;
-            const bool doubled = g_battle_members.load() ? g_battle_twice.load() : twice;
-            static constexpr std::uint8_t kCaps[4][4] = {{28, 37, 46, 9}, {72, 96, 119, 9}, {144, 192, 238, 9}, {110, 150, 170, 17}};
-            const std::uint8_t *caps = kCaps[doubled ? 3 : men <= 10 ? 0 : men <= 20 ? 1 : 2];
+            // for normal squads, and more for bigger ones (3.6 people for each man of a squad). From 50 on everyone is let in.
+            const std::uint32_t men = battle_men ? battle_men : members;
+            static constexpr std::uint8_t kCaps[4][4] = {{28, 37, 46, 9}, {39, 51, 64, 9}, {90, 120, 149, 9}, {144, 192, 238, 9}};
+            const std::uint8_t *caps = kCaps[men <= 9 ? 0 : men <= 10 ? 1 : men <= 25 ? 2 : 3];
             for (std::uint32_t i = 0; i < 4; ++i) st8(0x7F44u + i, caps[i]);
             if (!cells) st32(kCellFreeWord, men >= 50 ? 1u : 0u);
         }

@@ -77,8 +77,7 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
   scale          internal resolution, 1 to 6 times 640x448 (2 to start; 5 is 4K class)
   unit_limit     people drawn at once (0 = Auto: as many as hold 60 fps; 22 = original)
   view_distance  scenery distance (1 = original)
-  squad_size     1 = original squads, 2 = up to 20 per squad, 3 = 20 per squad and twice
-                 the squads, 4 = up to 40 per squad, 5 = 50 per squad
+  squad_size     soldiers in each squad: 1 = normal (5), 2 = large (10), 3 = huge (25)
                  (bigger squads need a faster PC; counts from the next battle)
   battle_size    people on the field at once, both armies (128 = original)
   ee_rate        emulated CPU speed in percent; raise it when big crowds run slow
@@ -103,8 +102,8 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
 Resolution and widescreen apply after restarting; squad and battle sizes need
 a new battle.
 
-With 50 per squad, fewer squads fit on the field at once (battle_size 1000 holds about
-twenty), so the rest of each army waits on the map until others fall.
+With 25 per squad, fewer squads fit on the field at once (battle_size 1000 holds about
+forty), so the rest of each army waits on the map until others fall.
 
 If the title bar shows under 60 fps in big fights, lower unit_limit or scale, or set
 unit_limit to 0 (Auto).

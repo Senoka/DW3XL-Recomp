@@ -54,7 +54,7 @@ inline std::vector<Row> rows(const setup::Values &defaults) {
         {"Original", with_effects({{"scale", "1"}, {"unit_limit", "22"}, {"view_distance", "1"}, {"soldier_distance", "1"}, {"squad_size", "1"}, {"ee_rate", "100"}, {"battle_size", "128"}, {"soldier_fighters", "5"}, {"widescreen", "0"}, {"fsr", "0"}, {"soldier_models", "0"}, {"fov", "41.5"}, {"battle_sounds", "0"}}, 0)},
         {"Balanced", with_effects(balanced, 0)},
         {"Big battles", with_effects({{"scale", "3"}, {"unit_limit", "0"}, {"view_distance", "3"}, {"soldier_distance", "0"}, {"squad_size", "3"}, {"ee_rate", "600"}, {"battle_size", "600"}, {"soldier_fighters", "10"}, {"widescreen", "1"}, {"fsr", "1"}, {"soldier_models", "2"}, {"fov", "55"}, {"battle_sounds", "1"}}, 2)},
-        {"Everything", with_effects({{"scale", "5"}, {"unit_limit", "1000"}, {"view_distance", "5"}, {"soldier_distance", "0"}, {"squad_size", "5"}, {"ee_rate", "600"}, {"battle_size", "1000"}, {"soldier_fighters", "0"}, {"widescreen", "1"}, {"fsr", "1"}, {"soldier_models", "0"}, {"fov", "55"}, {"battle_sounds", "1"}}, 4)},
+        {"Everything", with_effects({{"scale", "5"}, {"unit_limit", "1000"}, {"view_distance", "5"}, {"soldier_distance", "0"}, {"squad_size", "3"}, {"ee_rate", "600"}, {"battle_size", "1000"}, {"soldier_fighters", "0"}, {"widescreen", "1"}, {"fsr", "1"}, {"soldier_models", "0"}, {"fov", "55"}, {"battle_sounds", "1"}}, 4)},
     }});
     const auto list = [&](const char *key, const char *label, const char *help, std::initializer_list<std::pair<const char *, const char *>> choices) {
         Row row{label, help, {}};
@@ -70,7 +70,7 @@ inline std::vector<Row> rows(const setup::Values &defaults) {
     all.push_back(effects);
     list("view_distance", "View distance", "How far you can see.", {{"1", "Original"}, {"1.5", "1.5x"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {"5", "5x"}});
     list("squad_size", "Squad size", "Soldiers in each squad. Bigger squads need a faster PC.",
-         {{"1", "Original"}, {"2", "Up to 20"}, {"3", "20, and twice the squads"}, {"4", "Up to 40"}, {"5", "50"}});
+         {{"1", "Normal (5)"}, {"2", "Large (10)"}, {"3", "Huge (25)"}});
     list("battle_size", "People in battle", "Everyone on the field at once, both armies together.",
          {{"128", "128, original"}, {"240", "240"}, {"360", "360"}, {"480", "480"}, {"600", "600"}, {"800", "800"}, {"1000", "1000"}});
     list("unit_limit", "People on screen", "Automatic shows as many as your PC can draw at 60 frames a second.",

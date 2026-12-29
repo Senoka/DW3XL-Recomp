@@ -153,7 +153,7 @@
             "unit_limit": "1000",
             "view_distance": "5",
             "soldier_distance": "0",
-            "squad_size": "5",
+            "squad_size": "3",
             "ee_rate": "600",
             "battle_size": "1000",
             "soldier_fighters": "0",
@@ -359,11 +359,9 @@
       "group": "Battles",
       "help": "Soldiers in each squad. Bigger squads need a faster PC.",
       "choices": [
-        {"label": "Original", "set": {"squad_size": "1"}},
-        {"label": "Up to 20", "set": {"squad_size": "2"}},
-        {"label": "20, and Twice the Squads", "set": {"squad_size": "3"}},
-        {"label": "Up to 40", "set": {"squad_size": "4"}},
-        {"label": "50", "set": {"squad_size": "5"}}
+        {"label": "Normal (5)", "set": {"squad_size": "1"}},
+        {"label": "Large (10)", "set": {"squad_size": "2"}},
+        {"label": "Huge (25)", "set": {"squad_size": "3"}}
       ],
       "defaults": {"squad_size": "1"}
     },

@@ -134,8 +134,7 @@ std::string value_text(int row, const ps2::settings::Values &v) {
     else if (row == 1 && v.unit_limit == 0) std::snprintf(buf, sizeof buf, "Auto 60 fps  (now %u)", ps2::settings::current_auto_limit());
     else if (row == 1) std::snprintf(buf, sizeof buf, v.unit_limit == 22 ? "%u  (original)" : "%u", v.unit_limit);
     else if (row == 2) std::snprintf(buf, sizeof buf, v.view_distance == 1.0f ? "%.2fx  (original)" : "%.2fx", static_cast<double>(v.view_distance));
-    else if (row == 4 && v.squad_size >= 5) std::snprintf(buf, sizeof buf, "%u per squad", v.squad_size * 10);
-    else if (row == 4) std::snprintf(buf, sizeof buf, v.squad_size == 1 ? "1x  (original)" : v.squad_size == 2 ? "2x  (20 per squad)" : v.squad_size == 3 ? "Max  (2x, twice the squads)" : "4x  (40 per squad)");
+    else if (row == 4) std::snprintf(buf, sizeof buf, "%s", ps2::settings::kSquadNames[v.squad_size]);
     else if (row == 5) std::snprintf(buf, sizeof buf, v.ee_rate == 100 ? "100%%  (PS2: big fights slow down)" : "%u%%", v.ee_rate);
     else if (row == 6) std::snprintf(buf, sizeof buf, v.battle_size == 128 ? "%u  (original)" : "%u", v.battle_size);
     else if (row == 7) std::snprintf(buf, sizeof buf, v.fov < 41.6f ? "%.1f  (original)" : "%.0f", static_cast<double>(v.fov));

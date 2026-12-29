@@ -459,8 +459,6 @@ std::string say(const char *format, auto... values) {
     return text;
 }
 
-int men_per_squad(std::uint32_t squad_size) { return squad_size == 3 ? 20 : static_cast<int>(squad_size) * 10; }
-
 Step step_at(int i, const Values &v) {
     if (!g_second) return step_of(kOrder[i], v);
     if (i == 0) return {settings::nearest_preset(v.effects), static_cast<int>(settings::kPresets.size())};
@@ -481,7 +479,7 @@ std::string value_of(Row row, const Values &v) {
     case kTroops: return v.soldier_range <= 0.0f ? "As view" : say("%gx", static_cast<double>(v.soldier_range));
     case kSoldiersShown: return v.unit_limit ? say("%u", v.unit_limit) : "Auto";
     case kBattle: return say("%u", v.battle_size);
-    case kSquad: return v.squad_size == 1 ? "Original" : v.squad_size == 3 ? "20 x 2" : say("%d", men_per_squad(v.squad_size));
+    case kSquad: return settings::kSquadNames[v.squad_size];
     case kResolution: return picture_size(v, v.scale);
     case kCpu: return say("%u%%", v.ee_rate);
     case kModels: return v.soldier_models == 0 ? "Normal" : v.soldier_models == 2 ? "Mixed" : "Light";
@@ -515,7 +513,7 @@ About about(Row row, const Values &v) {
     case kBattle:
         return {v.battle_size == 128 ? "Soldiers on the field at once.\n128, as in the original game." : say("Soldiers on the field at once.\n%u, originally 128.", v.battle_size), "From the next battle."};
     case kSquad: {
-        About a{v.squad_size == 1 ? "Soldiers in each squad.\nAs in the original game." : v.squad_size == 3 ? "Soldiers in each squad.\n20, and twice the squads." : say("Soldiers in each squad.\n%d.", men_per_squad(v.squad_size)), ""};
+        About a{v.squad_size == 1 ? "Soldiers in each squad.\nAs in the original game." : say("Soldiers in each squad.\n%u, originally 5.", settings::kSquadMen[v.squad_size]), ""};
         a.note = battle && v.squad_size != battle ? "From the next battle." : "";
         return a;
     }

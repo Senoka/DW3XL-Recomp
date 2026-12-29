@@ -69,7 +69,7 @@ PRESETS = {
     'Original': (('1', '22', '1', '1', '1', '100', '128', '5', '0', '0', '0', '41.5', '0'), 0),
     'Balanced': (tuple(start[k] for k in KEYS), 0),
     'Big Battles': (('3', '0', '3', '0', '3', '600', '600', '10', '1', '1', '2', '55', '1'), 2),
-    'Everything': (('5', '1000', '5', '0', '5', '600', '1000', '0', '1', '1', '0', '55', '1'), 4),
+    'Everything': (('5', '1000', '5', '0', '3', '600', '1000', '0', '1', '1', '0', '55', '1'), 4),
 }
 
 # The launcher shows the first choice that fits: this one sets nothing, so it fits when no other does.
@@ -90,7 +90,7 @@ settings = [
     setting('soldier_distance', 'Soldier Distance', 'Picture', 'How far away soldiers appear.', named(steps('kSoldiers'), {'1': 'Original', '0': 'Same as the View'}, '%sx'), advanced=True),
     setting('fsr', 'FSR Upscaling', 'Picture', 'A clearer picture when the resolution is lower than your screen. Works on any card.', [('Off', '0'), ('On', '1')], advanced=True),
     setting('squad_size', 'Squad Size', 'Battles', 'Soldiers in each squad. Bigger squads need a faster PC.',
-            [('Original', '1'), ('Up to 20', '2'), ('20, and Twice the Squads', '3'), ('Up to 40', '4'), ('50', '5')]),
+            [('Normal (5)', '1'), ('Large (10)', '2'), ('Huge (25)', '3')]),
     setting('battle_size', 'People in Battle', 'Battles', 'Everyone on the field at once, both armies together. A change counts from the next battle.', named(steps('kBattleSizes'), {'128': 'Original (128)'})),
     setting('unit_limit', 'People on Screen', 'Battles', 'Automatic shows as many as your PC can draw at 60 frames a second.',
             [('Automatic', '0')] + named([v for v in steps('kUnits') if v != '0'], {'22': 'Original (22)'})),
