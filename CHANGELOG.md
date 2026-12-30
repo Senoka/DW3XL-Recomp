@@ -2,6 +2,12 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.13.1 (2026-12-30)
+
+- **The launcher looks like the game.** Its title screen, buttons, frames, officers and letters are the game's own, read from your disc when it opens. None of them are in the download. Until it knows your disc it is a plain window.
+- The desktop shortcut has a button and an icon of its own.
+- The game itself is the same as in 1.13.
+
 ## 1.13 (2026-12-30)
 
 New settings in Options, GRAPHICS, which has three pages now (L1 and R1), and on the F10 page. Until you change them the game plays as the original.

@@ -179,7 +179,7 @@ CREDITS AND LEGAL
   Warriors Discord and the authors credited in it, with further options added.
 - SDL2 (zlib licence), wgpu-native (MIT or Apache 2.0). FSR 1 is AMD FidelityFX Super
   Resolution 1.0.
-- The window's picture is painted by launcher\art\paint.py; nothing in it is from the game.
+- The setup window takes its pictures and letters from your own disc. None of them are in the download.
 
 Dynasty Warriors is a trademark of KOEI TECMO GAMES; PlayStation is a trademark of Sony
 Interactive Entertainment. This project is not affiliated with or endorsed by either.

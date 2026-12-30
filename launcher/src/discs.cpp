@@ -117,6 +117,12 @@ std::string serial(ps2::Image &image, const std::map<std::string, Entry> &files)
 
 }
 
+std::map<std::string, Place> files(ps2::Image &image) {
+    std::map<std::string, Place> all;
+    for (const auto &[name, entry] : listed(image, root_of(image), false)) all[name] = {static_cast<std::uint64_t>(entry.sector) * kSector, entry.size};
+    return all;
+}
+
 std::string sha256(const std::vector<std::uint8_t> &data) {
     std::uint8_t digest[32] = {};
     BCRYPT_ALG_HANDLE algorithm = nullptr;

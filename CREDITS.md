@@ -16,6 +16,6 @@ In the download, each under its own licence: [SDL2](https://www.libsdl.org), [wg
 functions added, `dlss/native-access.rs`), Microsoft's [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) and
 parts of [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) with [LLVM](https://llvm.org) and [mingw-w64](https://www.mingw-w64.org).
 
-The window's picture and emblem are painted by `launcher/art/paint.py`; nothing in them comes from the game.
+The setup window takes its pictures and letters from the player's own disc. None of them are in this repository or the download.
 
 Dynasty Warriors 3 and Xtreme Legends were made by Omega Force and published by Koei.

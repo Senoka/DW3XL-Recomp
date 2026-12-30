@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+namespace ps2 {
+class Image;
+}
+
 // The player's disc images: what is in a file, and where on this PC they might be.
 namespace discs {
 
@@ -31,6 +35,13 @@ struct Disc {
 // Reads the image's list of files and, for Xtreme Legends, its program. `wanted`: the SHA-256 the
 // program must have (from the package's patches).
 Disc read(const fs::path &image, const std::string &wanted);
+
+// The files in the disc's first folder: where they lie in the image, in bytes.
+struct Place {
+    std::uint64_t at;
+    std::size_t size;
+};
+std::map<std::string, Place> files(ps2::Image &image);
 
 std::string sha256(const std::vector<std::uint8_t> &data);
 

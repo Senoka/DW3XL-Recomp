@@ -1,7 +1,7 @@
 #include "window.hpp"
+#include "art.hpp"
 #include "install.hpp"
 #include "options.hpp"
-#include "resource.h"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -19,10 +19,10 @@
 #include <atomic>
 #include <cmath>
 #include <cwctype>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <random>
 #include <thread>
 
 namespace window {
@@ -43,7 +43,7 @@ constexpr UINT kChecked = WM_APP + 1, kEnded = WM_APP + 2, kStarted = WM_APP + 3
 const wchar_t *const kClass = L"DW3XLSetupWindow", *const kTitle = L"Dynasty Warriors 3 Xtreme Legends";
 
 Color hue(unsigned rgb, float a = 1.0f) { return ColorF(rgb, a); }
-constexpr unsigned kInk = 0x07131C, kCream = 0xFCF1D6, kPale = 0xBFD0D0, kDim = 0x8BA3A8, kGold = 0xE3B565, kGood = 0x7FDDB8, kBad = 0xFF9A83;
+constexpr unsigned kCream = 0xF4F2EC, kPale = 0xC9C2B8, kDim = 0x968E84, kGold = 0xF0CC3A, kBad = 0xFF8A66;
 
 enum class Page { Home, Discs, Options, Controls, Stopped };
 enum Id { kNothing, kPlay, kDiscs, kOptions, kControls, kSaves, kShortcut, kBack, kChooseXl, kChooseDw3, kRemoveDw3, kOpenLog, kCopy, kMinimize, kClose, kInstall, kFolder, kBuild, kRow = 100, kLess = 200, kMore = 300 };
@@ -59,10 +59,6 @@ struct Slot {
     fs::path path;
     std::string note;
     bool by_itself = false;  // found by the search, not chosen
-};
-
-struct Ember {
-    float x, y, vx, vy, age, life, size;
 };
 
 bool inside(const Rect &r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
@@ -85,7 +81,6 @@ public:
         broken_ = setup::package_problem(places_);
         wanted_ = setup::wanted_program(places_);
         made_ = broken_.empty() && setup::ready(places_);
-        read_torches();
         std::error_code error;
         install_ = !fs::exists(places_.game, error) && install::has_package();
         if (install_) folder_ = install::usual_folder();
@@ -108,9 +103,8 @@ public:
         c.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT { return g_window ? g_window->message(h, m, w, l) : DefWindowProcW(h, m, w, l); };
         c.hInstance = GetModuleHandleW(nullptr);
         c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        c.hIcon = LoadIconW(c.hInstance, MAKEINTRESOURCEW(IDI_SEAL));
         c.lpszClassName = kClass;
-        c.hbrBackground = CreateSolidBrush(RGB(7, 19, 28));
+        c.hbrBackground = CreateSolidBrush(RGB(18, 10, 6));
         RegisterClassExW(&c);
         g_window = this;
 
@@ -152,14 +146,14 @@ public:
             }
             const bool seen = IsWindowVisible(hwnd_) && !IsIconic(hwnd_);
             if (seen) pad();
-            // Everything moves while the window is in front; behind others it only draws what changed.
-            if (seen && (dirty_ || busy() || (moving_ && (GetForegroundWindow() == hwnd_ || behind)))) paint();
+            if (first_look_.valid() && first_look_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) dress(first_look_.get());
+            if (seen && (dirty_ || busy())) paint();
             else MsgWaitForMultipleObjects(0, nullptr, FALSE, seen ? 60 : 250, QS_ALLINPUT);
         }
     }
 
     int picture(const std::wstring &name, const fs::path &file, float scale) {
-        const UINT w = static_cast<UINT>(kW * scale), h = static_cast<UINT>(kH * scale);
+        const UINT h = static_cast<UINT>(kH * scale), w = GetEnvironmentVariableW(L"DW3XL_PICTURE_WIDE", nullptr, 0) ? h * 16 / 9 : static_cast<UINT>(kW * scale);  // (tests: a whole screen)
         ComPtr<IWICBitmap> bitmap;
         if (!wic_ || FAILED(wic_->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap))) return 1;
         ComPtr<ID2D1RenderTarget> target;
@@ -182,7 +176,9 @@ public:
         if (name == L"building") page_ = Page::Discs, slots_[0] = good, slots_[1] = second, building_ = true, build_part_ = 0.42f, build_text_ = "Building the game, about 3 minutes left";
         if (name == L"install" || name == L"installing") install_ = true, folder_ = L"C:\\Users\\You\\AppData\\Local\\Programs\\Dynasty Warriors 3 Xtreme Legends", installing_ = name == L"installing", part_ = 0.6f;
         old_page_ = page_;
-        for (int i = 0; i < 240; ++i) step(1.0f / 60);  // (the sparks are under way)
+        if (!install_ && name != L"empty" && !choices_.game.empty()) dress(art::load(choices_.game));
+        if (name == L"icon") return icon_file().empty() ? 1 : 0;
+        step(0.016f);
         if (!make(target.Get())) return 1;
         target->BeginDraw();
         draw(target.Get());
@@ -235,6 +231,7 @@ private:
     struct Result {
         Job job;
         discs::Disc disc;
+        std::shared_ptr<const art::Art> look;
     };
     std::mutex mutex_;
     std::vector<Job> jobs_;
@@ -250,30 +247,38 @@ private:
     std::vector<Item> items_;
     std::map<int, float> glow_;         // how lit each item is
     int hot_ = 0, down_ = 0, focus_ = 0;
-    float mouse_x_ = kW / 2, mouse_y_ = kH / 2, look_x_ = 0, look_y_ = 0;
+    float mouse_x_ = kW / 2, mouse_y_ = kH / 2;
     double time_ = 0;
-    ULONGLONG last_ = 0, drawn_ = 0;
-    std::vector<Ember> embers_;
-    struct Torch {
-        float x, y, size;
-    };
-    std::vector<Torch> torches_;
-    std::mt19937 random_{7};
+    ULONGLONG last_ = 0;
+    std::shared_ptr<const art::Art> art_;  // the game's own look: from the first good disc on
+    std::atomic<bool> dressed_{false};
+    std::future<std::shared_ptr<const art::Art>> first_look_;
 
     // --- drawing ----------------------------------------------------------------------------------
     ComPtr<ID2D1Factory> factory_;
     ComPtr<IDWriteFactory> write_;
     ComPtr<IWICImagingFactory> wic_;
     ComPtr<ID2D1HwndRenderTarget> screen_;
-    ID2D1RenderTarget *t_ = nullptr;
+    ID2D1RenderTarget *t_ = nullptr, *target_ = nullptr;
+    float ox_ = 0, oy_ = 0;             // where the page begins in the window
     ComPtr<ID2D1SolidColorBrush> brush_;
-    ComPtr<ID2D1Bitmap> sky_, hills_, army_, mist_, seal_, flare_;
     std::map<std::pair<int, int>, ComPtr<IDWriteTextFormat>> formats_;
-    ComPtr<ID2D1StrokeStyle> dashes_, round_;
     ComPtr<IDWriteRenderingParams> smooth_;
     float alpha_ = 1;                   // of what is drawn now (pages fade into each other)
 
     enum Font { kTitleFont, kText, kStrong, kSmall, kMono };
+    // A picture of the game in the size it is drawn in.
+    struct Piece {
+        ComPtr<ID2D1Bitmap> bitmap;
+        float w = 0, h = 0;  // in the page's units, as it was made
+    };
+    // One of the game's fonts in one size: every letter brought to its size on the screen.
+    struct Sheet {
+        ComPtr<ID2D1Bitmap> bitmap;
+        std::map<wchar_t, D2D1_RECT_F> at;
+    };
+    Piece title_, wall_, guard_, sage_, pad_, discs_, plate_, lit_, panel_, choice_, back_, bar_;
+    std::map<std::pair<const art::Font *, int>, Sheet> sheets_;
 
     // --- files dragged over the window --------------------------------------------------------------
     struct FileDrop : IDropTarget {
@@ -373,6 +378,11 @@ private:
         if (values_.empty()) values_ = setup::load_values(places_.game / L"settings.default.ini");
         if (!start_.problem.empty()) stop(start_.problem);
         std::error_code error;
+        // The look of the known disc, before the window is seen; a drive that has to wake up first is not waited for.
+        if (!choices_.game.empty() && fs::exists(choices_.game, error)) {
+            first_look_ = std::async(std::launch::async, [path = choices_.game] { return art::load(path); });
+            if (first_look_.wait_for(std::chrono::milliseconds(1500)) == std::future_status::ready) dress(first_look_.get());
+        }
         bool known = false;
         for (const auto &[path, slot] : {std::pair{choices_.game, 0}, std::pair{choices_.original, 1}}) {
             if (path.empty()) continue;
@@ -425,7 +435,8 @@ private:
                     jobs_.erase(jobs_.begin());
                 }
                 const ULONGLONG from = GetTickCount64();
-                Result r{job, discs::read(job.path, wanted_)};
+                Result r{job, discs::read(job.path, wanted_), nullptr};
+                if (!dressed_ && (r.disc.kind == discs::Kind::Xl || r.disc.kind == discs::Kind::Both)) r.look = art::load(job.path);
                 // (long enough to be seen when the player chose it)
                 if (const ULONGLONG took = GetTickCount64() - from; !job.by_itself && took < 350) Sleep(static_cast<DWORD>(350 - took));
                 {
@@ -452,6 +463,7 @@ private:
                     if (i != keep && slots_[i].state == State::Checking && slots_[i].path == job.path) slots_[i] = {};
             };
             using discs::Kind;
+            dress(r.look);
             if (!r.disc.program.empty() && source_.program.empty()) source_ = r.disc;  // (the same bytes on every good disc)
             if (r.disc.kind == Kind::Xl || r.disc.kind == Kind::Both) {
                 const bool have = slots_[0].state == State::Good;
@@ -660,6 +672,7 @@ private:
             link->SetPath(program.c_str());
             link->SetWorkingDirectory(program.parent_path().c_str());
             link->SetDescription(kTitle);
+            if (const fs::path icon = icon_file(); !icon.empty()) link->SetIconLocation(icon.c_str(), 0);
             if (SUCCEEDED(link.As(&file))) made = SUCCEEDED(file->Save((fs::path(folder) / (std::wstring(kTitle) + L".lnk")).c_str(), TRUE));
         }
         CoTaskMemFree(folder);
@@ -705,28 +718,21 @@ private:
         CoTaskMemFree(text);
     }
     void page_install() {
-        heading(56, L"Everything it needs is in this one file. Nothing else to download.");
+        text(L"Dynasty Warriors 3 Xtreme Legends", RectF(kLeft, 150, kW - kLeft, 210), kTitleFont, 40, hue(kCream));
         std::error_code error;
         const bool update = fs::exists(folder_ / L"game" / L"program_id.txt", error);
-        const float x = kLeft + 262;
         if (installing_) {
-            const Rect bar = RectF(kLeft, 322, kLeft + 460, 336);
             text(L"Installing", RectF(kLeft, 286, kLeft + 300, 314), kText, 16, hue(kCream));
-            plate(bar, 7, hue(0x061019, 0.85f), hue(kGold, 0.4f));
-            plate(RectF(bar.left + 3, bar.top + 3, bar.left + 11 + (bar.right - bar.left - 14) * part_, bar.bottom - 3), 4, hue(kGold), hue(0, 0));
+            gauge(RectF(kLeft, 322, kLeft + 460, 338), part_);
         } else {
-            main_button(kInstall, RectF(kLeft, 298, kLeft + 236, 364), update ? L"Update" : L"Install", true);
-            if (!notice_.empty()) {
-                plate(RectF(x - 12, 294, x + 440, 370), 10, hue(0x061019, 0.80f), hue(0xDF6048, 0.55f));
-                text(notice_, RectF(x, 302, x + 428, 368), kText, 14.5f, hue(kBad), kLeftSide, 3);
-            } else {
-                text(update ? L"Your saves and settings stay." : L"Needs about 1 GB, and no administrator rights.", RectF(x, 303, x + 440, 329), kText, 15.5f, hue(kCream));
-                text(L"You play from your own discs: it looks for them next.", RectF(x, 331, x + 440, 357), kText, 15, hue(kPale));
-            }
+            const float x = kLeft + 262;
+            button(kInstall, RectF(kLeft, 298, kLeft + 236, 364), update ? L"Update" : L"Install", true, 24);
+            if (!notice_.empty()) text(notice_, RectF(x, 302, x + 428, 368), kText, 14.5f, hue(kBad), kLeftSide, 3);
+            else text(update ? L"Your saves and settings stay." : L"Needs about 1 GB, and no administrator rights.", RectF(x, 317, x + 440, 345), kText, 15.5f, hue(kCream));
             const float w = text(L"Goes into " + folder_.wstring(), RectF(kLeft + 1, 384, kLeft + 640, 408), kSmall, 13.5f, hue(kPale));
             link(kFolder, kLeft + w + 16, 382, L"Change", 14);
         }
-        footer(false);
+        footer();
     }
 
     // --- mouse, keys, controller --------------------------------------------------------------------
@@ -762,6 +768,10 @@ private:
         for (const Item &i : items_)
             if (i.id == focus_) from = &i;
         if (page_ == Page::Options && dx && focus_ >= kRow && focus_ < kRow + 100) return change(focus_ - kRow, dx);
+        if (!from && page_ == Page::Options) {
+            focus_ = kRow;
+            return;
+        }
         if (!from) {
             for (const Item &i : items_)
                 if (i.id != kMinimize && i.id != kClose && !(i.id >= kLess)) {
@@ -983,24 +993,6 @@ private:
     }
 
     // --- movement --------------------------------------------------------------------------------
-    static std::pair<const void *, DWORD> resource(int id) {
-        const HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
-        return r ? std::pair{LockResource(LoadResource(nullptr, r)), SizeofResource(nullptr, r)} : std::pair<const void *, DWORD>{nullptr, 0};
-    }
-    void read_torches() {
-        const auto [data, size] = resource(IDR_TORCHES);
-        std::string text(static_cast<const char *>(data), size);
-        float v[3];
-        int n = 0;
-        for (const char *p = text.c_str(); *p;) {
-            char *end = nullptr;
-            v[n] = std::strtof(p, &end);
-            if (end == p) break;
-            p = end;
-            if (++n == 3) torches_.push_back({v[0], v[1], v[2]}), n = 0;
-        }
-    }
-
     bool busy() const {
         if (turn_ < 1 || slots_[0].state == State::Checking || slots_[1].state == State::Checking || searching_ || playing_ || installing_ || building_) return true;
         for (const auto &[id, g] : glow_)
@@ -1013,77 +1005,113 @@ private:
         time_ += dt;
         turn_ = std::min(1.0f, turn_ + dt / 0.22f);
         glow_[lit()];
-        for (auto &[id, g] : glow_) g += ((id && id == lit() ? 1.0f : 0.0f) - g) * std::min(1.0f, dt * 14);
-        if (!moving_) return;
-        look_x_ += ((mouse_x_ / kW - 0.5f) - look_x_) * std::min(1.0f, dt * 3);
-        look_y_ += ((mouse_y_ / kH - 0.5f) - look_y_) * std::min(1.0f, dt * 3);
-        std::uniform_real_distribution<float> u(0, 1);
-        if (embers_.size() < 90 && u(random_) < dt * 34 && !torches_.empty()) {
-            const Torch &t = torches_[static_cast<std::size_t>(u(random_) * static_cast<float>(torches_.size())) % torches_.size()];
-            embers_.push_back({t.x, t.y, (u(random_) - 0.35f) * 14, -(16 + u(random_) * 30) * (0.5f + t.size), 0, 1.6f + u(random_) * 3.2f, 0.55f + u(random_) * 0.9f * t.size});
+        for (auto &[id, g] : glow_) {
+            const float to = id && id == lit() ? 1.0f : 0.0f;
+            g += (to - g) * std::min(1.0f, dt * 14);
+            if (std::abs(to - g) < 0.002f) g = to;
         }
-        for (Ember &e : embers_) {
-            e.age += dt;
-            e.vx += std::sin(static_cast<float>(time_) * 1.7f + e.y * 0.05f) * 16 * dt;
-            e.x += e.vx * dt;
-            e.y += e.vy * dt;
-        }
-        std::erase_if(embers_, [](const Ember &e) { return e.age > e.life; });
+    }
+
+    // --- the game's look ---------------------------------------------------------------------------
+    void dress(std::shared_ptr<const art::Art> look) {
+        if (!look || art_) return;
+        art_ = std::move(look);
+        dressed_ = true;
+        screen_.Reset();
+        dirty_ = true;
+        if (hwnd_)
+            for (const auto &[which, size] : {std::pair{ICON_BIG, SM_CXICON}, std::pair{ICON_SMALL, SM_CXSMICON}})
+                if (const HICON icon = icon_of(art_->emblem, GetSystemMetricsForDpi(size, GetDpiForWindow(hwnd_)))) SendMessageW(hwnd_, WM_SETICON, which, reinterpret_cast<LPARAM>(icon));
+    }
+    // A picture in another size, with a good filter. (Pbgra, as the window wants it)
+    ComPtr<IWICBitmapSource> sized(const art::Picture &p, UINT w, UINT h) {
+        ComPtr<IWICBitmap> bitmap;
+        ComPtr<IWICFormatConverter> plain;
+        ComPtr<IWICBitmapScaler> scaler;
+        if (FAILED(wic_->CreateBitmapFromMemory(static_cast<UINT>(p.w), static_cast<UINT>(p.h), GUID_WICPixelFormat32bppRGBA, static_cast<UINT>(p.w) * 4, static_cast<UINT>(p.dots.size()), const_cast<BYTE *>(p.dots.data()), &bitmap))
+            || FAILED(wic_->CreateFormatConverter(&plain)) || FAILED(plain->Initialize(bitmap.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))
+            || FAILED(wic_->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(plain.Get(), std::max(w, 1u), std::max(h, 1u), WICBitmapInterpolationModeHighQualityCubic))) return nullptr;
+        return scaler;
+    }
+    HICON icon_of(const art::Picture &p, int size) {
+        const auto from = sized(p, static_cast<UINT>(size), static_cast<UINT>(size));
+        std::vector<BYTE> dots(static_cast<std::size_t>(size) * size * 4), mask(static_cast<std::size_t>((size + 15) / 16 * 2) * size);
+        if (!from || FAILED(from->CopyPixels(nullptr, static_cast<UINT>(size) * 4, static_cast<UINT>(dots.size()), dots.data()))) return nullptr;
+        ICONINFO info{TRUE, 0, 0, CreateBitmap(size, size, 1, 1, mask.data()), CreateBitmap(size, size, 1, 32, dots.data())};
+        const HICON icon = CreateIconIndirect(&info);
+        DeleteObject(info.hbmMask);
+        DeleteObject(info.hbmColor);
+        return icon;
+    }
+    // The same as a file, for the shortcut: one PNG with the few bytes of an .ico before it.
+    fs::path icon_file() {
+        if (!art_) return {};
+        constexpr UINT size = 256;
+        const fs::path file = places_.choices.parent_path() / L"icon.ico";
+        const auto from = sized(art_->emblem, size, size);
+        ComPtr<IStream> stream;
+        ComPtr<IWICBitmapEncoder> encoder;
+        ComPtr<IWICBitmapFrameEncode> frame;
+        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+        ComPtr<IWICFormatConverter> plain;
+        if (!from || FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || FAILED(wic_->CreateFormatConverter(&plain)) || FAILED(plain->Initialize(from.Get(), format, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))
+            || FAILED(wic_->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) || FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) || FAILED(encoder->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr))
+            || FAILED(frame->SetSize(size, size)) || FAILED(frame->SetPixelFormat(&format)) || FAILED(frame->WriteSource(plain.Get(), nullptr)) || FAILED(frame->Commit()) || FAILED(encoder->Commit())) return {};
+        STATSTG about{};
+        HGLOBAL memory = nullptr;
+        if (FAILED(stream->Stat(&about, STATFLAG_NONAME)) || FAILED(GetHGlobalFromStream(stream.Get(), &memory))) return {};
+        const auto bytes = static_cast<std::uint32_t>(about.cbSize.QuadPart);
+        const std::uint8_t head[22] = {0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0, static_cast<std::uint8_t>(bytes), static_cast<std::uint8_t>(bytes >> 8), static_cast<std::uint8_t>(bytes >> 16), static_cast<std::uint8_t>(bytes >> 24), 22, 0, 0, 0};
+        std::FILE *f = _wfopen(file.c_str(), L"wb");
+        if (!f) return {};
+        const bool good = std::fwrite(head, 1, sizeof head, f) == sizeof head && std::fwrite(GlobalLock(memory), 1, bytes, f) == bytes;
+        GlobalUnlock(memory);
+        return std::fclose(f) == 0 && good ? file : fs::path{};
     }
 
     // --- drawing: the tools ------------------------------------------------------------------------
-    ComPtr<ID2D1Bitmap> load(ID2D1RenderTarget *target, int id, float w, float h) {
-        const auto [data, size] = resource(id);
-        ComPtr<IWICStream> stream;
-        ComPtr<IWICBitmapDecoder> decoder;
-        ComPtr<IWICBitmapFrameDecode> frame;
-        ComPtr<IWICFormatConverter> converter;
-        ComPtr<IWICBitmapScaler> scaler;
-        ComPtr<ID2D1Bitmap> bitmap;
-        if (!data || !wic_ || FAILED(wic_->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(static_cast<BYTE *>(const_cast<void *>(data)), size))
-            || FAILED(wic_->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder)) || FAILED(decoder->GetFrame(0, &frame)) || FAILED(wic_->CreateFormatConverter(&converter))
-            || FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
-            return nullptr;
-        UINT fw = 0, fh = 0;
-        frame->GetSize(&fw, &fh);
-        // Brought to its size on the screen once, with a good filter.
-        const UINT tw = std::min(fw, static_cast<UINT>(std::ceil(w))), th = std::min(fh, static_cast<UINT>(std::ceil(h)));
-        if ((tw < fw || th < fh) && SUCCEEDED(wic_->CreateBitmapScaler(&scaler)) && SUCCEEDED(scaler->Initialize(converter.Get(), tw, th, WICBitmapInterpolationModeFant))) target->CreateBitmapFromWicBitmap(scaler.Get(), nullptr, &bitmap);
-        else target->CreateBitmapFromWicBitmap(converter.Get(), nullptr, &bitmap);
-        return bitmap;
+    // `k`: units of the page for one dot of the game's.
+    Piece piece(const art::Picture &p, float k) {
+        Piece out{nullptr, static_cast<float>(p.w) * k, static_cast<float>(p.h) * k};
+        const float s = scale();
+        if (const auto from = sized(p, static_cast<UINT>(std::lround(out.w * s)), static_cast<UINT>(std::lround(out.h * s)))) target_->CreateBitmapFromWicBitmap(from.Get(), nullptr, &out.bitmap);
+        return out;
     }
 
     // Everything that belongs to one render target.
     bool make(ID2D1RenderTarget *target) {
+        target_ = target;
+        brush_.Reset();
+        sheets_.clear();
         target->CreateSolidColorBrush(ColorF(0), &brush_);
-        const float s = std::max(width_ / kW, height_ / kH) * 1.02f;
-        sky_ = load(target, IDR_SKY, kW * s, kH * s);
-        hills_ = load(target, IDR_HILLS, kW * s, kH * s);
-        army_ = load(target, IDR_ARMY, kW * s, kH * s);
-        mist_ = load(target, IDR_MIST, kW * s, 190 * s);
-        seal_ = load(target, IDR_SEAL, 60 * scale(), 60 * scale());
-        // Light that only adds (its alpha is 0): torches and sparks.
-        constexpr int n = 64;
-        std::vector<std::uint32_t> px(n * n);
-        for (int y = 0; y < n; ++y)
-            for (int x = 0; x < n; ++x) {
-                const float d = std::hypot(static_cast<float>(x) - 31.5f, static_cast<float>(y) - 31.5f) / 31.5f;
-                const float v = d >= 1 ? 0 : std::pow(1 - d, 2.4f);
-                const auto c = [&](float k) { return static_cast<std::uint32_t>(std::clamp(v * k, 0.0f, 1.0f) * 255); };
-                px[y * n + x] = c(1.0f) << 16 | c(0.60f) << 8 | c(0.22f);
-            }
-        target->CreateBitmap(D2D1::SizeU(n, n), px.data(), n * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &flare_);
-        if (!round_) {
-            factory_->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &round_);
-            const float dash[] = {2.4f, 2.6f};
-            factory_->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10, D2D1_DASH_STYLE_CUSTOM), dash, 2, &dashes_);
+        if (!art_) return brush_ != nullptr;
+        const float cover = std::max(width_ / 640, height_ / 448) / scale();
+        title_ = piece(art_->title, width_ / 640 / scale());
+        wall_ = piece(art_->wall, cover);
+        guard_ = piece(art_->guard, 1.75f);
+        sage_ = piece(art_->sage, 1.75f);
+        pad_ = piece(art_->pad, 1.7f);
+        discs_ = piece(art_->discs.cut(16, 72, 224, 192), 0.44f);
+        plate_ = piece(art_->plate, 54.0f / 85);
+        panel_ = piece(art_->panel, 0.75f);
+        choice_ = piece(art_->choice, 1.05f);
+        back_ = piece(art_->back, 1.5f);
+        bar_ = piece(art_->bar, 2.2f);
+        // The light only adds to what is under it (its alpha is 0).
+        art::Picture light = art_->lit;
+        for (std::size_t i = 0; i < light.dots.size(); i += 4) {
+            std::uint8_t *d = &light.dots[i];
+            const auto more = [](int v) { return static_cast<std::uint8_t>(std::min(v * 2, 255)); };
+            const std::uint8_t r = more(d[0]), b = more(d[2]);
+            d[0] = b, d[1] = more(d[1]), d[2] = r, d[3] = 0;
         }
-        return brush_ && sky_ && hills_ && army_;
+        lit_ = {nullptr, static_cast<float>(light.w), static_cast<float>(light.h)};
+        target->CreateBitmap(D2D1::SizeU(static_cast<UINT>(light.w), static_cast<UINT>(light.h)), light.dots.data(), static_cast<UINT>(light.w) * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &lit_.bitmap);
+        return brush_ && title_.bitmap && wall_.bitmap && plate_.bitmap && panel_.bitmap && lit_.bitmap;
     }
 
     void paint() {
         if (!screen_) {
-            brush_.Reset();
             if (FAILED(factory_->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_IGNORE), 96, 96),
                                                        D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(static_cast<UINT>(width_), static_cast<UINT>(height_))), &screen_))
                 || !make(screen_.Get())) {
@@ -1108,18 +1136,130 @@ private:
         brush_->SetColor(c);
         return brush_.Get();
     }
+
+    const Sheet &sheet(const art::Font &font, float k) {
+        Sheet &out = sheets_[{&font, static_cast<int>(std::lround(k * 1000))}];
+        if (out.bitmap) return out;
+        const float whole_f = k * scale() / 4;  // (the sheet's letters are four times as large)
+        constexpr int wide = 1024;
+        std::vector<std::uint8_t> dots;
+        int x = 0, y = 0, line = 0;
+        for (const auto &[c, l] : font.letters) {
+            if (!l.w) continue;
+            const float f = whole_f * l.high * 4 / static_cast<float>(l.h);  // (some letters are larger on the game's page)
+            const int w = std::min(wide, static_cast<int>(std::ceil(static_cast<float>(l.w) * f))), h = static_cast<int>(std::ceil(static_cast<float>(l.h) * f));
+            if (x + w > wide) x = 0, y += line + 1, line = 0;
+            line = std::max(line, h);
+            dots.resize(static_cast<std::size_t>(wide) * (y + line + 1));
+            for (int py = 0; py < h; ++py)
+                for (int px = 0; px < w; ++px) {
+                    // The middle of all that falls on this dot.
+                    float sum = 0, all = 0;
+                    const float x0 = static_cast<float>(px) / f, x1 = static_cast<float>(px + 1) / f, y0 = static_cast<float>(py) / f, y1 = static_cast<float>(py + 1) / f;
+                    for (int yy = static_cast<int>(y0); static_cast<float>(yy) < y1; ++yy)
+                        for (int xx = static_cast<int>(x0); static_cast<float>(xx) < x1; ++xx) {
+                            const float part = (std::min(x1, static_cast<float>(xx + 1)) - std::max(x0, static_cast<float>(xx))) * (std::min(y1, static_cast<float>(yy + 1)) - std::max(y0, static_cast<float>(yy)));
+                            all += part;
+                            if (xx < l.w && yy < l.h) sum += part * font.solid[static_cast<std::size_t>(l.y + yy) * font.w + l.x + xx];
+                        }
+                    dots[static_cast<std::size_t>(y + py) * wide + x + px] = static_cast<std::uint8_t>(all > 0 ? sum / all : 0);
+                }
+            out.at[c] = RectF(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + w), static_cast<float>(y + h));
+            x += w + 1;
+        }
+        target_->CreateBitmap(D2D1::SizeU(wide, static_cast<UINT>(dots.size() / wide)), dots.data(), wide, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &out.bitmap);
+        return out;
+    }
+
+    enum Align { kLeftSide, kMiddle, kRightSide };
+    // Text in the game's letters; false when they lack one of these (a file's name in another alphabet).
+    bool letters(const std::wstring &given, Rect box, Font font, float size, Color c, Align align, int lines, float &width) {
+        if (!art_) return false;
+        std::wstring s;
+        for (const wchar_t q : given) q == 0x2026 ? s += L"..." : s += q == L'\t' ? L' ' : q == L'\\' ? L'/' : q;  // (the game has another sign in the backslash's place)
+        const art::Font *f = &art_->text;
+        if (font == kTitleFont || font == kStrong) {
+            std::wstring big = s;
+            for (wchar_t &q : big) q = static_cast<wchar_t>(std::towupper(q));
+            if (std::all_of(big.begin(), big.end(), [&](wchar_t q) { return art_->words.find(q); })) f = &art_->words, s = big;
+        }
+        if (!std::all_of(s.begin(), s.end(), [&](wchar_t q) { return f->find(q); })) return false;
+        const bool words = f == &art_->words;
+        const float k = words ? size / 18.6f : size / 22, high = size * 1.32f, middle = words ? 7.5f : 11.0f, room = box.right - box.left;
+        const auto length = [&](const std::wstring &t) {
+            float w = 0;
+            for (const wchar_t q : t) w += f->find(q)->step * k;
+            return w;
+        };
+        // Lines: as many as there may be, the last one cut with "...".
+        std::vector<std::wstring> all;
+        while (static_cast<int>(all.size()) < lines && !s.empty()) {
+            const bool last = static_cast<int>(all.size()) == lines - 1;
+            std::size_t n = 0, gap = 0;
+            float w = 0;
+            for (; n < s.size(); ++n) {
+                if (w += f->find(s[n])->step * k; w > room + 2) break;
+                if (s[n] == L' ') gap = n;
+            }
+            if (n == s.size()) {
+                all.push_back(s);
+                break;
+            }
+            if (last) {
+                std::wstring cut = s.substr(0, n);
+                const std::wstring dots = words ? L"" : L"...";
+                while (!cut.empty() && length(cut + dots) > room) cut.pop_back();
+                all.push_back(cut + dots);
+                break;
+            }
+            const std::size_t end = gap ? gap : std::max<std::size_t>(n, 1);
+            all.push_back(s.substr(0, end));
+            s.erase(0, gap ? end + 1 : end);
+        }
+        const Sheet &from = sheet(*f, k);
+        if (!from.bitmap) return false;
+        const float z = scale();
+        t_->SetTransform(D2D1::Matrix3x2F::Identity());
+        t_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+        width = 0;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const float w = length(all[i]);
+            width = std::max(width, w);
+            const float left = align == kMiddle ? (box.left + box.right - w) / 2 : align == kRightSide ? box.right - w : box.left;
+            const float top = (lines > 1 ? box.top + high * (static_cast<float>(i) + 0.5f) : (box.top + box.bottom) / 2) - middle * k;
+            for (const bool shade : {true, false}) {
+                ID2D1SolidColorBrush *brush = ink(shade ? hue(0, 0.85f * c.a) : c);
+                const float off = shade ? std::max(1.0f, std::round(1.3f * z)) : 0;
+                float x = left;
+                for (const wchar_t q : all[i]) {
+                    const art::Letter *l = f->find(q);
+                    if (const auto it = from.at.find(q); it != from.at.end()) {
+                        const Rect r = it->second;
+                        const float px = std::round(ox_ + (x + l->left * k) * z) + off, py = std::round(oy_ + (top + l->top * k) * z) + off;
+                        t_->FillOpacityMask(from.bitmap.Get(), brush, D2D1_OPACITY_MASK_CONTENT_GRAPHICS, RectF(px, py, px + r.right - r.left, py + r.bottom - r.top), r);
+                    }
+                    x += l->step * k;
+                }
+            }
+        }
+        t_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        page_place();
+        return true;
+    }
+
     IDWriteTextFormat *format(Font font, float size) {
         auto &f = formats_[{font, static_cast<int>(size * 10)}];
         if (!f) {
-            const wchar_t *names[] = {L"Palatino Linotype", L"Segoe UI", L"Segoe UI Semibold", L"Segoe UI", L"Consolas"};
-            write_->CreateTextFormat(names[font], nullptr, font == kStrong ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", &f);
+            const bool heavy = font == kStrong || font == kTitleFont;
+            write_->CreateTextFormat(font == kMono ? L"Consolas" : heavy ? L"Segoe UI Semibold" : L"Segoe UI", nullptr, heavy ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", &f);
             f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         }
         return f.Get();
     }
-    enum Align { kLeftSide, kMiddle, kRightSide };
-    // Text in a box; returns its width. One line is cut with "…" when it is too long; `lines` more than 1 wraps.
-    float text(const std::wstring &s, Rect box, Font font, float size, Color c, Align align = kLeftSide, int lines = 1, float spacing = 0) {
+    // Text in a box; returns its width. One line is cut when it is too long; `lines` more than 1 wraps.
+    // In the game's letters once there is a disc to read them from; before that in a font of Windows.
+    float text(const std::wstring &s, Rect box, Font font, float size, Color c, Align align = kLeftSide, int lines = 1) {
+        if (float w = 0; letters(s, box, font, size, c, align, lines, w)) return w;
         ComPtr<IDWriteTextLayout> layout;
         if (FAILED(write_->CreateTextLayout(s.c_str(), static_cast<UINT32>(s.size()), format(font, size), box.right - box.left, box.bottom - box.top, &layout))) return 0;
         layout->SetTextAlignment(align == kMiddle ? DWRITE_TEXT_ALIGNMENT_CENTER : align == kRightSide ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1129,8 +1269,6 @@ private:
         ComPtr<IDWriteInlineObject> dots;
         write_->CreateEllipsisTrimmingSign(format(font, size), &dots);
         layout->SetTrimming(&trim, dots.Get());
-        ComPtr<IDWriteTextLayout1> wide;
-        if (spacing > 0 && SUCCEEDED(layout.As(&wide))) wide->SetCharacterSpacing(0, spacing, 0, DWRITE_TEXT_RANGE{0, static_cast<UINT32>(s.size())});
         t_->DrawTextLayout(Point2F(box.left, box.top), layout.Get(), ink(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         DWRITE_TEXT_METRICS m{};
         layout->GetMetrics(&m);
@@ -1138,239 +1276,152 @@ private:
     }
     float text(const std::string &s, Rect box, Font font, float size, Color c, Align align = kLeftSide, int lines = 1) { return text(setup::wide(s), box, font, size, c, align, lines); }
 
-    void plate(Rect r, float corner, Color fill, Color edge, float line = 1) {
-        if (fill.a > 0) t_->FillRoundedRectangle(D2D1::RoundedRect(r, corner, corner), ink(fill));
-        if (edge.a > 0) t_->DrawRoundedRectangle(D2D1::RoundedRect(RectF(r.left + line / 2, r.top + line / 2, r.right - line / 2, r.bottom - line / 2), corner, corner), ink(edge), line);
+    void box(Rect r, Color fill, Color edge) {
+        if (fill.a > 0) t_->FillRectangle(r, ink(fill));
+        if (edge.a > 0) t_->DrawRectangle(RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), ink(edge), 1);
     }
-    ComPtr<ID2D1LinearGradientBrush> fade(D2D1_POINT_2F a, D2D1_POINT_2F b, std::initializer_list<D2D1_GRADIENT_STOP> stops) {
-        std::vector<D2D1_GRADIENT_STOP> all(stops);
-        for (auto &s : all) s.color.a *= alpha_;
-        ComPtr<ID2D1GradientStopCollection> c;
-        ComPtr<ID2D1LinearGradientBrush> g;
-        t_->CreateGradientStopCollection(all.data(), static_cast<UINT32>(all.size()), &c);
-        t_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(a, b), c.Get(), &g);
-        return g;
+    void whole(const Piece &p, float x, float y, float strength = 1) {
+        if (p.bitmap) t_->DrawBitmap(p.bitmap.Get(), RectF(x, y, x + p.w, y + p.h), strength * alpha_, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     }
-    void item(int id, Rect box) { items_.push_back({id, box}); }
+    // A frame in any size: its corners stay as they are, what is between them is drawn out. The corners
+    // are parts of the picture; k: how large they become.
+    void frame(const Piece &p, Rect r, Rect corner, float k, float strength = 1) {
+        if (!p.bitmap) return;
+        const D2D1_SIZE_F all = p.bitmap->GetSize();
+        const float fx = all.width / p.w, fy = all.height / p.h;
+        const float from_x[] = {0, corner.left, p.w - corner.right, p.w}, from_y[] = {0, corner.top, p.h - corner.bottom, p.h};
+        const float to_x[] = {r.left, r.left + corner.left * k, r.right - corner.right * k, r.right}, to_y[] = {r.top, r.top + corner.top * k, r.bottom - corner.bottom * k, r.bottom};
+        t_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);  // (no seams)
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 3; ++x)
+                if (to_x[x + 1] > to_x[x] && to_y[y + 1] > to_y[y])
+                    t_->DrawBitmap(p.bitmap.Get(), RectF(to_x[x], to_y[y], to_x[x + 1], to_y[y + 1]), strength * alpha_, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, RectF(from_x[x] * fx, from_y[y] * fy, from_x[x + 1] * fx, from_y[y + 1] * fy));
+        t_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
+    void panel(Rect r, float k = 1) {
+        if (art_) {
+            frame(panel_, r, RectF(6, 6, 6, 6), k);
+            t_->FillRectangle(RectF(r.left + 3, r.top + 3, r.right - 3, r.bottom - 3), ink(hue(0, 0.30f)));
+        } else box(r, hue(0x000000, 0.35f), hue(kGold, 0.35f));
+    }
+    void item(int id, Rect r) { items_.push_back({id, r}); }
     float lit_of(int id) const {
         const auto it = glow_.find(id);
         return it == glow_.end() ? 0 : it->second;
     }
-    void ring(int id, Rect box, float corner) {
-        if (keys_ && focus_ == id) t_->DrawRoundedRectangle(D2D1::RoundedRect(RectF(box.left - 4, box.top - 4, box.right + 4, box.bottom + 4), corner + 4, corner + 4), ink(hue(kCream, 0.95f)), 2);
-    }
 
-    void main_button(int id, Rect r, const std::wstring &label, bool on) {
-        const float g = on ? lit_of(id) : 0, push = down_ == id && on ? 1.5f : 0;
-        r.top += push, r.bottom += push;
-        if (on) {
-            for (int i = 3; i > 0; --i) plate(RectF(r.left - i * 2.0f, r.top - i * 1.0f + 3, r.right + i * 2.0f, r.bottom + i * 2.0f + 3), 9.0f + i * 2, hue(0x000000, 0.13f), hue(0, 0));
-            const auto gold = fade(Point2F(0, r.top), Point2F(0, r.bottom), {{0, hue(g > 0.5f ? 0xFFE3AC : 0xF7D596)}, {0.52f, hue(0xE6B866)}, {1, hue(0xBF8638)}});
-            t_->FillRoundedRectangle(D2D1::RoundedRect(r, 9, 9), gold.Get());
-            t_->DrawRoundedRectangle(D2D1::RoundedRect(RectF(r.left + 3.5f, r.top + 3.5f, r.right - 3.5f, r.bottom - 3.5f), 6, 6), ink(hue(0x6B4513, 0.45f)), 1);
-            if (g > 0.01f) plate(r, 9, hue(0xFFFFFF, 0.14f * g), hue(0xFFF3D6, 0.9f * g), 1.5f);
-            text(label, RectF(r.left, r.top - 2, r.right, r.bottom - 2), kTitleFont, 27, hue(0x24160A), kMiddle);
-        } else {
-            plate(r, 9, hue(kInk, 0.72f), hue(kGold, 0.30f));
-            text(label, RectF(r.left, r.top - 2, r.right, r.bottom - 2), kTitleFont, 27, hue(kPale, 0.45f), kMiddle);
-        }
-        ring(id, r, 9);
-        item(id, r);
-    }
-    void button(int id, Rect r, const std::wstring &label) {
-        const float g = lit_of(id);
-        if (down_ == id) r.top += 1, r.bottom += 1;
-        plate(r, 7, hue(g > 0.01f ? 0x2A4A52 : 0x10242E, 0.66f + 0.2f * g), hue(kGold, 0.42f + 0.5f * g));
-        text(label, RectF(r.left, r.top - 1, r.right, r.bottom - 1), kText, 15, hue(kCream), kMiddle);
-        ring(id, r, 7);
+    void button(int id, Rect r, const std::wstring &label, bool on = true, float size = 17, bool here = false) {
+        const float g = on ? lit_of(id) : 0;
+        if (down_ == id && on) r.top += 1, r.bottom += 1;
+        if (art_) {
+            const float k = (r.bottom - r.top) / plate_.h, q = (r.bottom - r.top) / lit_.h;
+            frame(plate_, r, RectF(33, 0, 6, 0), k, on ? 1.0f : 0.6f);
+            if (g > 0.01f || here) frame(lit_, r, RectF(56, 0, 24, 0), q, here ? 1.0f : g);
+        } else box(r, hue(g > 0.01f ? 0x4A2A14 : 0x1E120B, on ? 1.0f : 0.5f), hue(kGold, on ? 0.45f + 0.5f * g : 0.2f));
+        text(label, RectF(r.left + (art_ ? 8 : 0), r.top, r.right, r.bottom), kTitleFont, size, hue(g > 0.4f && !art_ ? kGold : kCream, on ? 1.0f : 0.4f), kMiddle);
         item(id, r);
     }
     // A word to press; returns where the next one starts.
     float link(int id, float x, float y, const std::wstring &label, float size = 15.5f) {
         const float g = lit_of(id);
-        const float w = text(label, RectF(x, y, x + 400, y + 26), kText, size, hue(g > 0.4f ? 0xFFFFFF : kCream, 0.86f + 0.14f * g));
-        if (g > 0.01f) t_->DrawLine(Point2F(x, y + 24.5f), Point2F(x + w * ease(g), y + 24.5f), ink(hue(kGold, 0.95f)), 1.4f);
-        const Rect r = RectF(x - 8, y - 5, x + w + 8, y + 31);
-        ring(id, RectF(x - 4, y, x + w + 4, y + 27), 5);
-        item(id, r);
+        const float w = text(label, RectF(x, y, x + 400, y + 26), kText, size, hue(g > 0.4f ? kGold : kCream));
+        item(id, RectF(x - 8, y - 5, x + w + 8, y + 31));
         return x + w + 30;
     }
 
-    ComPtr<ID2D1PathGeometry> arc(D2D1_POINT_2F c, float r, float from, float sweep, bool pie) {
-        ComPtr<ID2D1PathGeometry> path;
-        ComPtr<ID2D1GeometrySink> sink;
-        factory_->CreatePathGeometry(&path);
-        path->Open(&sink);
-        const auto at = [&](float a) { return Point2F(c.x + r * std::cos(a), c.y + r * std::sin(a)); };
-        sink->BeginFigure(pie ? c : at(from), pie ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
-        if (pie) sink->AddLine(at(from));
-        sink->AddArc(D2D1::ArcSegment(at(from + sweep), D2D1::SizeF(r, r), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, std::abs(sweep) > 3.14159f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
-        sink->EndFigure(pie ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
-        sink->Close();
-        return path;
-    }
-    void tick(float x, float y, float k, Color c) {
-        t_->DrawLine(Point2F(x - 4.6f * k, y + 0.2f * k), Point2F(x - 1.2f * k, y + 3.6f * k), ink(c), 2.1f * k, round_.Get());
-        t_->DrawLine(Point2F(x - 1.2f * k, y + 3.6f * k), Point2F(x + 5.0f * k, y - 3.8f * k), ink(c), 2.1f * k, round_.Get());
-    }
-
-    // The picture of a disc: an empty place, one that is being read, a good one, a wrong one.
-    void disc(float x, float y, float r, State state, float turn) {
-        const auto c = Point2F(x, y);
-        const auto circle = [&](float q) { return D2D1::Ellipse(c, q, q); };
-        if (state == State::Empty) {
-            t_->FillEllipse(circle(r), ink(hue(kInk, 0.45f)));
-            t_->DrawEllipse(circle(r - 1), ink(hue(kGold, 0.65f)), 1.7f, dashes_.Get());
-            t_->DrawLine(Point2F(x - 8, y), Point2F(x + 8, y), ink(hue(kGold)), 2, round_.Get());
-            t_->DrawLine(Point2F(x, y - 8), Point2F(x, y + 8), ink(hue(kGold)), 2, round_.Get());
-            return;
-        }
-        t_->FillEllipse(D2D1::Ellipse(Point2F(x, y + 3), r, r), ink(hue(0, 0.35f)));
-        const float dx = std::cos(0.8f) * r, dy = std::sin(0.8f) * r;
-        t_->FillEllipse(circle(r), fade(Point2F(x - dx, y - dy), Point2F(x + dx, y + dy), {{0, hue(0xF1F5F6)}, {0.45f, hue(0xA9BCC4)}, {0.6f, hue(0xDCE5E8)}, {1, hue(0x7E98A3)}}).Get());
-        const unsigned shine[] = {0xFFFFFF, 0xE3B565, 0x5FC6B0, 0x8FA8FF};
-        for (int i = 0; i < 4; ++i)
-            for (const float half : {0.0f, 3.14159f}) t_->FillGeometry(arc(c, r - 0.5f, turn + half + i * 0.23f, 0.30f, true).Get(), ink(hue(shine[i], i ? 0.30f : 0.55f)));
-        t_->FillEllipse(circle(r * 0.37f), ink(hue(0xC9D6DA)));
-        t_->DrawEllipse(circle(r * 0.37f), ink(hue(0x4E6872, 0.7f)), 1);
-        t_->FillEllipse(circle(r * 0.15f), ink(hue(0x0B1B24)));
-        t_->DrawEllipse(circle(r - 0.5f), ink(hue(0x20343C, 0.8f)), 1);
-        const float bx = x + r * 0.72f, by = y + r * 0.72f;
-        if (state == State::Checking) {
-            t_->DrawGeometry(arc(c, r + 5, static_cast<float>(time_) * 5.2f, 1.9f, false).Get(), ink(hue(kGold)), 2.6f, round_.Get());
-        } else if (state == State::Good) {
-            t_->FillEllipse(D2D1::Ellipse(Point2F(bx, by), 10.5f, 10.5f), ink(hue(0x0E2B2A)));
-            t_->FillEllipse(D2D1::Ellipse(Point2F(bx, by), 9, 9), ink(hue(0x36B28F)));
-            tick(bx, by, 0.95f, hue(0xFFFFFF));
-        } else {
-            t_->FillEllipse(D2D1::Ellipse(Point2F(bx, by), 10.5f, 10.5f), ink(hue(0x2B1512)));
-            t_->FillEllipse(D2D1::Ellipse(Point2F(bx, by), 9, 9), ink(hue(0xDF6048)));
-            t_->DrawLine(Point2F(bx, by - 4.2f), Point2F(bx, by + 1), ink(hue(0xFFFFFF)), 2.2f, round_.Get());
-            t_->FillEllipse(D2D1::Ellipse(Point2F(bx, by + 4.6f), 1.4f, 1.4f), ink(hue(0xFFFFFF)));
-        }
-    }
-
-    // --- drawing: the scene and the pages ------------------------------------------------------------
+    // --- drawing: the background and the pages ---------------------------------------------------------
+    static bool titled(Page page) { return page == Page::Home; }
     void scene() {
-        // The painting covers the whole window, whatever its shape; nearer layers move a little more.
-        const float s = std::max(width_ / kW, height_ / kH) * 1.02f, ox = (width_ - kW * s) / 2, oy = (height_ - kH * s) / 2;
-        const auto place = [&](float move) {
-            const float x = ox - look_x_ * move * s, y = oy - look_y_ * move * 0.4f * s;
-            return RectF(x, y, x + kW * s, y + kH * s);
-        };
         t_->SetTransform(D2D1::Matrix3x2F::Identity());
-        const auto mode = D2D1_BITMAP_INTERPOLATION_MODE_LINEAR;
-        t_->DrawBitmap(sky_.Get(), place(0), 1, mode);
-        const auto mist = [&](float y, float h, float speed, float strength) {
-            if (!mist_) return;
-            float x = -std::fmod(static_cast<float>(time_) * speed, kW);
-            for (int i = 0; i < 2; ++i, x += kW) t_->DrawBitmap(mist_.Get(), RectF(ox + x * s, oy + y * s, ox + (x + kW) * s + 1, oy + (y + h) * s), strength, mode);
+        t_->Clear(hue(0x120A06));
+        if (!art_) return;
+        const auto all = [&](const Piece &p, float y, float strength) {
+            const float w = p.w * scale(), h = p.h * scale(), x = (width_ - w) / 2;
+            t_->DrawBitmap(p.bitmap.Get(), RectF(x, y, x + w, y + h), strength, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         };
-        mist(330, 190, 5, 0.50f);
-        t_->DrawBitmap(hills_.Get(), place(5), 1, mode);
-        mist(430, 150, -8, 0.32f);
-        const Rect a = place(12);
-        t_->DrawBitmap(army_.Get(), a, 1, mode);
-        for (std::size_t i = 0; i < torches_.size(); ++i) {
-            const Torch &t = torches_[i];
-            const float time = static_cast<float>(time_) + static_cast<float>(i) * 7.3f;
-            const float f = moving_ ? 0.86f + 0.10f * std::sin(time * 9.1f) + 0.07f * std::sin(time * 14.7f + 1.3f) + 0.05f * std::sin(time * 23.0f) : 0.95f;
-            const float x = a.left + t.x * s + std::sin(time * 6.0f) * 0.6f * t.size * s, y = a.top + t.y * s;
-            const auto glow = [&](float w, float up, float below, float strength) { t_->DrawBitmap(flare_.Get(), RectF(x - w * t.size * s, y - up * t.size * s, x + w * t.size * s, y + below * t.size * s), std::clamp(strength, 0.0f, 1.0f), mode); };
-            glow(250, 250, 250, 0.24f * f);
-            glow(76, 82, 70, 0.80f * f);
-            glow(15, 30 * (0.8f + 0.3f * f), 15, 1.0f);
-            glow(10, 22 * (0.7f + 0.4f * f), 10, 1.0f);
-            glow(8, 14, 8, 0.9f * f);
-            t_->FillEllipse(D2D1::Ellipse(Point2F(x, y - 2 * t.size * s), 2.6f * t.size * s, (5.0f + 1.6f * f) * t.size * s), ink(hue(0xFFF0C8, 0.80f)));
-        }
-        for (const Ember &e : embers_) {
-            const float k = std::sin(std::min(1.0f, e.age / e.life) * 3.14159f), x = a.left + e.x * s, y = a.top + e.y * s, r = e.size * 3.4f * s;
-            t_->DrawBitmap(flare_.Get(), RectF(x - r, y - r, x + r, y + r), k, mode);
-        }
-        // Darker where the words are.
+        const float in = ease(turn_), title = titled(page_) ? (titled(old_page_) ? 1 : in) : titled(old_page_) ? 1 - in : 0;
         alpha_ = 1;
-        const float left = (width_ - kW * scale()) / 2;
-        const Rect all = RectF(0, 0, width_, height_);
-        t_->FillRectangle(all, fade(Point2F(left, 0), Point2F(left + 700 * scale(), 0), {{0, hue(0x040B12, 0.74f)}, {0.25f, hue(0x040B12, 0.62f)}, {0.5f, hue(0x040B12, 0.37f)}, {0.75f, hue(0x040B12, 0.12f)}, {0.9f, hue(0x040B12, 0.02f)}, {1, hue(0x040B12, 0)}}).Get());
-        t_->FillRectangle(all, fade(Point2F(0, height_ * 0.76f), Point2F(0, height_), {{0, hue(0x040B12, 0)}, {0.4f, hue(0x040B12, 0.16f)}, {1, hue(0x040B12, 0.55f)}}).Get());
-    }
-
-    void heading(float y, const std::wstring &under_line) {
-        if (seal_) t_->DrawBitmap(seal_.Get(), RectF(kLeft, y, kLeft + 60, y + 60), alpha_, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-        text(L"Dynasty Warriors 3", RectF(kLeft - 1, y + 70, kLeft + 640, y + 138), kTitleFont, 54, hue(kCream));
-        const float w = text(L"XTREME LEGENDS", RectF(kLeft + 2, y + 138, kLeft + 500, y + 164), kStrong, 16.5f, hue(kGold), kLeftSide, 1, 5.2f);
-        const float x = kLeft + w + 20;
-        t_->DrawLine(Point2F(x, y + 152), Point2F(x + 190, y + 152), fade(Point2F(x, 0), Point2F(x + 190, 0), {{0, hue(kGold, 0.8f)}, {1, hue(kGold, 0)}}).Get(), 1.2f);
-        if (!under_line.empty()) text(under_line, RectF(kLeft + 1, y + 170, kLeft + 620, y + 196), kText, 16, hue(kPale));
-    }
-
-    void footer(bool pages) {
-        float x = kLeft;
-        // A soft shade under the words.
-        D2D1_GRADIENT_STOP stops[] = {{0, hue(0x040B12, 0.72f * alpha_)}, {0.45f, hue(0x040B12, 0.50f * alpha_)}, {1, hue(0x040B12, 0)}};
-        ComPtr<ID2D1GradientStopCollection> all;
-        ComPtr<ID2D1RadialGradientBrush> shade;
-        t_->CreateGradientStopCollection(stops, 3, &all);
-        t_->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(Point2F(240, 632), Point2F(0, 0), 470, 92), all.Get(), &shade);
-        t_->FillRectangle(RectF(-260, 530, 740, 730), shade.Get());
-        if (pages) {
-            if (page_ != Page::Options) x = link(kOptions, x, 592, L"Options");
-            x = link(kControls, x, 592, L"Controls");
-            if (page_ == Page::Home) x = link(kDiscs, x, 592, L"Discs");
-            x = link(kSaves, x, 592, L"Saves");
-            if (!places_.launcher) x = link(kShortcut, x, 592, shortcut_ ? L"Shortcut is on your desktop" : L"Desktop shortcut");
+        if (title < 1) {
+            all(wall_, (height_ - wall_.h * scale()) / 2, 1);
+            t_->FillRectangle(RectF(0, 0, width_, height_), ink(hue(0, 0.35f)));
         }
-        text(L"A fan project, not connected with KOEI TECMO. It plays from your own discs.", RectF(kLeft, 630, 800, 650), kSmall, 12.5f, hue(kDim));
+        // (a little of its top is left out, so that the buttons have room under the name)
+        if (title > 0) all(title_, (height_ - kH * scale()) / 2 - 22 * width_ / 640, title);
     }
 
-    Rect card(int i) const { return RectF(kLeft, 262.0f + i * 100, kLeft + 580, 352.0f + i * 100); }
+    void footer() {
+        text(L"A fan project, not connected with KOEI TECMO. It plays from your own discs.", RectF(kLeft, 640, 800, 664), kSmall, 12.5f, hue(kDim));
+        if (!places_.launcher && page_ == Page::Home && !install_)
+            button(kShortcut, RectF(kW - kLeft - 306, 635, kW - kLeft, 671), shortcut_ ? L"Shortcut created" : L"Create desktop shortcut", true, 13.5f);
+    }
+
+    // The buttons of the first pages.
+    void row() {
+        const float y = 574, h = 54, w = 186;
+        float x = kLeft;
+        std::string problem;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            problem = build_problem_;
+        }
+        if (!building_ && !problem.empty()) button(kBuild, RectF(x, y, x + 200, y + h), L"Try again", true, 21);
+        else button(kPlay, RectF(x, y, x + 200, y + h), playing_ ? L"Starting" : L"Play", can_play(), 24);
+        x += 212;
+        for (const auto &[id, name] : {std::pair{kOptions, L"Options"}, std::pair{kControls, L"Controls"}, std::pair{kDiscs, L"Discs"}, std::pair{kSaves, L"Saves"}}) {
+            button(id, RectF(x, y, x + w, y + h), name, true, 18, id == kDiscs && page_ == Page::Discs);
+            x += w + 12;
+        }
+    }
+
+    Rect card(int i) const { return RectF(kLeft, 100.0f + i * 134, kLeft + 640, 220.0f + i * 134); }
 
     void disc_card(int i) {
         const Slot &s = slots_[i];
         const bool included = i == 1 && both_ && (s.state == State::Empty || (s.state == State::Good && s.by_itself));
         const Rect r = card(i);
         const bool over = dragging_ && (drag_slot_ == i || drag_slot_ < 0);
-        plate(r, 12, hue(0x061019, over ? 0.88f : 0.74f), hue(over ? kCream : s.state == State::Bad ? 0xDF6048 : kGold, over ? 0.95f : s.state == State::Bad ? 0.75f : 0.30f), over ? 2.0f : 1.0f);
+        panel(r);
+        if (over) t_->FillRectangle(RectF(r.left + 4, r.top + 4, r.right - 4, r.bottom - 4), ink(hue(kGold, 0.18f)));
         const State shown = included ? State::Good : s.state;
-        disc(r.left + 48, r.top + 45, 28, shown, shown == State::Checking ? static_cast<float>(time_) * 3 : 0.6f + i * 0.9f);
-        const float x = r.left + 96;
-        const std::wstring name = i ? L"Dynasty Warriors 3" : L"Xtreme Legends";
-        const bool choose_ = !included;
-        const float right = r.right - 128;
+        float x = r.left + 24;
+        if (art_) {
+            whole(discs_, r.left + 16, r.top + 18, shown == State::Good ? 1.0f : shown == State::Checking ? 0.55f + 0.35f * std::sin(static_cast<float>(time_) * 6) : 0.25f);
+            x = r.left + 128;
+        }
+        const float right = r.right - 138;
         const bool two = s.state == State::Bad;
-        const float w = text(name, RectF(x, r.top + (two ? 9 : 17), right, r.top + (two ? 33 : 43)), kTitleFont, 20, hue(kCream));
-        if (i && !two) text(included || s.state == State::Good ? L"" : L"not needed, but adds a lot", RectF(x + w + 12, r.top + 19, right, r.top + 44), kSmall, 13, hue(kGold));
+        text(i ? L"Original" : L"Xtreme Legends", RectF(x, r.top + (two ? 12 : 24), right, r.top + (two ? 38 : 54)), kTitleFont, 21, hue(kCream));
         std::string line;
         Color c = hue(kPale);
-        if (included) line = "It is in the same image as Xtreme Legends.", c = hue(kGood);
-        else if (s.state == State::Empty) line = dragging_ ? "Drop it here." : i ? "Its stages and officers, for ORIGINAL." : "The game itself. Drop your .iso or .chd here.";
+        if (included) line = "In the same image as Xtreme Legends", c = hue(kGold);
+        else if (s.state == State::Empty) line = dragging_ ? "Drop it here" : i ? "Dynasty Warriors 3 (USA). Not needed." : "Dynasty Warriors 3 Xtreme Legends (USA)";
         else if (s.state == State::Checking) line = "Checking " + setup::narrow(s.path.filename().wstring());
-        else if (s.state == State::Good) line = setup::narrow(s.path.filename().wstring()), c = hue(kGood);
+        else if (s.state == State::Good) line = setup::narrow(s.path.filename().wstring()), c = hue(kGold);
         else line = s.note, c = hue(kBad);
-        if (two) text(line, RectF(x, r.top + 33, right, r.bottom - 5), kText, 13, c, kLeftSide, 3);
-        else text(line, RectF(x, r.top + 44, right, r.top + 68), kText, 14.5f, c);
-        if (choose_ && s.state != State::Checking) {
+        if (two) text(line, RectF(x, r.top + 42, right, r.bottom - 6), kText, 14, c, kLeftSide, 4);
+        else text(line, RectF(x, r.top + 62, right, r.top + 90), kText, 14.5f, c);
+        if (!included && s.state != State::Checking) {
             const bool take_out = i == 1 && s.state != State::Empty;
-            button(i ? kChooseDw3 : kChooseXl, RectF(r.right - 114, r.top + (take_out ? 13.0f : 27.0f), r.right - 18, r.top + (take_out ? 47.0f : 63.0f)), s.state == State::Empty ? L"Choose…" : L"Change");
-            if (take_out) {
-                const float g = lit_of(kRemoveDw3);
-                const Rect q = RectF(r.right - 114, r.top + 52, r.right - 18, r.top + 78);
-                text(L"Remove", q, kSmall, 13, hue(g > 0.4f ? kCream : kPale), kMiddle);
-                ring(kRemoveDw3, q, 5);
-                item(kRemoveDw3, q);
-            }
+            button(i ? kChooseDw3 : kChooseXl, RectF(r.right - 130, r.top + (take_out ? 22.0f : 41.0f), r.right - 18, r.top + (take_out ? 60.0f : 79.0f)), s.state == State::Empty ? L"Choose" : L"Change", true, 13.5f);
+            if (take_out) button(kRemoveDw3, RectF(r.right - 130, r.top + 66, r.right - 18, r.top + 104), L"Remove", true, 13.5f);
         }
     }
 
-    void dots(float x, float y) {
-        for (int i = 0; i < 3; ++i) {
-            const float p = 0.5f + 0.5f * std::sin(static_cast<float>(time_) * 5 - i * 0.9f);
-            t_->FillEllipse(D2D1::Ellipse(Point2F(x + i * 9.0f, y), 2.2f, 2.2f), ink(hue(kGold, 0.35f + 0.65f * p)));
+    void gauge(Rect r, float part) {
+        if (art_) {
+            // The volume's bar, as far as it has come.
+            t_->FillRectangle(r, ink(hue(0, 0.8f)));
+            const auto from = bar_.bitmap->GetSize();
+            const auto draw_to = [&](float to, float strength) { t_->DrawBitmap(bar_.bitmap.Get(), RectF(r.left, r.top, r.left + (r.right - r.left) * to, r.bottom), strength * alpha_, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, RectF(0, 0, from.width * to, from.height)); };
+            draw_to(1, 0.22f);
+            if (part > 0.002f) draw_to(std::min(part, 1.0f), 1);
+        } else {
+            box(r, hue(0, 0.5f), hue(kGold, 0.5f));
+            t_->FillRectangle(RectF(r.left + 3, r.top + 3, r.left + 3 + (r.right - r.left - 6) * part, r.bottom - 3), ink(hue(kGold)));
         }
     }
 
-    // The bar while the game is made, or why that stopped. False: there is nothing of it to show.
+    // The bar while the game is made, or why that stopped, or what else is wrong. False: nothing to show.
     bool making(float y) {
         std::string line, problem;
         {
@@ -1379,166 +1430,143 @@ private:
             problem = build_problem_;
         }
         if (building_) {
-            const Rect bar = RectF(kLeft, y + 28, kLeft + 580, y + 42);
-            text(line, RectF(kLeft, y - 6, kLeft + 580, y + 20), kText, 16, hue(kCream));
-            plate(bar, 7, hue(0x061019, 0.85f), hue(kGold, 0.4f));
-            plate(RectF(bar.left + 3, bar.top + 3, bar.left + 11 + (bar.right - bar.left - 14) * build_part_, bar.bottom - 3), 4, hue(kGold), hue(0, 0));
-            text(L"Only once. You can use the PC meanwhile.", RectF(kLeft, y + 47, kLeft + 580, y + 70), kSmall, 13.5f, hue(kPale));
+            const float w = text(line, RectF(kLeft, y, kLeft + 620, y + 26), kText, 16, hue(kCream));
+            text(L"Only once.", RectF(kLeft + w + 14, y, kLeft + 800, y + 26), kText, 14.5f, hue(kPale));
+            gauge(RectF(kLeft, y + 25, kLeft + 640, y + 37), build_part_);
             return true;
         }
+        if (!broken_.empty()) problem = broken_;
+        if (problem.empty()) problem = notice_;
         if (problem.empty()) return false;
-        main_button(kBuild, RectF(kLeft, y, kLeft + 200, y + 58), L"Try again", true);
-        plate(RectF(kLeft + 214, y - 8, kLeft + 700, y + 66), 10, hue(0x061019, 0.80f), hue(0xDF6048, 0.55f));
-        text(problem, RectF(kLeft + 226, y, kLeft + 690, y + 62), kText, 13.5f, hue(kBad), kLeftSide, 3);
+        const Rect r = RectF(kLeft, y - 24, kLeft + 760, y + 42);
+        panel(r);
+        text(problem, RectF(r.left + 14, r.top + 7, r.right - 14, r.bottom - 5), kText, 14, hue(kBad), kLeftSide, 3);
         return true;
     }
 
     void page_home() {
-        heading(56, L"Up to 1,000 soldiers in one battle, from your own discs.");
-        if (making(298)) return footer(true);
-        main_button(kPlay, RectF(kLeft, 298, kLeft + 236, 364), playing_ ? L"Starting…" : L"Play", can_play());
-        const float x = kLeft + 262;
-        if (!broken_.empty()) {
-            plate(RectF(x - 12, 294, x + 440, 370), 10, hue(0x061019, 0.80f), hue(0xDF6048, 0.55f));
-            text(broken_, RectF(x, 302, x + 428, 368), kText, 14.5f, hue(kBad), kLeftSide, 3);
-        }
-        else if (slots_[0].state == State::Checking) {
-            dots(x + 4, 332);
-            text(L"Checking your discs", RectF(x + 34, 318, x + 400, 344), kText, 15.5f, hue(kPale));
-        } else if (slots_[0].state == State::Bad) text(slots_[0].note, RectF(x, 306, x + 400, 366), kText, 15, hue(kBad), kLeftSide, 3);
-        else if (slots_[0].state == State::Good) {
-            const bool two = both_ || slots_[1].state == State::Good;
-            tick(x + 7, 320, 1.15f, hue(kGood));
-            text(L"Xtreme Legends", RectF(x + 24, 307, x + 400, 333), kText, 15.5f, hue(kCream));
-            if (two) tick(x + 7, 346, 1.15f, hue(kGood));
-            else t_->DrawLine(Point2F(x + 3, 346), Point2F(x + 11, 346), ink(hue(kDim)), 2, round_.Get());
-            const float w = text(two ? L"Dynasty Warriors 3 (ORIGINAL)" : L"Without Dynasty Warriors 3", RectF(x + 24, 333, x + 400, 359), kText, 15.5f, hue(two ? kCream : kPale));
-            if (!two) link(kDiscs, x + 36 + w, 333, L"Add it");
-        }
-        footer(true);
+        if (!art_) text(L"Dynasty Warriors 3 Xtreme Legends", RectF(0, 250, kW, 310), kTitleFont, 40, hue(kCream), kMiddle);
+        if (!making(530) && slots_[0].state == State::Checking && !art_) text(L"Checking your discs", RectF(kLeft, 530, kLeft + 400, 556), kText, 15.5f, hue(kPale));
+        row();
+        footer();
     }
 
     void page_discs() {
-        heading(30, L"Add your own disc images once. The game reads them where they are.");
+        back_heading(L"Discs", L"", slots_[0].state == State::Good || !broken_.empty());
+        if (art_) whole(guard_, 516, 40);
         disc_card(0);
         disc_card(1);
-        if (making(484)) return footer(true);
-        main_button(kPlay, RectF(kLeft, 484, kLeft + 200, 542), playing_ ? L"Starting…" : L"Play", can_play());
-        const float x = kLeft + 226;
-        const bool found = (slots_[0].state == State::Good && slots_[0].by_itself) || (slots_[1].state == State::Good && slots_[1].by_itself);
-        std::wstring line;
-        if (!broken_.empty() || !notice_.empty()) plate(RectF(x - 12, 476, x + 452, 550), 10, hue(0x061019, 0.80f), hue(0xDF6048, 0.55f));
-        if (!broken_.empty()) text(broken_, RectF(x, 484, x + 440, 546), kText, 14, hue(kBad), kLeftSide, 3);
-        else if (!notice_.empty()) text(notice_, RectF(x, 484, x + 440, 546), kText, 14, hue(kBad), kLeftSide, 3);
-        else if (searching_ && !(slots_[0].state == State::Good && (both_ || slots_[1].state == State::Good))) {
-            dots(x + 4, 513.5f);
-            line = L"Looking for your discs on this PC";
-            text(line, RectF(x + 34, 500, x + 420, 526), kText, 15, hue(kPale));
-        } else {
-            if (found) line = L"Found on this PC. Not the right one? Press Change.";
-            else if (slots_[0].state == State::Good) line = both_ || slots_[1].state == State::Good ? L"All set." : L"Ready. Dynasty Warriors 3 can also be added later.";
-            else if (searched_) line = L"Not found by themselves: choose them above (USA releases).";
-            text(line, RectF(x, 500, x + 440, 526), kText, 15, hue(kPale));
+        if (!making(400)) {
+            std::wstring line;
+            const bool two = both_ || slots_[1].state == State::Good;
+            if (searching_ && !(slots_[0].state == State::Good && two)) line = L"Looking for your discs on this PC" + std::wstring(1 + static_cast<std::size_t>(time_ * 3) % 3, L'.');
+            else if (slots_[0].state == State::Empty) line = L"Choose your .iso or .chd files, or drop them here.";
+            text(line, RectF(kLeft, 380, kLeft + 620, 408), kText, 15.5f, hue(kCream));
         }
-        footer(true);
+        row();
+        footer();
     }
 
-    void back_heading(const std::wstring &name, const std::wstring &more) {
-        const float g = lit_of(kBack), x = kLeft + 4 - g * 3;
-        const Rect r = RectF(kLeft - 12, 38, kLeft + 26, 76);
-        t_->DrawLine(Point2F(x + 8, 48), Point2F(x, 57), ink(hue(kGold)), 2.4f, round_.Get());
-        t_->DrawLine(Point2F(x, 57), Point2F(x + 8, 66), ink(hue(kGold)), 2.4f, round_.Get());
-        ring(kBack, r, 6);
-        item(kBack, r);
-        const float w = text(name, RectF(kLeft + 34, 32, kLeft + 500, 80), kTitleFont, 34, hue(kCream));
-        text(more, RectF(kLeft + 52 + w, 44, kLeft + 900, 74), kText, 14, hue(kDim));
+    void back_heading(const std::wstring &name, const std::wstring &more, bool back = true) {
+        float x = kLeft;
+        if (back) {
+            const float g = lit_of(kBack);
+            const Rect r = RectF(kLeft - 12, 34, kLeft + 26, 80);
+            if (art_) whole(back_, kLeft - g * 3, 43, 0.75f + 0.25f * g);
+            else text(L"<", r, kTitleFont, 26, hue(g > 0.4f ? kCream : kGold), kMiddle);
+            item(kBack, r);
+            x += 34;
+        }
+        const float w = text(name, RectF(x, 32, x + 600, 82), kTitleFont, 31, hue(kCream));
+        if (!more.empty()) text(more, RectF(x + w + 24, 46, kLeft + 960, 76), kText, 14, hue(kPale));
     }
 
     void page_options() {
-        back_heading(L"Options", L"The rest is in the game: F10, or Options and then GRAPHICS.");
+        if (art_) whole(sage_, 640, 60);
+        back_heading(L"Options", L"The rest is in the game: OPTIONS, then GRAPHICS.");
         setup::Values now = values_;
         if (!now.contains("full_screen")) now["full_screen"] = choices_.fullscreen ? "1" : "0";   // (settings from 1.12 or older)
-        const float top = 98, high = 43, right = kLeft + 640;
-        plate(RectF(kLeft - 14, top - 8, right + 14, top + high * options_.size() + 10), 12, hue(0x061019, 0.72f), hue(kGold, 0.26f));
+        const float top = 104, high = 46, right = kLeft + 660;
+        panel(RectF(kLeft - 14, top - 10, right + 14, top + high * options_.size() + 10));
         int shown = 0;
         for (int i = 0; i < static_cast<int>(options_.size()); ++i) {
             const options::Row &row = options_[i];
             const float y = top + high * i;
-            const Rect r = RectF(kLeft - 6, y, right + 6, y + high);
-            item(kRow + i, r);
+            item(kRow + i, RectF(kLeft - 6, y, right + 6, y + high));
             const float g = std::max({lit_of(kRow + i), lit_of(kLess + i), lit_of(kMore + i)});
             const int l = lit();
             if (l == kRow + i || l == kLess + i || l == kMore + i) shown = i;
-            if (g > 0.01f) plate(RectF(r.left, r.top + 2, r.right, r.bottom - 2), 7, hue(kGold, 0.15f * g), hue(kGold, keys_ ? 0.8f * g : 0));
-            if (i == 1) t_->DrawLine(Point2F(kLeft, y), Point2F(right, y), ink(hue(kGold, 0.35f)), 1);
-            text(row.label, RectF(kLeft + 8, y, kLeft + 260, y + high - 1), i ? kText : kStrong, 16, hue(kCream));
+            text(row.label, RectF(kLeft + 8, y, kLeft + 330, y + high), kTitleFont, 17, hue(g > 0.4f ? kGold : kCream));
             const int at = options::current(row, now);
-            const float cx = right - 158;
-            for (const int way : {-1, 1}) {
-                const int id = (way < 0 ? kLess : kMore) + i;
-                const float ax = cx + way * 138.0f, k = 0.55f + 0.45f * lit_of(id);
-                t_->DrawLine(Point2F(ax - way * 3.5f, y + high / 2 - 6.5f), Point2F(ax + way * 3.0f, y + high / 2 - 0.5f), ink(hue(kGold, k)), 2, round_.Get());
-                t_->DrawLine(Point2F(ax + way * 3.0f, y + high / 2 - 0.5f), Point2F(ax - way * 3.5f, y + high / 2 + 5.5f), ink(hue(kGold, k)), 2, round_.Get());
-                item(id, RectF(ax - 18, y + 2, ax + 18, y + high - 2));
+            const Rect r = RectF(right - 300, y + 5, right - 4, y + high - 5);
+            if (art_) {
+                t_->FillRectangle(r, ink(hue(0, 0.5f)));
+                frame(choice_, r, RectF(12, 14, 12, 14), (r.bottom - r.top) / choice_.h, 0.45f + 0.55f * g);
+            } else {
+                box(r, hue(0, 0.4f), hue(kGold, 0.35f + 0.6f * g));
+                text(L"<", RectF(r.left, r.top, r.left + 26, r.bottom), kText, 16, hue(kGold), kMiddle);
+                text(L">", RectF(r.right - 26, r.top, r.right, r.bottom), kText, 16, hue(kGold), kMiddle);
             }
-            text(at < 0 ? "Your own choice" : row.choices[at].label, RectF(cx - 122, y, cx + 122, y + high - 1), at == 0 || i ? kText : kStrong, 15.5f, hue(at < 0 ? kPale : kGold), kMiddle);
+            item(kLess + i, RectF(r.left, y + 2, r.left + 44, y + high - 2));
+            item(kMore + i, RectF(r.right - 44, y + 2, r.right, y + high - 2));
+            text(at < 0 ? "Your own choice" : row.choices[at].label, RectF(r.left + 24, r.top, r.right - 24, r.bottom), kText, 16.5f, hue(at < 0 ? kPale : g > 0.4f ? kGold : kCream), kMiddle);
         }
-        text(options_[shown].help, RectF(kLeft - 2, top + high * options_.size() + 20, 900, top + high * options_.size() + 46), kText, 15, hue(kPale));
-        footer(false);
+        text(options_[shown].help, RectF(kLeft - 2, top + high * options_.size() + 18, 900, top + high * options_.size() + 46), kText, 15, hue(kCream));
+        footer();
     }
 
     // A key's cap; returns where the next thing starts.
     float cap(float x, float y, const std::wstring &name) {
-        const float w = std::max(30.0f, 16.0f + 8.6f * static_cast<float>(name.size()));
-        plate(RectF(x, y + 3, x + w, y + 31), 6, hue(0x000000, 0.55f), hue(0, 0));
-        t_->FillRoundedRectangle(D2D1::RoundedRect(RectF(x, y, x + w, y + 28), 6, 6), fade(Point2F(0, y), Point2F(0, y + 28), {{0, hue(0x2C4650)}, {1, hue(0x162A34)}}).Get());
-        plate(RectF(x, y, x + w, y + 28), 6, hue(0, 0), hue(kPale, 0.45f));
-        text(name, RectF(x, y - 1, x + w, y + 27), kStrong, 13.5f, hue(kCream), kMiddle);
-        return x + w + 7;
+        const float w = std::max(30.0f, 18.0f + 8.4f * static_cast<float>(name.size()));
+        panel(RectF(x, y, x + w, y + 28), 0.7f);
+        text(name, RectF(x, y, x + w, y + 28), kText, 14, hue(kCream), kMiddle);
+        return x + w + 5;
     }
 
     void page_controls() {
-        back_heading(L"Controls", L"A controller works as soon as it is plugged in.");
-        plate(RectF(kLeft - 14, 98, kLeft + 700, 566), 12, hue(0x061019, 0.74f), hue(kGold, 0.26f));
+        back_heading(L"Controls", L"");
+        if (art_) whole(pad_, 786, 230);
+        panel(RectF(kLeft - 14, 94, kLeft + 700, 606));
         struct Line {
             std::vector<const wchar_t *> keys;
             const wchar_t *pad, *what;
         };
         const Line lines[] = {
-            {{L"←", L"↑", L"↓", L"→"}, L"Left stick", L"Move"},
-            {{L"A"}, L"Square  /  X", L"Attack"},
-            {{L"S"}, L"Triangle  /  Y", L"Charge attack"},
-            {{L"X"}, L"Circle  /  B", L"Musou attack"},
-            {{L"Z"}, L"Cross  /  A", L"Jump, get on a horse, confirm"},
-            {{L"Q"}, L"L1  /  LB", L"Guard, camera behind you"},
-            {{L"W"}, L"R1  /  RB", L"Bow"},
-            {{L"1"}, L"L2  /  LT", L"Officers' names and health on and off"},
-            {{L"2"}, L"R2  /  RT", L"Whole map or local map"},
-            {{L"3"}, L"L3  /  left stick pressed", L"Your horse, if Summon horse is on"},
+            {{L"\u2190", L"\u2191", L"\u2193", L"\u2192"}, L"Left stick", L"Move"},
+            {{L"A"}, L"Square / X", L"Attack"},
+            {{L"S"}, L"Triangle / Y", L"Charge attack"},
+            {{L"X"}, L"Circle / B", L"Musou attack"},
+            {{L"Z"}, L"Cross / A", L"Jump, get on a horse, confirm"},
+            {{L"Q"}, L"L1 / LB", L"Guard, camera behind you"},
+            {{L"W"}, L"R1 / RB", L"Bow"},
+            {{L"1"}, L"L2 / LT", L"Officers' names and health"},
+            {{L"2"}, L"R2 / RT", L"Whole map or local map"},
+            {{L"3"}, L"L3 / left stick", L"Your horse, if Summon horse is on"},
             {{L"Enter"}, L"Start", L"Pause"},
-            {{L"Backspace"}, L"Select  /  Back", L"Select"},
+            {{L"Backspace"}, L"Select / Back", L"Select"},
             {{L"F10"}, L"", L"All settings, in the game"},
             {{L"F11"}, L"", L"Full screen on and off"},
         };
-        text(L"KEYBOARD", RectF(kLeft + 8, 106, kLeft + 200, 130), kStrong, 12, hue(kGold), kLeftSide, 1, 1.6f);
-        text(L"CONTROLLER", RectF(kLeft + 196, 106, kLeft + 400, 130), kStrong, 12, hue(kGold), kLeftSide, 1, 1.6f);
-        float y = 134;
+        text(L"Keyboard", RectF(kLeft + 8, 104, kLeft + 200, 130), kStrong, 13.5f, hue(kGold));
+        text(L"Controller", RectF(kLeft + 200, 104, kLeft + 400, 130), kStrong, 13.5f, hue(kGold));
+        float y = 136;
         for (const Line &l : lines) {
             float x = kLeft + 8;
             for (const wchar_t *k : l.keys) x = cap(x, y, k);
-            text(l.pad, RectF(kLeft + 196, y, kLeft + 370, y + 28), kText, 15, hue(kPale));
-            text(l.what, RectF(kLeft + 384, y, kLeft + 690, y + 28), kText, 15.5f, hue(kCream));
-            y += 30.4f;
+            text(l.pad, RectF(kLeft + 200, y, kLeft + 380, y + 28), kText, 15, hue(kPale));
+            text(l.what, RectF(kLeft + 390, y, kLeft + 694, y + 28), kText, 15, hue(kCream));
+            y += 33;
         }
-        footer(false);
+        footer();
     }
 
     void page_stopped() {
+        if (art_) whole(sage_, 640, 60);
         back_heading(L"The game stopped", L"");
         text(stopped_, RectF(kLeft, 92, kLeft + 700, 134), kText, 16, hue(kCream), kLeftSide, 2);
-        text(L"Often a newer driver for the graphics card fixes this. Check too that your discs are still in their place.", RectF(kLeft, 136, kLeft + 700, 182), kText, 15, hue(kPale), kLeftSide, 2);
+        text(L"Often a newer driver for the graphics card fixes this. Check too that your discs are still in their place.", RectF(kLeft, 138, kLeft + 700, 184), kText, 15, hue(kPale), kLeftSide, 2);
         if (!log_.empty()) {
-            plate(RectF(kLeft - 2, 196, kLeft + 740, 418), 10, hue(0x03090E, 0.84f), hue(kGold, 0.26f));
+            panel(RectF(kLeft - 2, 196, kLeft + 740, 418));
             float y = 208;
             for (const std::string &line : log_) {
                 text(line, RectF(kLeft + 14, y, kLeft + 726, y + 20), kMono, 12.5f, hue(kPale));
@@ -1546,10 +1574,10 @@ private:
             }
         }
         const float y = log_.empty() ? 214.0f : 444.0f;
-        main_button(kPlay, RectF(kLeft, y, kLeft + 210, y + 58), L"Play again", can_play());
-        button(kOpenLog, RectF(kLeft + 234, y + 11, kLeft + 350, y + 47), L"Open the log");
-        button(kCopy, RectF(kLeft + 364, y + 11, kLeft + 520, y + 47), L"Copy for a report");
-        footer(false);
+        button(kPlay, RectF(kLeft, y, kLeft + 230, y + 54), L"Play again", can_play(), 21);
+        button(kOpenLog, RectF(kLeft + 242, y + 6, kLeft + 442, y + 48), L"Open the log", true, 15);
+        button(kCopy, RectF(kLeft + 454, y + 6, kLeft + 714, y + 48), L"Copy for a report", true, 15);
+        footer();
     }
 
     void show(Page page) {
@@ -1562,6 +1590,9 @@ private:
         }
     }
 
+    // From the page's units to the window's dots.
+    void page_place() { t_->SetTransform(D2D1::Matrix3x2F::Scale(scale(), scale()) * D2D1::Matrix3x2F::Translation(ox_, oy_)); }
+
     void draw(ID2D1RenderTarget *target) {
         t_ = target;
         t_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -1569,7 +1600,10 @@ private:
         t_->SetTextRenderingParams(smooth_.Get());
         scene();
         const float s = scale(), x = (width_ - kW * s) / 2, y = (height_ - kH * s) / 2;
-        const auto page_at = [&](float shift) { t_->SetTransform(D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Translation(x + shift * s, y)); };
+        const auto page_at = [&](float shift) {
+            ox_ = x + shift * s, oy_ = y;
+            page_place();
+        };
         const float in = ease(turn_);
         if (turn_ < 1) {
             alpha_ = 1 - std::min(1.0f, in * 2);
@@ -1582,19 +1616,12 @@ private:
         if (alpha_ > 0) show(page_);
         alpha_ = 1;
         page_at(0);
-        if (!couch_) {
+        if (!couch_)
             for (const int id : {kMinimize, kClose}) {
                 const Rect r = id == kClose ? RectF(kW - 46, 0, kW, 34) : RectF(kW - 92, 0, kW - 46, 34);
-                const float g = lit_of(id), cx = (r.left + r.right) / 2, cy = 17;
-                if (g > 0.01f) t_->FillRectangle(r, ink(id == kClose ? hue(0xC43A26, 0.9f * g) : hue(0xFFFFFF, 0.14f * g)));
-                if (id == kMinimize) t_->DrawLine(Point2F(cx - 5, cy + 0.5f), Point2F(cx + 5, cy + 0.5f), ink(hue(kCream, 0.9f)), 1.2f);
-                else {
-                    t_->DrawLine(Point2F(cx - 4.6f, cy - 4.6f), Point2F(cx + 4.6f, cy + 4.6f), ink(hue(kCream, 0.9f)), 1.2f);
-                    t_->DrawLine(Point2F(cx - 4.6f, cy + 4.6f), Point2F(cx + 4.6f, cy - 4.6f), ink(hue(kCream, 0.9f)), 1.2f);
-                }
+                text(id == kClose ? L"\u00D7" : L"-", r, kText, id == kClose ? 17.0f : 24.0f, hue(lit_of(id) > 0.4f ? kGold : kCream), kMiddle);
                 item(id, r);
             }
-        }
         t_->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 };
