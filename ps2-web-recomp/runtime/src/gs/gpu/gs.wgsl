@@ -653,6 +653,10 @@ var<private> smooth_shift: vec2<f32> = vec2<f32>(0.0, 0.0);
 // that shows them in turn. Those need the rounder filter from row to row.
 var<private> smooth_rows: bool = false;
 
+// How solid the place is that sample_smooth made, at the edge of what is painted (128: all of it, or not at the edge). Its faint edges are wider than the texels were. A picture
+// drawn from front to back would keep what comes behind it away from them, and be left with a black rim: they leave no depth.
+var<private> smooth_cover: f32 = 128.0;
+
 fn box_between(low: vec2<f32>, high: vec2<f32>, size: vec2<f32>) -> vec4<i32> {
     smooth_rows = high.y - low.y > size.y * 1.5;
     let part = fract(low);
@@ -686,17 +690,20 @@ fn sample_smooth(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     var seen = vec3<f32>(0.0);
     var plain = vec3<f32>(0.0);
     var cover = 0.0;
+    var least = 255u;
     for (var j = 0; j < 4; j = j + 1) {
         for (var i = 0; i < 4; i = i + 1) {
             let c = fetch(s, clamp(x0 + i - 1, smooth_box.x, smooth_box.z), clamp(y0 + j - 1, smooth_box.y, smooth_box.w), k);
             let w = wx[i] * wy[j];
             let a = f32(c >> 24u);
+            least = min(least, c >> 24u);
             let rgb = vec3<f32>(f32(c & 0xFFu), f32((c >> 8u) & 0xFFu), f32((c >> 16u) & 0xFFu));
             plain = plain + rgb * w;
             seen = seen + rgb * w * a;
             cover = cover + a * w;
         }
     }
+    smooth_cover = select(128.0, cover, least == 0u);
     var rgb = plain;
     if (cover > 0.5) {
         rgb = seen / cover;  // (what is not there has no say in the colour)
@@ -1093,6 +1100,10 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
         }
     }
 
+    if (smooth_cover < 100.0 && has(s, F_ABE)) {
+        write_z = false;
+    }
+
     if (write_fb) {
         let colclamp = has(s, F_COLCLAMP);
         if (has(s, F_ABE) && (!has(s, F_PABE) || (a & 0x80) != 0)) {
@@ -1233,6 +1244,7 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
     let v1 = v0 + VERTEX_WORDS;
     var at: Attr;
     smooth_box = vec4<i32>(0, 0, -1, -1);  // (of the primitive before)
+    smooth_cover = 128.0;
     tex_places = 0.0;
     switch kind {
         case 0u {

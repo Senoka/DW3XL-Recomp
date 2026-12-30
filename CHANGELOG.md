@@ -2,6 +2,10 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.13.2 (2026-12-30)
+
+- **Fixed:** above 1x the officer on the character selection screen had a black rim around him, made by SMOOTH FONT.
+
 ## 1.13.1 (2026-12-30)
 
 - **The launcher looks like the game.** Its title screen, buttons, frames, officers and letters are the game's own, read from your disc when it opens. None of them are in the download. Until it knows your disc it is a plain window.

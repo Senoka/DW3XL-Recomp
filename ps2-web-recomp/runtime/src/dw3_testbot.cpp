@@ -248,7 +248,33 @@ void hit_log() {
     std::fflush(out);
 }
 
+// Tests: PS2_DW3_POKE="from-to:address:word;..." (hexadecimal words) keeps words of the game's memory for some frames, to
+// enter a stage that is not open yet; PS2_DW3_LIST="frame:p0:p1:p2:what;..." puts a row into the game's list of messages
+// and scenes (0x364A90; what = 4: scene p0 + 3 of the stage, 1F: the action at 0x225F80).
+void test_pokes() {
+    static const char *const pokes = std::getenv("PS2_DW3_POKE"), *const rows = std::getenv("PS2_DW3_LIST");
+    if (!pokes && !rows) return;
+    const unsigned long long now = ps2::frame_count();
+    for (const char *p = pokes; p; p = std::strchr(p, ';'), p = p ? p + 1 : p) {
+        unsigned long long from, to;
+        unsigned at, word;
+        if (std::sscanf(p, "%llu-%llu:%x:%x", &from, &to, &at, &word) == 4 && now >= from && now <= to) st32(at, word);
+    }
+    static unsigned long long done = 0;
+    for (const char *p = rows; p && now != done; p = std::strchr(p, ';'), p = p ? p + 1 : p) {
+        unsigned long long when;
+        unsigned v[4];
+        if (std::sscanf(p, "%llu:%x:%x:%x:%x", &when, &v[0], &v[1], &v[2], &v[3]) != 5 || now != when) continue;
+        const std::uint32_t n = ld16(0x003651EEu), row[6] = {v[0], v[1], v[2], 0, 0, v[3]};
+        for (std::uint32_t k = 0; k < 6; ++k) st32(0x00364A90u + n * 0x18u + 4 * k, row[k]);
+        st16(0x003651EEu, static_cast<std::uint16_t>(n + 1));
+        std::fprintf(stderr, "[test] frame %llu: row %u: %X %X %X, %X; stage %u battle %u\n", now, n, v[0], v[1], v[2], v[3], ld8(0x0033490Du), ld8(0x0033490Cu));
+    }
+    done = now;
+}
+
 void step() {
+    test_pokes();
     hit_log();
     drop();
     static const bool on = std::getenv("PS2_DW3_BOT") != nullptr;
