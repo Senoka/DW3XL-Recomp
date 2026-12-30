@@ -71,6 +71,10 @@ DEMO_CODE = {
 #    again. After that everything it draws is broken: on a PS2 there were never so many. The opening of
 #    Chang Ban, which flies over the whole valley, had them from view 4.5 on: a brown wall for four
 #    seconds. The list moves up as well (0x70040000) and has room for 13,000.
+#  - A line checked against the ground (the camera's walls, arrows: 0x17C460) first lists every square of the
+#    box round it from 0x70000000 up, 0x90 bytes each (0x17CE10, read again in 0x17CC30). The 114th writes
+#    1.0 on 0x70003FFC: from then on the drawing went to a wrong address and the picture stayed white (He Fei
+#    after Sun Quan's jump). The list moves to expanded RAM, 0x0A800000-0x0AF20000: room for the largest map.
 # address: (original word, new word)
 # What a movement sounds like (0x144150) is played where the man is, not at one volume for everybody on
 # the map: by 0x16B870(group, sound, note, place) as a few lines above it does for sound 0x15, in
@@ -105,6 +109,8 @@ VIEW_OPTIONS = {
     0x0017F9B0: (0x3C023F00, 0x8C020000 | FLOOR_WORD),  # lui v0,0x3F00 -> lw v0,FLOOR_WORD(zero)
 }
 TERRAIN_LISTS = {
+    0x0017CE18: (0x3C0B7000, 0x3C0B0A80),                           # lui t3,0x7000 -> 0x0A80: the squares under a line
+    0x0017CC3C: (0x3C0C7000, 0x3C0C0A80),                           # lui t4,0x7000 -> 0x0A80
     0x0017F174: (0x3C127000, 0x3C127008),                           # lui s2,0x7000 -> 0x7008: strips from 0x70080000
     **{at: (word, word | 4) for at, word in {                       # lui v0/v1,0x7000 -> 0x7004: where the list of things starts
         0x0017D36C: 0x3C027000, 0x0017D3D8: 0x3C037000, 0x0017D41C: 0x3C037000, 0x0017D4A8: 0x3C037000, 0x0017D80C: 0x3C027000,

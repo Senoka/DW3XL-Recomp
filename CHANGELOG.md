@@ -2,6 +2,10 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.13.3 (2026-12-30)
+
+- **Fixed:** the screen could stay white at He Fei after Sun Quan's jump over the bridge, if you were guarding when the scene ended.
+
 ## 1.13.2 (2026-12-30)
 
 - **Fixed:** above 1x the officer on the character selection screen had a black rim around him, made by SMOOTH FONT.
