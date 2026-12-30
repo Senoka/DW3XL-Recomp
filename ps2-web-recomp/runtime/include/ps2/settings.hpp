@@ -88,6 +88,8 @@ struct Values {
     float fov = 41.5f;                   // battle camera field of view in degrees, 41.5 (the game) to 75
     std::uint32_t camera_angle = 0;      // the battle camera raised, 0 (the game's own) to 5: 6 degrees more with each (dw3_camera.cpp)
     std::uint32_t camera_speed = 5;      // how fast the right stick turns it, 1-10
+    std::uint32_t turn_lock = 1;         // 1 = attacks go where the game turns them, 0 = the stick turns you all through an attack (dw3_controls.cpp)
+    std::uint32_t horse_call = 0;        // 1 = L3 brings your horse
     Effects effects{};                   // the effects on the battle's picture (settings_lists.hpp), all off
     std::uint32_t battle_sounds = 1;     // 0: every sound the game asks for, 1: calm, 2: livelier (dw3_sound.cpp)
     std::uint32_t ee_rate = 200;    // emulated CPU speed in percent of the PS2's, 100-300: at 100 a 120-person fight runs at half speed

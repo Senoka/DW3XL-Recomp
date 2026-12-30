@@ -1515,6 +1515,7 @@ private:
             {{L"W"}, L"R1  /  RB", L"Bow"},
             {{L"1"}, L"L2  /  LT", L"Officers' names and health on and off"},
             {{L"2"}, L"R2  /  RT", L"Whole map or local map"},
+            {{L"3"}, L"L3  /  left stick pressed", L"Your horse, with Summon horse on"},
             {{L"Enter"}, L"Start", L"Pause"},
             {{L"Backspace"}, L"Select  /  Back", L"Select"},
             {{L"F10"}, L"", L"All settings, in the game"},
@@ -1528,7 +1529,7 @@ private:
             for (const wchar_t *k : l.keys) x = cap(x, y, k);
             text(l.pad, RectF(kLeft + 196, y, kLeft + 370, y + 28), kText, 15, hue(kPale));
             text(l.what, RectF(kLeft + 384, y, kLeft + 690, y + 28), kText, 15.5f, hue(kCream));
-            y += 32.6f;
+            y += 30.4f;
         }
         footer(false);
     }

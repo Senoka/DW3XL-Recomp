@@ -307,6 +307,22 @@
       "defaults": {"camera_speed": "5"}
     },
     {
+      "id": "turn_lock",
+      "label": "Turn Lock",
+      "group": "Battles",
+      "help": "Off lets the left stick turn you during attacks.",
+      "choices": [{"label": "On, Original", "set": {"turn_lock": "1"}}, {"label": "Off", "set": {"turn_lock": "0"}}],
+      "defaults": {"turn_lock": "1"}
+    },
+    {
+      "id": "horse_call",
+      "label": "Summon Horse",
+      "group": "Battles",
+      "help": "Press L3, or 3 on the keyboard, and your horse comes.",
+      "choices": [{"label": "Off", "set": {"horse_call": "0"}}, {"label": "On", "set": {"horse_call": "1"}}],
+      "defaults": {"horse_call": "0"}
+    },
+    {
       "id": "view_distance",
       "label": "View Distance",
       "group": "Picture",

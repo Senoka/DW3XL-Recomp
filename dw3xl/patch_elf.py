@@ -669,6 +669,28 @@ CAMERA_CODE = {CAMERA_CAVE: camera_words(0x0018D0A0), CAMERA_CAVE + 0x30: camera
 CAMERA_HOOK = {**{a: (0x0C063428, 0x0C000000 | (CAMERA_CAVE >> 2)) for a in (0x0018C374, 0x0018CEBC, 0x0018CF48, 0x0018CFE4, 0x0018D084)},
                **{a: (0x0C063DAC, 0x0C000000 | (CAMERA_CAVE + 0x30 >> 2)) for a in (0x0018CD04, 0x0018CD8C, 0x0018CE1C)}}
 
+# How a player is controlled (dw3_controls.cpp). In 0x13F070, once somebody (s0) is attacking and before the game
+# decides which way they turn: the runtime may have settled it (v1 = 1, the turn_lock setting). And before the
+# horses move (0x14EDB0), once a frame: a player's horse is called with L3 (horse_call).
+TURN_CAVE, HORSE_CAVE = 0x0606BD80, 0x0606BDC0
+CONTROLS_HOOK = {0x0013F68C: (0x8E05002C, 0x08000000 | (TURN_CAVE >> 2)),   # lw a1,0x2C(s0) -> j the cave
+                 0x0013F690: (0x90A3000D, 0x00000000),   # lbu v1,0xD(a1) -> nop (done there)
+                 0x0014EDB0: (0x27BDFFB0, 0x08000000 | (HORSE_CAVE >> 2))}   # addiu sp,sp,-0x50 -> j the cave (delay slot: lui at,0x33)
+CONTROLS_CODE = {
+    TURN_CAVE: [0x0000000D,   # break: v1 = 1: settled
+                0x8E05002C,   # lw a1,0x2C(s0)
+                0x10600003,   # beqz v1,+3
+                0x00000000,   # nop
+                0x08000000 | (0x0013F880 >> 2),   # j 0x13F880
+                0x00000000,   # nop
+                0x08000000 | (0x0013F694 >> 2),   # j 0x13F694
+                0x90A3000D],  # lbu v1,0xD(a1)
+    HORSE_CAVE: [0x0000000D,   # break: the runtime's cue
+                 0x27BDFFB0,   # addiu sp,sp,-0x50
+                 0x08000000 | (0x0014EDB8 >> 2),   # j 0x14EDB8
+                 0x3C010033],  # lui at,0x33
+}
+
 # The local map: who gets one of its 340 dots (dw3_localmap.cpp). Between the loop that marks who is in
 # reach (0x15F878) and the one that draws, the runtime sorts the list (s3 = the HUD).
 LOCAL_PICK_CAVE = 0x0606BC20
@@ -1919,7 +1941,7 @@ def main():
     think = [i for i, q in enumerate(patches) if q[1] == 0x001824F0]
     assert len(think) == 1 and patches[think[0]][3] == 0x08000000 | (0x06067240 >> 2), 'unexpected hook at the start of the think routine'
     patches[think[0]] = (*patches[think[0]][:3], 0x08000000 | (MOOD_CAVE >> 2))
-    for hook, code in ((LOCAL_PICK_HOOK, LOCAL_PICK_CODE), (SOUND_HOOK, SOUND_CODE), ({}, MOOD_CODE), (LANDS_HOOK, LANDS_CODE), (CAMERA_HOOK, CAMERA_CODE)):
+    for hook, code in ((LOCAL_PICK_HOOK, LOCAL_PICK_CODE), (SOUND_HOOK, SOUND_CODE), ({}, MOOD_CODE), (LANDS_HOOK, LANDS_CODE), (CAMERA_HOOK, CAMERA_CODE), (CONTROLS_HOOK, CONTROLS_CODE)):
         for address, (was, now) in hook.items():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))

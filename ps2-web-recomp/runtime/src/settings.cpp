@@ -141,6 +141,8 @@ Values clamped(Values v) {
     v.fov = std::clamp(v.fov, 41.5f, 75.0f);
     v.camera_angle = std::min(v.camera_angle, 5u);
     v.camera_speed = std::clamp(v.camera_speed, 1u, 10u);
+    v.turn_lock = std::min(v.turn_lock, 1u);
+    v.horse_call = std::min(v.horse_call, 1u);
     v.battle_sounds = std::min(v.battle_sounds, 2u);
     for (int i = 0; i < kEffects; ++i) v.effects[i] = static_cast<std::uint8_t>(std::min<int>(v.effects[i], kEffectRows[i].count - 1));
     v.view_distance = std::clamp(v.view_distance, 0.5f, 5.0f);
@@ -188,6 +190,8 @@ void load(const std::string &path) {
             else if (key == "fov") v.fov = static_cast<float>(std::atof(value.c_str()));
             else if (key == "camera_angle") v.camera_angle = static_cast<std::uint32_t>(std::max(std::atoi(value.c_str()), 0));
             else if (key == "camera_speed") v.camera_speed = static_cast<std::uint32_t>(std::max(std::atoi(value.c_str()), 0));
+            else if (key == "turn_lock") v.turn_lock = static_cast<std::uint32_t>(std::atoi(value.c_str()));
+            else if (key == "horse_call") v.horse_call = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else
                 for (int i = 0; i < kEffects; ++i)
                     if (key == kEffectRows[i].key) v.effects[i] = static_cast<std::uint8_t>(std::clamp(std::atoi(value.c_str()), 0, 99)), said[static_cast<std::size_t>(i)] = true;
@@ -267,6 +271,11 @@ bool save() {
         << "camera_angle=" << g_values.camera_angle << "\n"
         << "# camera_speed: how fast the right stick turns the battle camera, 1-10.\n"
         << "camera_speed=" << g_values.camera_speed << "\n"
+        << "# turn_lock: 1 = as in the original game: you turn only as an attack begins, and to an enemy close by; 0 = the stick turns you\n"
+        << "# all through an attack.\n"
+        << "turn_lock=" << g_values.turn_lock << "\n"
+        << "# horse_call: 1 = L3 (3 on the keyboard) brings your horse, 0 = off, as in the original game.\n"
+        << "horse_call=" << g_values.horse_call << "\n"
         << "# How many of a big battle's swings, hits and shouts are heard at once (your own always are).\n"
         << "# 1 = calm, 2 = livelier, 0 = all of them.\n"
         << "battle_sounds=" << g_values.battle_sounds << "\n"

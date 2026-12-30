@@ -52,6 +52,8 @@ scripts work with off your disc; `packaging/make_play_package.ps1 -Llvm <folder 
 | `dlss` | What connects NVIDIA DLSS (its files are not in here) |
 | `kit`, `packaging` | Building from a disc, and making the download |
 
+What is new in each version: [CHANGELOG.md](CHANGELOG.md).
+
 ## Credits and licence
 
 Made by [Senoka](https://github.com/Senoka) with [Claude](https://claude.com/claude-code) (Anthropic) and Codex (OpenAI), which wrote much of the code. It builds on the work of

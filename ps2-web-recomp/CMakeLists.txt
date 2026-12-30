@@ -64,6 +64,7 @@ add_library(ps2runtime STATIC
     runtime/src/dw3_menu_art.cpp
     runtime/src/dw3_buttons.cpp
     runtime/src/dw3_camera.cpp
+    runtime/src/dw3_controls.cpp
     runtime/src/dw3_squads.cpp
     runtime/src/dw3_target.cpp
     runtime/src/vu_units.cpp

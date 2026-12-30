@@ -97,6 +97,8 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
                  0 = every swing, hit and shout. What you do is always heard
   camera_angle   raises the battle camera, 0 (original) to 5. The right stick turns it, and
                  tips it up and down; camera_speed (1 to 10) is how fast
+  turn_lock      0: the left stick turns you during attacks (1 = original)
+  horse_call     1: L3 brings your horse (0 = original)
   widescreen, fov, fsr, soldier_models, cpu_threads: explained in settings.ini
 
 Resolution and widescreen apply after restarting; squad and battle sizes need

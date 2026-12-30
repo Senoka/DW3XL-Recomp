@@ -407,6 +407,7 @@ void set_axis(int pad, int axis, std::uint8_t value) {
     if (pad >= 0 && pad < 2 && axis >= 0 && axis < 4) g_pads[pad].axes[axis] = value;
 }
 
+std::uint16_t buttons(int pad) { return pad >= 0 && pad < 2 ? g_pads[pad].buttons : std::uint16_t{0}; }
 std::uint8_t axis(int pad, int axis) { return pad >= 0 && pad < 2 && axis >= 0 && axis < 4 ? g_pads[pad].axes[axis] : 0x80; }
 
 void set_pressure(int pad, int button, std::uint8_t value) {

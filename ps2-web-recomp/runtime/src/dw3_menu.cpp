@@ -78,7 +78,7 @@ constexpr std::uint32_t kArtBlock = 0x2A20u, kArtW = 128, kArtH = 64;
 constexpr std::uint32_t kSentinel = 0x0A7FFFE0u;
 constexpr std::int32_t kBudget = 0x40000000;
 
-enum Row { kView, kTroops, kSoldiersShown, kBattle, kSquad, kResolution, kCpu, kWide, kFov, kAngle, kSpeed, kFsr, kSmooth, kModels, kFighting, kSounds, kDefault, kBack, kRows };
+enum Row { kView, kTroops, kSoldiersShown, kBattle, kSquad, kResolution, kCpu, kWide, kFov, kAngle, kSpeed, kTurn, kCall, kFsr, kSmooth, kModels, kFighting, kSounds, kDefault, kBack, kRows };
 
 std::uint32_t g_gp = 0;
 std::uint32_t g_row = 0;         // the row the page was left on
@@ -366,9 +366,11 @@ void title(Packet &p, float x, float y, std::uint32_t z, Colour c) {
 
 using settings::Values;
 
-constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLDIERS", "BATTLE SIZE", "SQUAD SIZE", "RESOLUTION", "CPU POWER", "WIDESCREEN", "FIELD OF VIEW", "CAMERA ANGLE", "CAMERA SPEED", "FSR UPSCALING", "SMOOTH FONT", "SOLDIER MODELS", "FIGHTERS", "BATTLE SOUNDS", "DEFAULT", "BACK"};
+constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLDIERS", "BATTLE SIZE", "SQUAD SIZE", "RESOLUTION", "CPU POWER", "WIDESCREEN", "FIELD OF VIEW", "CAMERA ANGLE", "CAMERA SPEED", "TURN LOCK", "SUMMON HORSE", "FSR UPSCALING", "SMOOTH FONT", "SOLDIER MODELS", "FIGHTERS", "BATTLE SOUNDS", "DEFAULT", "BACK"};
 // Top to bottom. The page is round: the long names sit where it is widest.
-constexpr Row kOrder[kRows] = {kResolution, kWide, kSmooth, kFsr, kFov, kAngle, kSpeed, kView, kTroops, kSoldiersShown, kModels, kBattle, kSquad, kFighting, kSounds, kCpu, kDefault, kBack};
+constexpr Row kOrder[kRows] = {kResolution, kWide, kSmooth, kFsr, kFov, kAngle, kSpeed, kTurn, kCall, kView, kTroops, kSoldiersShown, kModels, kBattle, kSquad, kFighting, kSounds, kCpu, kDefault, kBack};
+
+constexpr bool on_off(Row row) { return row == kWide || row == kFsr || row == kSmooth || row == kTurn || row == kCall; }
 
 // The second page: a preset, the effects, and the same two last rows.
 constexpr int kShown = 8;  // settings that fit
@@ -414,6 +416,8 @@ Step step_of(Row row, const Values &v) {
     case kSounds: return {v.battle_sounds == 1 ? 0 : v.battle_sounds ? 1 : 2, 3};
     case kFov: return {nearest(kFovs, v.fov), static_cast<int>(kFovs.size())};
     case kAngle: return {nearest(kCameraAngles, v.camera_angle), static_cast<int>(kCameraAngles.size())};
+    case kTurn: return {v.turn_lock ? 0 : 1, 2};
+    case kCall: return {v.horse_call ? 0 : 1, 2};
     case kSpeed: return {nearest(kCameraSpeeds, v.camera_speed), static_cast<int>(kCameraSpeeds.size())};
     default: return {0, 0};
     }
@@ -437,6 +441,8 @@ void set_step(Row row, Values &v, int at) {
     case kSounds: v.battle_sounds = at == 0 ? 1u : at == 1 ? 2u : 0u; break;
     case kFov: v.fov = kFovs[at]; break;
     case kAngle: v.camera_angle = kCameraAngles[at]; break;
+    case kTurn: v.turn_lock = at == 0 ? 1u : 0u; break;
+    case kCall: v.horse_call = at == 0 ? 1u : 0u; break;
     case kSpeed: v.camera_speed = kCameraSpeeds[at]; break;
     default: break;
     }
@@ -537,6 +543,10 @@ About about(Row row, const Values &v) {
         return {v.fov < 41.6f ? "How wide the view is in battle.\nAs in the original game." : say("How wide the view is in battle.\n%.0f degrees, originally 41.", static_cast<double>(v.fov)), ""};
     case kAngle:
         return {v.camera_angle ? "Height of the camera in battle.\nRaised, looking down." : "Height of the camera in battle.\nAs in the original game.", ""};
+    case kTurn:
+        return {v.turn_lock ? "Attacks hold you to one direction.\nAs in the original game." : "Attacks do not hold your direction.\nThe left stick turns you.", ""};
+    case kCall:
+        return {v.horse_call ? "L3 brings your horse to you.\nPress the left stick, or key 3." : "L3 brings your horse to you.\nOff, as in the original game.", ""};
     case kSpeed:
         return {"How fast the right stick turns\nthe camera in battle.", ""};
     case kDefault: return {"Sets this page as in the original\ngame, with CPU power at 200%.", ""};
@@ -701,7 +711,7 @@ void draw_page(Packet &p) {
         if (lists(i)) {
             box(kBoxes, 272, 288, c, 32, 236);
             word(p, "V", 414, middle - 5, 20, 32, c);
-        } else if (!g_second && i < settings_rows() && (kOrder[i] == kWide || kOrder[i] == kFsr || kOrder[i] == kSmooth)) {
+        } else if (!g_second && i < settings_rows() && on_off(kOrder[i])) {
             const Step s = step_at(i, v);
             for (int k = 0; k < 2; ++k) {
                 const float x = k ? 370.0f : 240.0f;
@@ -879,6 +889,8 @@ void page_input(Cpu &c) {
         v.battle_sounds = 0;
         v.camera_angle = original.camera_angle;
         v.camera_speed = original.camera_speed;
+        v.turn_lock = original.turn_lock;
+        v.horse_call = original.horse_call;
         keep(v);
         sound(c, 3);
     } else if (lists(row)) {
@@ -894,7 +906,7 @@ void page_input(Cpu &c) {
         if (to == s.at && !own) return;
         step_to(row, v, to);
         keep(v);
-        sound(c, !g_second && (kOrder[row] == kWide || kOrder[row] == kFsr || kOrder[row] == kSmooth) ? 1 : 0xE);
+        sound(c, !g_second && on_off(kOrder[row]) ? 1 : 0xE);
     }
 }
 
