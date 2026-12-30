@@ -217,12 +217,16 @@
       }
     },
     {
-      "id": "window",
+      "id": "full_screen",
       "label": "Window",
       "group": "Picture",
-      "in": "args",
-      "help": "F11 switches while you play. Big Picture mode is always full screen.",
-      "choices": [{"label": "Window", "args": []}, {"label": "Full Screen", "args": ["--fullscreen"]}]
+      "help": "F11 switches while you play. Exclusive sets the screen itself. Big Picture mode is always full screen.",
+      "choices": [
+        {"label": "Window", "set": {"full_screen": "0"}},
+        {"label": "Full Screen", "set": {"full_screen": "1"}},
+        {"label": "Exclusive", "set": {"full_screen": "2"}}
+      ],
+      "defaults": {"full_screen": "0"}
     },
     {
       "id": "scale",
@@ -268,7 +272,10 @@
         {"label": "60", "set": {"fov": "60"}},
         {"label": "64", "set": {"fov": "64"}},
         {"label": "70", "set": {"fov": "70"}},
-        {"label": "75", "set": {"fov": "75"}}
+        {"label": "75", "set": {"fov": "75"}},
+        {"label": "80", "set": {"fov": "80"}},
+        {"label": "85", "set": {"fov": "85"}},
+        {"label": "90", "set": {"fov": "90"}}
       ],
       "defaults": {"fov": "55"}
     },
@@ -318,8 +325,12 @@
       "id": "horse_call",
       "label": "Summon Horse",
       "group": "Battles",
-      "help": "Press L3, or 3 on the keyboard, and your horse comes.",
-      "choices": [{"label": "Off", "set": {"horse_call": "0"}}, {"label": "On", "set": {"horse_call": "1"}}],
+      "help": "Your horse comes when you press the button. Hold it to get on as well.",
+      "choices": [
+        {"label": "Off", "set": {"horse_call": "0"}},
+        {"label": "L3, or 3 on the Keyboard", "set": {"horse_call": "1"}},
+        {"label": "D-Pad Up", "set": {"horse_call": "2"}}
+      ],
       "defaults": {"horse_call": "0"}
     },
     {
@@ -651,6 +662,140 @@
       }
     },
     {
+      "id": "vsync",
+      "label": "Vsync",
+      "group": "Picture",
+      "help": "Pictures wait for your screen.",
+      "choices": [{"label": "Off", "set": {"vsync": "0"}}, {"label": "On", "set": {"vsync": "1"}}],
+      "defaults": {"vsync": "1"},
+      "advanced": true
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Troubleshooting",
+      "help": "What draws the pictures.",
+      "choices": [
+        {"label": "Automatic", "set": {"renderer": "0"}},
+        {"label": "DirectX", "set": {"renderer": "1"}},
+        {"label": "Vulkan", "set": {"renderer": "2"}}
+      ],
+      "defaults": {"renderer": "0"},
+      "advanced": true
+    },
+    {
+      "id": "frame_skip",
+      "label": "Frame Skip",
+      "group": "Picture",
+      "help": "A slow PC leaves out pictures and keeps the game's speed.",
+      "choices": [{"label": "Off", "set": {"frame_skip": "0"}}, {"label": "On", "set": {"frame_skip": "1"}}],
+      "defaults": {"frame_skip": "0"},
+      "advanced": true
+    },
+    {
+      "id": "ground_detail",
+      "label": "Ground Detail",
+      "group": "Picture",
+      "help": "Clear ground in the distance.",
+      "choices": [
+        {"label": "Original", "set": {"ground_detail": "0"}},
+        {"label": "2x", "set": {"ground_detail": "1"}},
+        {"label": "4x", "set": {"ground_detail": "2"}},
+        {"label": "8x", "set": {"ground_detail": "3"}},
+        {"label": "16x", "set": {"ground_detail": "4"}}
+      ],
+      "defaults": {"ground_detail": "0"}
+    },
+    {
+      "id": "stick_camera",
+      "label": "Stick Camera",
+      "group": "Picture",
+      "help": "The right stick turns the camera.",
+      "choices": [
+        {"label": "Off", "set": {"stick_camera": "0"}},
+        {"label": "On", "set": {"stick_camera": "1"}},
+        {"label": "Inverted", "set": {"stick_camera": "2"}}
+      ],
+      "defaults": {"stick_camera": "1"}
+    },
+    {
+      "id": "attack_camera",
+      "label": "Attack Camera",
+      "group": "Picture",
+      "help": "Guarding brings the camera behind you in the middle of an attack.",
+      "choices": [{"label": "Off", "set": {"attack_camera": "0"}}, {"label": "On", "set": {"attack_camera": "1"}}],
+      "defaults": {"attack_camera": "0"}
+    },
+    {
+      "id": "names_and_life",
+      "label": "Names and Life",
+      "group": "Battles",
+      "help": "Names and life bars always show. Off: L2 shows and hides them.",
+      "choices": [{"label": "Off", "set": {"names_and_life": "0"}}, {"label": "On", "set": {"names_and_life": "1"}}],
+      "defaults": {"names_and_life": "0"}
+    },
+    {
+      "id": "ally_bars",
+      "label": "Ally Bars",
+      "group": "Battles",
+      "help": "Soldiers on your side have life bars too.",
+      "choices": [{"label": "Off", "set": {"ally_bars": "0"}}, {"label": "On", "set": {"ally_bars": "1"}}],
+      "defaults": {"ally_bars": "0"}
+    },
+    {
+      "id": "bar_style",
+      "label": "Life Bars",
+      "group": "Battles",
+      "help": "The life bars over people.",
+      "choices": [
+        {"label": "Original", "set": {"bar_style": "0"}},
+        {"label": "Squad", "set": {"bar_style": "1"}},
+        {"label": "Framed", "set": {"bar_style": "2"}}
+      ],
+      "defaults": {"bar_style": "0"}
+    },
+    {
+      "id": "musou_pause",
+      "label": "Musou Pause",
+      "group": "Battles",
+      "help": "The battle stops for a moment when a Musou attack begins.",
+      "choices": [{"label": "Off", "set": {"musou_pause": "0"}}, {"label": "On", "set": {"musou_pause": "1"}}],
+      "defaults": {"musou_pause": "1"}
+    },
+    {
+      "id": "charge_reward",
+      "label": "Charge Reward",
+      "group": "Battles",
+      "help": "Filling the Musou gauge by hand, from half or less, gives a bonus and life.",
+      "choices": [{"label": "Off", "set": {"charge_reward": "0"}}, {"label": "On", "set": {"charge_reward": "1"}}],
+      "defaults": {"charge_reward": "0"}
+    },
+    {
+      "id": "sounds_at_once",
+      "label": "Sounds at Once",
+      "group": "Battles",
+      "help": "How many sounds play together.",
+      "choices": [
+        {"label": "Original", "set": {"sounds_at_once": "0"}},
+        {"label": "2x", "set": {"sounds_at_once": "1"}},
+        {"label": "3x", "set": {"sounds_at_once": "2"}}
+      ],
+      "defaults": {"sounds_at_once": "0"}
+    },
+    {
+      "id": "sound_distance",
+      "label": "Sound Distance",
+      "group": "Battles",
+      "help": "How far away you hear a battle.",
+      "choices": [
+        {"label": "Original", "set": {"sound_distance": "0"}},
+        {"label": "2x", "set": {"sound_distance": "1"}},
+        {"label": "3x", "set": {"sound_distance": "2"}},
+        {"label": "4x", "set": {"sound_distance": "3"}}
+      ],
+      "defaults": {"sound_distance": "0"}
+    },
+    {
       "id": "fx_shadows",
       "label": "Shadows",
       "group": "Effects",
@@ -902,6 +1047,32 @@
       "help": "A little noise, as on film.",
       "choices": [{"label": "Off", "set": {"fx_grain": "0"}}, {"label": "Light", "set": {"fx_grain": "1"}}, {"label": "Strong", "set": {"fx_grain": "2"}}],
       "defaults": {"fx_grain": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_sunbeams",
+      "label": "Sunbeams",
+      "group": "Effects",
+      "help": "Sunlight in the air, by day.",
+      "choices": [
+        {"label": "Off", "set": {"fx_sunbeams": "0"}},
+        {"label": "Light", "set": {"fx_sunbeams": "1"}},
+        {"label": "Strong", "set": {"fx_sunbeams": "2"}}
+      ],
+      "defaults": {"fx_sunbeams": "0"},
+      "advanced": true
+    },
+    {
+      "id": "fx_shadow_distance",
+      "label": "Shadow Distance",
+      "group": "Effects",
+      "help": "How far away shadows are drawn.",
+      "choices": [
+        {"label": "Normal", "set": {"fx_shadow_distance": "0"}},
+        {"label": "Far", "set": {"fx_shadow_distance": "1"}},
+        {"label": "Farther", "set": {"fx_shadow_distance": "2"}}
+      ],
+      "defaults": {"fx_shadow_distance": "0"},
       "advanced": true
     },
     {

@@ -173,6 +173,7 @@ struct Command {
     Pipeline pipeline;
     std::uint32_t x, y;
     std::uint32_t param;
+    bool leave = false;   // of a picture that is left out (FRAME SKIP)
 };
 
 struct CommandInfo {
@@ -321,8 +322,15 @@ struct HwJob {
     std::uint32_t ztst = 0;
     bool zwrite = false;
     std::uint32_t items = 0, skin_param = 0;      // meshes to work out first (skin.wgsl)
+    bool leave = false;                           // of a picture that is left out (FRAME SKIP)
     std::vector<HwDraw> draws;
 };
+// FRAME SKIP. The game draws one of its two frames while the other is shown, and its pictures begin and end at no fixed
+// moment of a refresh: so what is left out is decided where a picture begins (the first drawing on the other frame).
+bool g_leave_next = false, g_left_out[2] = {};
+int g_picture = -1;
+int frame_of(std::uint32_t block) { return block == 0 ? 0 : block == 0x8C0u ? 1 : -1; }
+bool left_out_frame(std::uint32_t block) { return frame_of(block) >= 0 && g_left_out[frame_of(block)]; }
 // Soldiers' strips the graphics card makes itself (skin.wgsl) from meshes kept in its memory
 // (soldier_mesh.hpp) and a pose a person. They go into hardware batches with the others.
 // PS2_HW_SKIN=0 (or soldier_drawing=2): off.
@@ -1507,6 +1515,11 @@ void flush_hw();
 
 // The GS thread's share of a batch: decide the texture decodes, hand the primitive records over
 // for binning, and queue the batch's dispatches (decodes, snapshot, raster) in order.
+// GROUND DETAIL: how many places of a texture are taken together at most.
+std::uint32_t ground_places() {
+    static constexpr std::uint32_t kPlaces[5] = {0, 2, 4, 8, 16};
+    return kPlaces[ps2::settings::get().options[ps2::settings::kOptGround]];
+}
 std::uint32_t view_word(int i) { return !g_view_map.on() ? 0u : f2u(i == 0 ? g_view_map.samples : i == 1 ? g_view_map.x : g_view_map.y); }
 void flush_batch_body() {
     Batch &b = g_batch;
@@ -1566,13 +1579,13 @@ void flush_batch_body() {
     // dispatch size are filled in by upload_job, once the batch is binned and the upload layout is known.
     const std::uint32_t param = push_params({0, 0, setup_offset, 0, 0, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run, cache_pixels ? 1u : 0u, 0,
                                              b.fine && b.zte && (b.zpsm == 0x32u || b.zpsm == 0x3Au) && b.maxx < static_cast<int>(kFineW) && b.maxy < static_cast<int>(kFineH) ? fine_base() : 0u,
-                                             view_word(0), view_word(1), view_word(2)});
+                                             view_word(0), view_word(1), view_word(2), ground_places()});
     bin.samples = g_view_map.samples;
     b.fine = false;
     bin.param = param;
     bin.info = note_raster(prims, snapshot);
     bin.command = static_cast<std::uint32_t>(g_commands.size());
-    g_commands.push_back({kRaster, 0, 0, param});
+    g_commands.push_back({kRaster, 0, 0, param, left_out_frame(b.fbp)});
     if (!b.lazy.empty()) {
         {
             const std::lock_guard<std::mutex> lock(g_lazy_mutex);
@@ -1655,7 +1668,8 @@ void flush_hw() {
     h.ztst = b.ztst;
     h.zwrite = b.zwrite;
     // Words 0 and 1 (vertices, triangles) are filled in by upload_job.
-    h.param = push_params({0, 0, h.setup_offset, h.width, h.height, b.zpsm == 0x31u ? 1u << 24 : 1u << 16, h.x | (h.y << 16), h.w | (h.h << 16), b.zwrite ? 1u : 0u, 0u, 0u, 0u, view_word(0), view_word(1), view_word(2)});
+    h.param = push_params({0, 0, h.setup_offset, h.width, h.height, b.zpsm == 0x31u ? 1u << 24 : 1u << 16, h.x | (h.y << 16), h.w | (h.h << 16), b.zwrite ? 1u : 0u, 0u, 0u, ground_places(), view_word(0), view_word(1), view_word(2)});
+    h.leave = left_out_frame(b.setups[1]);
     if (!b.items.empty()) {
         h.items = static_cast<std::uint32_t>(b.items.size() / 4);
         h.skin_param = push_params({arena_append(b.items.data(), b.items.size() * 4), h.items, 0, b.offset[0], b.offset[1]});
@@ -2920,7 +2934,7 @@ void execute(Job &job) {
     static const bool split_raster = std::getenv("PS2_GPU_SPLIT_RASTER") != nullptr;
     for (const Command &c : job.commands) {
         ++g_dispatches[c.pipeline];
-        if (c.pipeline == kRaster && skip_raster) continue;
+        if (c.pipeline == kRaster && (skip_raster || c.leave)) continue;
         if (c.pipeline == kLoadClut && skip_clut) continue;
         if (c.pipeline == kRaster && split_raster) {
             wgpuComputePassEncoderEnd(pass);
@@ -2930,12 +2944,12 @@ void execute(Job &job) {
             current = kPipelines;
         }
         if (c.pipeline == kHwSkin) {
-            encode_skin(pass, job.hw[c.x]);
+            if (!job.hw[c.x].leave) encode_skin(pass, job.hw[c.x]);
             current = kPipelines;
             continue;
         }
         if (c.pipeline == kHwBatch) {
-            if (skip_raster) continue;
+            if (skip_raster || job.hw[c.x].leave) continue;
             wgpuComputePassEncoderEnd(pass);
             wgpuComputePassEncoderRelease(pass);
             pass = encode_hw(enc, job.hw[c.x]);
@@ -3497,11 +3511,13 @@ bool init(Mode m) {
 #else
     // DLSS works with Direct3D 12 only; without it wgpu takes what it likes best (PS2_GPU_BACKEND=dx12 or vulkan: that one).
     const char *const asked = std::getenv("PS2_GPU_BACKEND");
-    const bool direct3d = asked ? !std::strcmp(asked, "dx12") : ps2::settings::dlss() && !upscaler_file(L"dw3_dlss.dll").empty();
+    const int chosen = ps2::settings::get().options[ps2::settings::kOptRenderer];   // 1: Direct3D, 2: Vulkan
+    const bool for_dlss = ps2::settings::dlss() && !upscaler_file(L"dw3_dlss.dll").empty();
+    const bool direct3d = asked ? !std::strcmp(asked, "dx12") : for_dlss || chosen == 1, vulkan = !direct3d && (asked ? !std::strcmp(asked, "vulkan") : chosen == 2);
 again:
     WGPUInstanceExtras extras = {};
     extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
-    extras.backends = direct3d && !g_no_direct3d ? WGPUInstanceBackend_DX12 : asked && !std::strcmp(asked, "vulkan") ? WGPUInstanceBackend_Vulkan : WGPUInstanceBackend_Primary;
+    extras.backends = direct3d && !g_no_direct3d ? WGPUInstanceBackend_DX12 : vulkan && !g_no_direct3d ? WGPUInstanceBackend_Vulkan : WGPUInstanceBackend_Primary;
     // Microsoft's newer shader compiler, where it is; the one that comes with Windows takes far longer over ours.
     const std::wstring compiler = upscaler_file(L"dxcompiler.dll");
     const std::string dxc = compiler.empty() ? std::string() : shader_compiler_path(compiler);
@@ -3528,8 +3544,8 @@ again:
     wgpuInstanceRequestAdapter(g_instance, &options, acb);
     while (!adapter_done) pump();
 #ifndef __EMSCRIPTEN__
-    if (!adapter && direct3d && !g_no_direct3d) {
-        std::fprintf(stderr, "[gpu] Direct3D 12 did not start: without it, and without DLSS\n");
+    if (!adapter && (direct3d || vulkan) && !g_no_direct3d) {
+        std::fprintf(stderr, "[gpu] %s did not start: without it%s\n", vulkan ? "Vulkan" : "Direct3D 12", vulkan ? "" : ", and without DLSS");
         g_no_direct3d = true;
         wgpuInstanceRelease(g_instance);
         goto again;
@@ -4488,6 +4504,7 @@ void effects(const State &s, const std::uint32_t *words) {
     if (!g_hw_on || g_mode == Mode::off) return;  // (getting the picture out and back is the hardware batches' way)
     flush_all();
     const ViewMap map = std::exchange(g_view_map, {});
+    if (left_out_frame((static_cast<std::uint32_t>(s.ctx[(s.prim >> 9) & 1u].frame) & 0x1FFu) * 32u)) return void(g_fx_hw_seen = static_cast<std::uint32_t>(g_hw_jobs.size()));
     const ps2::settings::Values set = ps2::settings::get();
     FxJob f;
     // The frame the people were drawn to; without any, that of the last primitive.
@@ -4830,6 +4847,11 @@ void stats() {
     std::fprintf(stderr, "\n");
 }
 
+WGPUPresentMode g_waiting_mode = WGPUPresentMode_Fifo, g_free_mode = WGPUPresentMode_Fifo;
+bool g_mode_forced = false, g_can_tear = false;
+// VSYNC off: at once, whatever the screen is doing; else (a slow screen) the newest picture at its next refresh.
+WGPUPresentMode unsynced_mode() { return g_can_tear && !ps2::settings::get().options[ps2::settings::kOptVsync] ? WGPUPresentMode_Immediate : g_free_mode; }
+
 void configure_surface() {
     WGPUSurfaceConfiguration config = WGPU_SURFACE_CONFIGURATION_INIT;
     config.device = g_device;
@@ -4900,14 +4922,15 @@ bool attach_surface(const SurfaceTarget &target) {
     // On a screen slower than the game a newer picture replaces one still waiting (mailbox), so the
     // game keeps its speed. PS2_PRESENT_MODE=fifo|mailbox|immediate overrides.
     g_present_mode = WGPUPresentMode_Fifo;
-    if (!target.wait_for_refresh)
-        for (const WGPUPresentMode wanted : {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox})
-            for (std::size_t i = 0; i < caps.presentModeCount; ++i)
-                if (caps.presentModes[i] == wanted) g_present_mode = wanted;
+    for (const WGPUPresentMode wanted : {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox})
+        for (std::size_t i = 0; i < caps.presentModeCount; ++i)
+            if (caps.presentModes[i] == wanted) g_free_mode = wanted;
+    for (std::size_t i = 0; i < caps.presentModeCount; ++i) g_can_tear = g_can_tear || caps.presentModes[i] == WGPUPresentMode_Immediate;
+    if (!target.wait_for_refresh) g_present_mode = unsynced_mode();
     if (const char *mode = std::getenv("PS2_PRESENT_MODE")) {  // fifo | mailbox | immediate
         const WGPUPresentMode forced = mode[0] == 'f' ? WGPUPresentMode_Fifo : mode[0] == 'm' ? WGPUPresentMode_Mailbox : WGPUPresentMode_Immediate;
         for (std::size_t i = 0; i < caps.presentModeCount; ++i)
-            if (caps.presentModes[i] == forced) g_present_mode = forced;
+            if (caps.presentModes[i] == forced) g_present_mode = forced, g_mode_forced = true;
     }
     std::fprintf(stderr, "[gpu] present mode %s\n", g_present_mode == WGPUPresentMode_Fifo ? "fifo" : g_present_mode == WGPUPresentMode_Mailbox ? "mailbox" : "immediate");
     wgpuSurfaceCapabilitiesFreeMembers(caps);
@@ -5023,6 +5046,25 @@ void resize_surface(std::uint32_t width, std::uint32_t height) {
     g_surface_height = height;
     configure_surface();
 }
+
+void set_wait_for_refresh(bool wait) {
+    const WGPUPresentMode mode = wait ? g_waiting_mode : unsynced_mode();
+    if (!g_surface || g_mode_forced || mode == g_present_mode) return;
+    drain();
+    g_present_mode = mode;
+    configure_surface();
+    std::fprintf(stderr, "[gpu] present mode %s\n", mode == WGPUPresentMode_Fifo ? "fifo" : mode == WGPUPresentMode_Mailbox ? "mailbox" : "immediate");
+}
+
+void leave_out() { g_leave_next = true; }
+void draws_on(std::uint32_t block) {
+    const int frame = frame_of(block);
+    if (frame < 0 || frame == g_picture) return;
+    flush_all();   // (what is still to be drawn belongs to the other one)
+    g_picture = frame;
+    g_left_out[frame] = std::exchange(g_leave_next, false);
+}
+bool left_out(std::uint32_t block) { return left_out_frame(block); }
 
 bool has_surface() { return g_surface != nullptr; }
 

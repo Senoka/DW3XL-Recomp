@@ -128,6 +128,9 @@ struct Pixel {
 // gs.wgsl plot() for what gpu.cpp lets through, up to the blending.
 @fragment
 fn fs_tri(in: Corner) -> Pixel {
+    let depth_q = select(in.tex.z, 1.0, in.tex.z == 0.0);
+    let along = dpdx(in.tex.xy / depth_q);
+    let down = dpdy(in.tex.xy / depth_q);
     if (SOFT != 0u) {  // a stretch of soft edges may have others between (gpu.cpp hw_spans)
         let modes = data[in.setup + 7u];
         if ((data[in.setup] & F_ATE) == 0u || (modes & 7u) == 1u || ((modes >> 4u) & 3u) != 1u) {
@@ -163,7 +166,34 @@ fn fs_tri(in: Corner) -> Pixel {
         if (s.dec == 0xFFFFFFFFu) {
             s.tf = fmt_of(s.tpsm, s.tbp, s.tbw);
         }
-        let t = sample(s, u, v, k);
+        var t = sample(s, u, v, k);
+        let places = f32(prm(11u));
+        if (places > 1.0 && !has(s, F_FST) && has(s, F_BILINEAR)) {
+            // GROUND DETAIL: a pixel far off covers many texels, and the console takes one place of them. Here places all over
+            // what the pixel covers, along its longer side first, are taken together.
+            let size = vec2<f32>(f32(1u << s.tw), f32(1u << s.th));
+            var long_way = along * size;
+            var short_way = down * size;
+            if (dot(long_way, long_way) < dot(short_way, short_way)) {
+                let other = long_way;
+                long_way = short_way;
+                short_way = other;
+            }
+            let covers = length(long_way);
+            let n = clamp(ceil(covers), 1.0, places);
+            if (n > 1.0 && covers < 4096.0) {
+                let across = select(vec2<f32>(0.0), short_way, dot(short_way, short_way) > 1.0);
+                var sum = vec4<f32>(0.0);
+                for (var i = 0.0; i < n; i = i + 1.0) {
+                    let at = vec2<f32>(u, v) + long_way * ((i + 0.5) / n - 0.5) + across * (fract(i * 0.618034 + 0.5) - 0.5);
+                    let c4 = sample(s, at.x, at.y, k);
+                    sum = sum + vec4<f32>(f32(c4 & 0xFFu), f32((c4 >> 8u) & 0xFFu), f32((c4 >> 16u) & 0xFFu), f32(c4 >> 24u));
+                }
+                let mean = vec4<u32>(sum / n + 0.5);
+                let alpha = select(mean.w, t >> 24u, has(s, F_ATE));  // (what has holes keeps their edges)
+                t = mean.x | (mean.y << 8u) | (mean.z << 16u) | (alpha << 24u);
+            }
+        }
         let tr = i32(t & 0xFFu);
         let tg = i32((t >> 8u) & 0xFFu);
         let tb = i32((t >> 16u) & 0xFFu);

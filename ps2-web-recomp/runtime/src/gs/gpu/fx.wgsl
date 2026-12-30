@@ -31,7 +31,8 @@ struct Fx {
 // 32 the cascades' reach; 33 pixels a unit of the world at depth 1, across and down; 34 lighting on
 // people, the main light's colour; 35, 36: the upscaler's (fsr.wgsl), 35's first two how far aside the picture is drawn;
 // 38 weather: rain and snow (0 to 1), seconds, how much of it all; 39 embers, banks of fog, motes in the air, night (2: made of day); 40 the
-// colour of all light together, skin; 41 metal, the wind across and along, cells to look through.
+// colour of all light together, skin; 41 metal, the wind across and along, cells to look through; 42 seconds, -, -,
+// how strong the sunbeams are.
 fn f(i: u32) -> vec4<f32> {
     return fx.v[i];
 }
@@ -419,6 +420,16 @@ fn blur_y(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// 0 to 1, without edges.
+fn soft_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let g = p - i;
+    let w = g * g * (3.0 - 2.0 * g);
+    let h = vec4<f32>(dot(i, vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 0.0), vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(0.0, 1.0), vec2<f32>(127.1, 311.7)), dot(i + 1.0, vec2<f32>(127.1, 311.7)));
+    let r = fract(sin(h) * 43758.547);
+    return mix(mix(r.x, r.y, w.x), mix(r.z, r.w, w.x), w.y);
+}
+
 // --- light: shadows, shade and haze on the picture (t0 the picture, t1 the shade, t2 normals)
 
 @compute @workgroup_size(8, 8)
@@ -530,6 +541,25 @@ fn light(@builtin(global_invocation_id) id: vec3<u32>) {
         let thick = (1.0 - exp(-max(away - 250.0, 0.0) * f(26u).y)) * mix(0.3, 1.0, low);
         let mist = f(27u).rgb * 0.75 + vec3<f32>(0.10, 0.11, 0.13);
         c = mix(c, mist, clamp(thick, 0.0, 0.85));
+    }
+    if (f(42u).w > 0.0) {
+        // Sunbeams: shafts that stand in the air along the sun's way, where a gap in leaves or clouds would let it through.
+        // (The battle camera looks down and hardly ever has the sky or the sun in the picture, so they cannot start there.)
+        let sun = -f(12u).xyz;
+        let side = normalize(cross(vec3<f32>(0.0, 0.0, 1.0), sun));
+        let over = cross(sun, side);
+        let ray = place - f(11u).xyz;
+        let far = min(length(ray), 2400.0);
+        let step_on = normalize(ray) * far / 18.0;
+        let toward_sun = clamp(dot(normalize(ray), sun) * 0.5 + 0.55, 0.0, 1.0);
+        var air = 0.0;
+        for (var i = 0.0; i < 18.0; i = i + 1.0) {
+            let at = f(11u).xyz + step_on * (i + noise(vec2<f32>(p)));
+            let q = vec2<f32>(dot(at, side), dot(at, over) * 0.22) / 150.0 + vec2<f32>(f(42u).x * 0.015, 0.0);
+            air = air + smoothstep(0.60, 0.80, soft_noise(q));
+        }
+        let beam = max(air / 18.0 - 0.06, 0.0) * 1.9 * (1.0 - exp(-far / 1300.0)) * (0.35 + 0.95 * toward_sun);
+        c = c + (f(34u).yzw * 0.4 + 0.6) * vec3<f32>(1.0, 0.91, 0.72) * beam * f(42u).w * (1.0 - 0.7 * luma(c));
     }
     if (f(28u).w > 0.0) {
         c = vec3<f32>(0.5 * (luma(c) + 0.02) / (luma(pixel.rgb) + 0.02));  // (PS2_FX_SHOW: only what this does)

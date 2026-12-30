@@ -4,6 +4,7 @@
 #include "iop.hpp"
 #include "kernel.hpp"
 
+#include "ps2/settings.hpp"
 #include "ps2/state.hpp"
 #include "ps2/system.hpp"
 
@@ -81,7 +82,30 @@ Core g_cores[2];
 std::uint32_t g_statx_settling[2] = {};
 bool g_block_end[2][24][2];
 
+// SOUNDS AT ONCE: the sound chip has 48 voices, and a sound that starts on one that is still busy cuts it off. With more
+// allowed, what it was playing goes on here until it ends. The game notices nothing of it.
+struct Ghost {
+    Voice v;
+    bool ends[2] = {};
+    unsigned core = 0, left = 0;   // batches it may still last
+};
+struct Before {
+    std::uint16_t voll = 0, volr = 0, pitch = 0, adsr1 = 0, adsr2 = 0;
+    Phase phase = kOff;
+};
+std::vector<Ghost> g_ghosts;
+Before g_before[2][24];           // the voices as the last batch had them
+bool *g_ghost_ends = nullptr;     // while one of them is worked out
+struct Cut {
+    Voice v;
+    bool ends[2] = {};
+    std::uint64_t when = 0;       // the batch the driver silenced it in, to have the voice for another sound
+};
+Cut g_cut[2][24];
+std::uint64_t g_batches = 0;
+
 bool *block_end(const Voice &v) {
+    if (g_ghost_ends) return g_ghost_ends;
     const int c = &v >= g_cores[1].voices ? 1 : 0;
     return g_block_end[c][&v - g_cores[c].voices];
 }
@@ -93,6 +117,7 @@ std::uint64_t g_next_tick = 0;
 bool g_tick_pending = false;
 
 void check_irq(std::uint32_t address, std::uint32_t words) {
+    if (g_ghost_ends) return;
     for (Core &k : g_cores) {
         if (!(k.attr & 0x40u) || k.irq) continue;
         if (((k.irqa - address) & kRamMask) >= words) continue;
@@ -137,8 +162,25 @@ void decode_block(Voice &v, std::int16_t *out) {
     }
 }
 
+void keep_playing(const Voice &v) {
+    const std::size_t most = 48u * ps2::settings::get().options[ps2::settings::kOptVoices];
+    if (!most) return;
+    const unsigned core = &v >= g_cores[1].voices ? 1 : 0;
+    // The driver silences the voice first and starts the new sound a moment later: what it was playing is from then.
+    Cut &cut = g_cut[core][&v - g_cores[core].voices];
+    if (!cut.when || g_batches - cut.when > 60) return;   // (40 ms)
+    cut.when = 0;
+    if (g_ghosts.size() >= most) g_ghosts.erase(g_ghosts.begin());
+    Ghost g{cut.v, {cut.ends[0], cut.ends[1]}, core, 48000u * 3u / kBatch};
+    g_ghosts.push_back(g);
+    static const bool tell = std::getenv("PS2_VOICES_LOG") != nullptr;   // (test aid)
+    static unsigned kept = 0;
+    if (tell && ++kept % 20 == 1) std::fprintf(stderr, "[voices] frame %llu: %u kept so far, %zu now\n", static_cast<unsigned long long>(ps2::frame_count()), kept, g_ghosts.size());
+}
+
 void key_on(Voice &v) {
     v.key_on = false;
+    keep_playing(v);
     // PS2_SPU_LOG=<file>: a line for each sound that starts: frame, voice, where its samples are, pitch, volumes.
     static std::FILE *log = [] { const char *e = std::getenv("PS2_SPU_LOG"); return e ? std::fopen(e, "w") : nullptr; }();
     if (log) std::fprintf(log, "%llu %d %X %u %u %u\n", static_cast<unsigned long long>(ps2::frame_count()), static_cast<int>(&v - g_cores[0].voices), v.ssa, v.pitch, v.voll, v.volr);
@@ -292,6 +334,18 @@ void tick() {
             }
             render_voice(v, sum[c], i == 1 ? rings[c][2] : i == 3 ? rings[c][3] : nullptr);
         }
+        for (int i = 0; i < 24; ++i) {   // (after the batch: what the game writes next belongs to the next sound)
+            const Voice &v = g_cores[c].voices[i];
+            g_before[c][i] = {v.voll, v.volr, v.pitch, v.adsr1, v.adsr2, v.phase};
+        }
+        for (Ghost &g : g_ghosts) {
+            if (g.core != static_cast<unsigned>(c)) continue;
+            g_ghost_ends = g.ends;
+            render_voice(g.v, sum[c], nullptr);
+            g_ghost_ends = nullptr;
+            if (g.left) --g.left;
+            if (g.left == 0 && g.v.phase != kRelease) g.v.phase = kRelease, g.v.adsr2 = 0x000A;   // (one that never ends by itself fades)
+        }
         std::memcpy(voices[c], sum[c], sizeof voices[c]);
         // Reverb is not modelled, so the wet rings stay silent.
         for (unsigned n = 0; n < kBatch; ++n) {
@@ -319,6 +373,8 @@ void tick() {
         voice_energy = music_energy = 0;
         level_samples = 0;
     }
+    ++g_batches;
+    std::erase_if(g_ghosts, [](const Ghost &g) { return g.v.phase == kOff; });
     for (unsigned n = 0; n < kBatch; ++n) {
         std::int32_t mix[2] = {};
         for (int c = 0; c < 2; ++c) {
@@ -419,7 +475,15 @@ void key(Core &k, std::uint32_t mask, bool on) {
         Voice &v = k.voices[i];
         if (on) v.key_on = true;
         else if (v.key_on) v.key_on = false;
-        else if (v.phase != kOff) v.phase = kRelease;
+        else if (v.phase != kOff) {
+            const unsigned core = &k == &g_cores[1] ? 1 : 0;
+            if (const Before &b = g_before[core][i]; b.phase != kOff && b.phase != kRelease && v.env.level >= 0x600 && (b.voll | b.volr) && ps2::settings::get().options[ps2::settings::kOptVoices]) {
+                Cut &c = g_cut[core][i];
+                c = {v, {block_end(v)[0], block_end(v)[1]}, g_batches + 1};
+                c.v.voll = b.voll, c.v.volr = b.volr, c.v.pitch = b.pitch, c.v.adsr1 = b.adsr1, c.v.adsr2 = b.adsr2, c.v.phase = b.phase, c.v.key_on = false;
+            }
+            v.phase = kRelease;
+        }
     }
 }
 

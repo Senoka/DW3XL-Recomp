@@ -86,8 +86,9 @@ void before(std::uint32_t cam, View &s, int pad) {
     if (v.camera_angle != s.setting || std::fabs(px - s.at[0]) + std::fabs(pz - s.at[1]) > 3000.0f) s.stick = 0, s.setting = v.camera_angle;
     s.at[0] = px, s.at[1] = pz;
     const float speed = static_cast<float>(v.camera_speed) * 0.6f * kDegree;
-    s.turn += (pushed(pad, 0) - s.turn) * 0.35f;
-    s.tip += (pushed(pad, 1) - s.tip) * 0.35f;
+    const int stick = v.options[settings::kOptStick];   // off, on, up and down the other way round
+    s.turn += ((stick ? pushed(pad, 0) : 0.0f) - s.turn) * 0.35f;
+    s.tip += ((stick == 2 ? -pushed(pad, 1) : stick ? pushed(pad, 1) : 0.0f) - s.tip) * 0.35f;
     if (std::fabs(s.turn) < 0.002f) s.turn = 0;
     if (std::fabs(s.tip) < 0.002f) s.tip = 0;
     if (ld32(cam + kScene)) return;
@@ -95,8 +96,16 @@ void before(std::uint32_t cam, View &s, int pad) {
     s.stick = std::clamp(s.stick + s.tip * speed * 0.6f, -base, kMost - base);
     if (s.turn != 0 || s.tip != 0) s.quiet = 90;
     if (ld32(cam + kFlags) & 1u) s.quiet = 0;
-    if (s.turn != 0) {
-        const float a = s.turn * speed, sine = std::sin(a), cosine = std::cos(a);
+    // Guarding in the middle of an attack brings it behind the player, as it does in the original at any other time.
+    float behind = 0;
+    if (const std::uint32_t me = ld32(0x004B03A0u + 0x70u * static_cast<std::uint32_t>(pad) + 0x24u); s.turn == 0 && me >= 0x00100000u && me < 0x08000000u && (ld32(me + 0x194u) & 0x4000u)) {
+        const std::uint32_t move = ld16(me + 0x3Cu);
+        if (move >= 0x96u && v.options[settings::kOptAttackCamera])
+            behind = std::clamp(std::remainder(ldf(me + 0x44u) - ldf(cam + kYaw), 6.2831853f) * 0.14f, -0.09f, 0.09f);
+        if (std::fabs(behind) < 0.0005f) behind = 0;
+    }
+    if (s.turn != 0 || behind != 0) {
+        const float a = s.turn * speed + behind, sine = std::sin(a), cosine = std::cos(a);
         const auto spin = [&](std::uint32_t at, float x0, float z0) {
             const float x = ldf(at) - x0, z = ldf(at + 8) - z0;
             stf(at, x0 + x * cosine + z * sine);

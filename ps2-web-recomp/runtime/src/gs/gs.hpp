@@ -143,6 +143,7 @@ bool copy_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uin
 bool copy_frame(const DisplayRegs &regs, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool attach_window(int kind, void *display, std::uint64_t window, void *surface, const char *selector, std::uint32_t width, std::uint32_t height, bool wait_for_refresh);
 void resize_window(std::uint32_t width, std::uint32_t height);
+void set_wait_for_refresh(bool wait);
 void detach_window();
 bool present();
 bool present(const DisplayRegs &regs);

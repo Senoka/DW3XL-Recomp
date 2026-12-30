@@ -20,16 +20,44 @@ inline constexpr std::array<std::uint32_t, 10> kCpuSpeeds{100, 150, 200, 250, 30
 // People on the field at once (the soldier pool budget), both armies.
 inline constexpr std::array<std::uint32_t, 15> kBattleSizes{128, 192, 240, 280, 320, 360, 400, 440, 480, 600, 672, 700, 800, 900, 1000};
 // Battle camera field of view in degrees (the game's own is 41.5).
-inline constexpr std::array<float, 8> kFovs{41.5f, 45.0f, 50.0f, 55.0f, 60.0f, 64.0f, 70.0f, 75.0f};
+inline constexpr std::array<float, 11> kFovs{41.5f, 45.0f, 50.0f, 55.0f, 60.0f, 64.0f, 70.0f, 75.0f, 80.0f, 85.0f, 90.0f};
 // How far the battle camera is raised (0 = the game's), and how fast the right stick turns it.
 inline constexpr std::array<std::uint32_t, 6> kCameraAngles{0, 1, 2, 3, 4, 5};
 inline constexpr std::array<std::uint32_t, 10> kCameraSpeeds{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
 // How many soldiers may go for one enemy soldier at once (5 = the game's; 0 = no limit).
 inline constexpr std::array<std::uint32_t, 6> kFighters{5, 8, 10, 15, 20, 0};
 
+// Settings with a few named steps, the first of them 0. `usual`: where they start, which is the original game, except for
+// the stick's camera and the screen, which have nothing to do with it. `page`: 0 = GRAPHICS, 1 = BATTLE (dw3_menu.cpp).
+enum Option { kOptScreen, kOptVsync, kOptRenderer, kOptSkip, kOptGround, kOptStick, kOptAttackCamera, kOptNames, kOptAllyBars, kOptBars, kOptMusouPause, kOptReward, kOptVoices, kOptReach, kOptions };
+struct OptionRow {
+    const char *key, *label, *about, *note;
+    int page, usual, count;
+    std::array<const char *, 5> names;
+};
+inline constexpr std::array<OptionRow, kOptions> kOptionRows{{
+    {"full_screen", "FULL SCREEN", "The game over the whole screen.", "", 0, 0, 3, {"Off", "On", "Exclusive"}},
+    {"vsync", "VSYNC", "Pictures wait for your screen.", "", 0, 1, 2, {"Off", "On"}},
+    {"renderer", "RENDERER", "What draws the pictures.", "After restarting the game.", 0, 0, 3, {"Automatic", "DirectX", "Vulkan"}},
+    {"frame_skip", "FRAME SKIP", "A slow PC leaves out pictures\nand keeps the game's speed.", "", 0, 0, 2, {"Off", "On"}},
+    {"ground_detail", "GROUND DETAIL", "Clear ground in the distance.", "", 0, 0, 5, {"Original", "2x", "4x", "8x", "16x"}},
+    {"stick_camera", "STICK CAMERA", "The right stick turns the camera.", "", 1, 1, 3, {"Off", "On", "Inverted"}},
+    {"attack_camera", "ATTACK CAMERA", "Guarding brings the camera behind\nyou in the middle of an attack.", "", 1, 0, 2, {"Off", "On"}},
+    {"names_and_life", "SHOW NAMES", "Names and life bars always show.\nOff: L2 shows and hides them.", "", 1, 0, 2, {"Off", "On"}},
+    {"ally_bars", "ALLY BARS", "Soldiers on your side have\nlife bars too.", "", 1, 0, 2, {"Off", "On"}},
+    {"bar_style", "LIFE BARS", "The life bars over people.", "", 1, 0, 3, {"Original", "Squad", "Framed"}},
+    {"musou_pause", "MUSOU PAUSE", "The battle stops for a moment\nwhen a Musou attack begins.", "", 1, 1, 2, {"Off", "On"}},
+    {"charge_reward", "CHARGE REWARD", "Filling the Musou gauge by hand, from\nhalf or less, gives a bonus and life.", "", 1, 0, 2, {"Off", "On"}},
+    {"sounds_at_once", "SOUNDS AT ONCE", "How many sounds play together.", "", 1, 0, 3, {"Original", "2x", "3x"}},
+    {"sound_distance", "SOUND DISTANCE", "How far away you hear a battle.", "", 1, 0, 4, {"Original", "2x", "3x", "4x"}},
+}};
+using Options = std::array<std::uint8_t, kOptions>;
+inline constexpr Options kUsualOptions = [] { Options o{}; for (std::size_t i = 0; i < o.size(); ++i) o[i] = static_cast<std::uint8_t>(kOptionRows[i].usual); return o; }();
+inline constexpr bool on_off(const OptionRow &r) { return r.count == 2; }
+
 // The effects put on the battle's picture before the HUD is drawn (gs/gpu/fx.wgsl): each has steps,
 // the first of them the game as it is. `about`: what it does, for the menu.
-enum Effect { kFxShadows, kFxSun, kFxLighting, kFxSkin, kFxMetal, kFxShade, kFxBloom, kFxHaze, kFxWeather, kFxWeatherKind, kFxBright, kFxColors, kFxDepthBlur, kFxMotion, kFxEdges, kFxUpscaling, kFxDlss, kFxSharpen, kFxVignette, kFxGrain, kEffects };
+enum Effect { kFxShadows, kFxSun, kFxLighting, kFxSkin, kFxMetal, kFxShade, kFxBloom, kFxHaze, kFxWeather, kFxWeatherKind, kFxBright, kFxColors, kFxDepthBlur, kFxMotion, kFxEdges, kFxUpscaling, kFxDlss, kFxSharpen, kFxVignette, kFxGrain, kFxBeams, kFxShadowReach, kEffects };
 struct EffectRow {
     const char *key, *label, *about;
     int count;
@@ -56,6 +84,8 @@ inline constexpr std::array<EffectRow, kEffects> kEffectRows{{
     {"fx_sharpen", "SHARPEN", "Brings out fine detail.", 4, {"Off", "Low", "Medium", "High"}},
     {"fx_vignette", "DARK CORNERS", "Darkens the picture's corners.", 3, {"Off", "Light", "Strong"}},
     {"fx_grain", "FILM GRAIN", "A little noise, as on film.", 3, {"Off", "Light", "Strong"}},
+    {"fx_sunbeams", "SUNBEAMS", "Sunlight in the air, by day.", 3, {"Off", "Light", "Strong"}},
+    {"fx_shadow_distance", "SHADOW DISTANCE", "How far away shadows are drawn.", 3, {"Normal", "Far", "Farther"}},
 }};
 using Effects = std::array<std::uint8_t, kEffects>;
 // PRESET's steps; a choice that is none of them shows as Custom.
@@ -72,7 +102,7 @@ inline bool lights_people(const Effects &e) { return e[kFxLighting] || e[kFxSkin
 // The game's own kinds of weather behind WEATHER TYPE's steps (dw3_effects.cpp).
 inline constexpr std::array<int, 10> kWeatherKinds{-1, 0, 3, 4, 1, 2, 14, 16, 7, 23};
 // Upscaling and DLSS are about speed and the graphics card, not looks, and which weather there is is a choice of its own: presets leave them as they are.
-inline bool of_a_preset(int effect) { return effect != kFxUpscaling && effect != kFxDlss && effect != kFxWeatherKind; }
+inline bool of_a_preset(int effect) { return effect != kFxUpscaling && effect != kFxDlss && effect != kFxWeatherKind && effect != kFxBeams && effect != kFxShadowReach; }
 inline Effects preset_on(const Effects &e, int preset) {
     Effects to = kPresets[preset];
     for (int i = 0; i < kEffects; ++i)

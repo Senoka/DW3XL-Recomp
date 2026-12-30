@@ -14,6 +14,8 @@
 #include "ps2/system.hpp"
 
 #include <algorithm>
+#include "ps2/settings.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <stdexcept>
@@ -813,7 +815,12 @@ void write(std::uint32_t reg, std::uint64_t value) {
     case 0x47: case 0x48: s.ctx[reg - 0x47].test = value; break;
     case 0x49: s.pabe = value; break;
     case 0x4A: case 0x4B: s.ctx[reg - 0x4A].fba = value; break;
-    case 0x4C: case 0x4D: s.ctx[reg - 0x4C].frame = value; break;
+    case 0x4C: case 0x4D:
+        s.ctx[reg - 0x4C].frame = value;
+#ifdef PS2_GPU
+        if (gpu_on() && &s == &g_state) gpu::draws_on((static_cast<std::uint32_t>(value) & 0x1FFu) * 32u);
+#endif
+        break;
     case 0x4E: case 0x4F: s.ctx[reg - 0x4E].zbuf = value; break;
     case 0x50: s.bitbltbuf = value; break;
     case 0x51: s.trxpos = value; break;
@@ -1273,6 +1280,14 @@ bool attach_window(int kind, void *display, std::uint64_t window, void *surface,
 #endif
 }
 
+void set_wait_for_refresh(bool wait) {
+#ifdef PS2_GPU
+    if (gpu_on()) gpu::set_wait_for_refresh(wait);
+#else
+    (void)wait;
+#endif
+}
+
 void resize_window(std::uint32_t width, std::uint32_t height) {
 #ifdef PS2_GPU
     gpu::resize_surface(width, height);
@@ -1415,7 +1430,9 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
 }
 
 std::atomic<std::uint32_t> g_presented{0};
-std::uint32_t g_posted_presents = 0;
+std::atomic<std::uint32_t> g_posted_presents{0};
+std::atomic<std::uint64_t> g_left_out{0};
+bool frame_skip() { return ps2::settings::get().options[ps2::settings::kOptSkip] != 0; }
 
 void flush_and_wait() {
 #ifdef PS2_GPU
@@ -1431,7 +1448,7 @@ void post_present() {
     ++g_posted_presents;
     // PS2_FRAMES_AHEAD=n: presents the emulation may run ahead of the drawing thread (default 2).
     static const std::uint32_t ahead = std::getenv("PS2_FRAMES_AHEAD") ? static_cast<std::uint32_t>(std::max(1, std::atoi(std::getenv("PS2_FRAMES_AHEAD")))) : 2u;
-    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > ahead; done = g_presented.load()) queue::wait(g_presented, done);
+    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > (frame_skip() ? ahead + 2 : ahead); done = g_presented.load()) queue::wait(g_presented, done);
 }
 
 void dump_region(const char *spec);
@@ -1489,7 +1506,13 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
             dump_presents();
+#ifdef PS2_GPU
+            const bool left_out = gpu_on() && gpu::left_out((static_cast<std::uint32_t>(regs.dispfb[(regs.pmode & 2u) ? 1 : 0]) & 0x1FFu) * 32u);
+            if (left_out) gpu::flush(), g_left_out.fetch_add(1);
+            else on_present(regs);
+#else
             on_present(regs);
+#endif
             presented = true;
             break;
         }
@@ -1516,7 +1539,15 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         }
         queue::render().pop(h);
         if (presented) {
-            g_presented.fetch_add(1);
+            const std::uint32_t done = g_presented.fetch_add(1) + 1;
+#ifdef PS2_GPU
+            // FRAME SKIP: with more pictures waiting behind this one than usual the next is left out, at most three in a row.
+            static int in_a_row = 0;
+            static const int every = std::getenv("PS2_LEAVE_OUT") ? std::atoi(std::getenv("PS2_LEAVE_OUT")) : 0;   // (test aid: so many of each one more)
+            const bool behind = every ? done % static_cast<std::uint32_t>(every + 1) != 0 : frame_skip() && g_posted_presents.load() - done >= 3 && in_a_row < 3;
+            in_a_row = behind ? in_a_row + 1 : 0;
+            if (gpu_on() && behind) gpu::leave_out();
+#endif
             queue::notify(g_presented);
             return Rendered::presented;
         }

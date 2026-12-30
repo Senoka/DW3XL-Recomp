@@ -85,6 +85,11 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
 bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool attach_surface(const SurfaceTarget &target);
 void resize_surface(std::uint32_t width, std::uint32_t height);
+void set_wait_for_refresh(bool wait);
+// FRAME SKIP: the next picture the game begins is not drawn; left_out(): whether the one in this frame was not.
+void leave_out();
+void draws_on(std::uint32_t block);
+bool left_out(std::uint32_t block);
 bool has_surface();
 // Waits (at most two seconds) until the GPU thread has nothing in flight, so no present is running.
 void park();

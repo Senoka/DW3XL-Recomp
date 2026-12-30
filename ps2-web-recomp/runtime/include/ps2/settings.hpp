@@ -85,11 +85,12 @@ struct Values {
     std::uint32_t button_icons = 0;      // button pictures: 0 = as the controller is, 1 = PlayStation, 2 = Xbox
     std::uint32_t soldier_drawing = 0;   // 0 = shapes and drawing by the graphics card where it can, 1 = by the processor and tile lists, 2 = the card draws, the processor makes the shapes
     std::uint32_t cpu_threads = 0;       // threads for soldier posing: 0 = automatic by core count, 1 = off (the game's own single thread), 2-16
-    float fov = 41.5f;                   // battle camera field of view in degrees, 41.5 (the game) to 75
+    float fov = 41.5f;                   // battle camera field of view in degrees, 41.5 (the game) to 90
     std::uint32_t camera_angle = 0;      // the battle camera raised, 0 (the game's own) to 5: 6 degrees more with each (dw3_camera.cpp)
     std::uint32_t camera_speed = 5;      // how fast the right stick turns it, 1-10
     std::uint32_t turn_lock = 1;         // 1 = attacks go where the game turns them, 0 = the stick turns you all through an attack (dw3_controls.cpp)
-    std::uint32_t horse_call = 0;        // 1 = L3 brings your horse
+    std::uint32_t horse_call = 0;        // 1 = L3 brings your horse, 2 = up on the D-pad does
+    Options options = kUsualOptions;     // the ones with a few named steps (settings_lists.hpp)
     Effects effects{};                   // the effects on the battle's picture (settings_lists.hpp), all off
     std::uint32_t battle_sounds = 1;     // 0: every sound the game asks for, 1: calm, 2: livelier (dw3_sound.cpp)
     std::uint32_t ee_rate = 200;    // emulated CPU speed in percent of the PS2's, 100-300: at 100 a 120-person fight runs at half speed

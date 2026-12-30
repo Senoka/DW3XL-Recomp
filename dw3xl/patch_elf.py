@@ -673,9 +673,17 @@ CAMERA_HOOK = {**{a: (0x0C063428, 0x0C000000 | (CAMERA_CAVE >> 2)) for a in (0x0
 # decides which way they turn: the runtime may have settled it (v1 = 1, the turn_lock setting). And before the
 # horses move (0x14EDB0), once a frame: a player's horse is called with L3 (horse_call).
 TURN_CAVE, HORSE_CAVE = 0x0606BD80, 0x0606BDC0
+# The bars and names over people (dw3_bars.cpp): who gets a bar (0x1D2560), the bar (0x1D2810) and the name (0x1D2A50),
+# which the runtime may draw itself (v1, v0 = 1). And how far a sound carries: the distance (f21) before it is compared.
+BAR_CAVE, NAME_CAVE = 0x0606BE00, 0x0606BE20
 CONTROLS_HOOK = {0x0013F68C: (0x8E05002C, 0x08000000 | (TURN_CAVE >> 2)),   # lw a1,0x2C(s0) -> j the cave
                  0x0013F690: (0x90A3000D, 0x00000000),   # lbu v1,0xD(a1) -> nop (done there)
-                 0x0014EDB0: (0x27BDFFB0, 0x08000000 | (HORSE_CAVE >> 2))}   # addiu sp,sp,-0x50 -> j the cave (delay slot: lui at,0x33)
+                 0x0014EDB0: (0x27BDFFB0, 0x08000000 | (HORSE_CAVE >> 2)),   # addiu sp,sp,-0x50 -> j the cave (delay slot: lui at,0x33)
+                 0x001D2560: (0x28A300E0, 0x0000000D),   # slti v1,a1,0xE0 -> break: the runtime sets v1
+                 0x001D2810: (0x27BDFFF0, 0x08000000 | (BAR_CAVE >> 2)),   # addiu sp,sp,-0x10 -> j the cave (delay slot: lui v0,0x7000)
+                 0x001D2A50: (0x27BDFF20, 0x08000000 | (NAME_CAVE >> 2)),   # addiu sp,sp,-0xE0 -> j the cave (delay slot: lui v1,0x7000)
+                 0x0016B308: (0x4614A836, 0x0000000D), 0x0016B30C: (0x00000000, 0x4614A836),   # c.ole.s f21,f20 and a nop -> break, c.ole.s
+                 0x0016B500: (0x4614A836, 0x0000000D), 0x0016B504: (0x00000000, 0x4614A836)}   # (with two players)
 CONTROLS_CODE = {
     TURN_CAVE: [0x0000000D,   # break: v1 = 1: settled
                 0x8E05002C,   # lw a1,0x2C(s0)
@@ -689,6 +697,20 @@ CONTROLS_CODE = {
                  0x27BDFFB0,   # addiu sp,sp,-0x50
                  0x08000000 | (0x0014EDB8 >> 2),   # j 0x14EDB8
                  0x3C010033],  # lui at,0x33
+    BAR_CAVE: [0x0000000D,   # break: v1 = 1: drawn
+               0x14600003,   # bnez v1,+3
+               0x00000000,   # nop
+               0x08000000 | (0x001D2818 >> 2),   # j 0x1D2818
+               0x27BDFFF0,   # addiu sp,sp,-0x10
+               0x03E00008,   # jr ra
+               0x00000000],  # nop
+    NAME_CAVE: [0x0000000D,   # break: v0 = 1: drawn
+                0x14400003,   # bnez v0,+3
+                0x00000000,   # nop
+                0x08000000 | (0x001D2A58 >> 2),   # j 0x1D2A58
+                0x27BDFF20,   # addiu sp,sp,-0xE0
+                0x03E00008,   # jr ra
+                0x00000000],  # nop
 }
 
 # The local map: who gets one of its 340 dots (dw3_localmap.cpp). Between the loop that marks who is in

@@ -63,7 +63,7 @@ inline std::vector<Row> rows(const setup::Values &defaults) {
     };
     list("scale", "Resolution", "How sharp the picture is. Lower it first if the game runs slowly.",
          {{"1", "Original"}, {"2", "2x, 720p"}, {"3", "3x, 1080p"}, {"4", "4x, 1440p"}, {"5", "5x"}, {"6", "6x, 4K"}});
-    all.push_back({"Screen", "F11 switches while you play.", {{"Window", {{"fullscreen", "0"}}}, {"Full screen", {{"fullscreen", "1"}}}}});
+    all.push_back({"Screen", "F11 switches while you play.", {{"Window", {{"full_screen", "0"}}}, {"Full screen", {{"full_screen", "1"}}}, {"Exclusive", {{"full_screen", "2"}}}}});
     list("widescreen", "Picture shape", "16:9 shows more at the sides.", {{"1", "16:9"}, {"0", "4:3, original"}});
     Row effects{"Effects", "Shadows, light, glow and haze. High and Ultra need a fast graphics card.", {}};
     for (int i = 0; i < static_cast<int>(ps2::settings::kPresetNames.size()); ++i) effects.choices.push_back({i ? ps2::settings::kPresetNames[i] : "Off, original", with_effects({}, i)});

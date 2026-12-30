@@ -2,6 +2,26 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.13 (2026-12-30)
+
+New settings in Options, GRAPHICS, which has three pages now (L1 and R1), and on the F10 page. Until you change them the game plays as the original.
+
+Battle
+- **STICK CAMERA:** the right stick's camera off, on or inverted. **ATTACK CAMERA:** guarding in the middle of an attack brings the camera behind you.
+- **FIELD OF VIEW** goes up to 90.
+- **SUMMON HORSE:** hold the button to get on as well. Up on the D-pad can call the horse instead of L3.
+- **SHOW NAMES:** names and life bars are always there. **ALLY BARS:** soldiers on your side have life bars too. **LIFE BARS:** as in the original, one for each squad, or in a metal frame.
+- **MUSOU PAUSE** off: the battle goes on when a Musou attack begins.
+- **CHARGE REWARD:** filling the Musou gauge by hand, from half or less, gives attack, defense or speed for a while, and some life.
+- **SOUNDS AT ONCE** and **SOUND DISTANCE:** sounds in the thickest crowds no longer cut each other off, and battles are heard from farther away.
+
+Picture
+- **GROUND DETAIL:** calmer ground and walls in the distance. 8x and 16x are for fast graphics cards.
+- **SUNBEAMS** and **SHADOW DISTANCE** on the page of effects.
+- **FULL SCREEN** (also exclusive), **VSYNC**, **RENDERER** (DirectX or Vulkan) and **FRAME SKIP**, for graphics cards that are too slow. The first start with DirectX takes longer.
+
+Not tested yet: exclusive full screen on a real screen, two players, AMD and Intel graphics cards.
+
 ## 1.12 (2026-12-30)
 
 - **New setting TURN LOCK.** In the original you can only turn as an attack begins, and with an enemy close by you attack towards them. Set to OFF, the left stick turns you all through an attack, on foot.

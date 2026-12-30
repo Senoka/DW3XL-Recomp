@@ -214,6 +214,8 @@ Choices load_choices(const Places &places) {
             else if (key == "original") c.original = wide(value);
             else if (key == "fullscreen") c.fullscreen = value == "1";
         }
+        // (until 1.12 it was kept here; now it is one of the settings, which the game changes as well)
+        if (c.fullscreen && prepare_folders(places).empty() && save_values(places.settings, {{"full_screen", "1"}})) c.fullscreen = false, save_choices(places, c);
         return c;
     }
     // The packages before this program kept the paths in two files, in the console's letters.

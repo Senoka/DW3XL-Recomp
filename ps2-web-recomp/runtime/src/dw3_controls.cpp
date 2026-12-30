@@ -6,7 +6,8 @@
 // (5 degrees a frame). With the stick let go, and for everybody else, the game's rule stands.
 //
 // horse_call. L3 brings a player's horse: the one last ridden (the game keeps it at +0x30 of the player's record),
-// or, for a player who has none yet, the kind the game gives their officer, if they may ride it, else an ordinary one.
+// (Hold the button and the player gets on as soon as it stands; with 2 it is up on the D-pad, which then does not walk.)
+// Or, for a player who has none yet, the kind the game gives their officer, if they may ride it, else an ordinary one.
 // It is made as the game makes one when a battle goes on from a saved point (0x150D00, 0x150740). A horse without a
 // rider is moved by the same routine as a ridden one (0x14EFB0), so it gets a stick of its own to gallop with.
 #include "iop/sio2.hpp"
@@ -22,6 +23,8 @@
 #include <cstdlib>
 #include <initializer_list>
 
+namespace ps2::bars { void always_shown(); }
+
 namespace ps2::controls {
 
 namespace {
@@ -35,7 +38,9 @@ constexpr std::uint32_t kHealth = 0x21C, kKind = 0x232, kOwnKind = 0x246;
 constexpr std::uint32_t kRider = 0x200, kOwner = 0x204, kAlone = 0x208, kUsed = 0x20C, kHorseSize = 0x220, kHorses = 0x28;
 constexpr std::uint32_t kPlayers = 0x004B03A0u, kPlayerSize = 0x70;   // +0x12: plays, +0x24: the officer, +0x30: the horse
 // The game's routines.
-constexpr std::uint32_t kMake = 0x00150D00u, kMayRide = 0x001D4890u, kLeaveSlot = 0x00114B30u, kHeight = 0x0017CF40u, kWall = 0x0010C9D0u, kInSight = 0x00114400u, kBegin = 0x00143C20u;
+constexpr std::uint32_t kMake = 0x00150D00u, kMayRide = 0x001D4890u, kLeaveSlot = 0x00114B30u, kHeight = 0x0017CF40u, kWall = 0x0010C9D0u, kInSight = 0x00114400u, kBegin = 0x00143C20u, kGetOn = 0x00142FB0u, kGoTo = 0x00143B40u;
+constexpr std::uint32_t kGiveItem = 0x001520B0u, kGiveLife = 0x00143E90u;   // (0x13 attack, 0x14 defense, 0x15 speed; who), (who, tenths of a point)
+constexpr std::uint32_t kFullLife = 0x220, kGauge = 0x222, kFullGauge = 0x252;
 constexpr std::uint32_t kEye = 0x00282CC0u + 0x30u, kCameraSize = 0xF0u;
 constexpr std::uint32_t kSentinel = 0x0A7FFFE0u;
 constexpr float kPi = 3.14159265f, kNoStick = 6.2831855f;
@@ -52,14 +57,14 @@ bool telling() {
 
 // Runs one of the game's routines on a copy of the CPU: only what it does to memory stays.
 Cpu g_guest;
-std::uint32_t call(const Cpu &c, std::uint32_t fn, std::initializer_list<std::uint32_t> args) {
+std::uint32_t call(const Cpu &c, std::uint32_t fn, std::initializer_list<std::uint32_t> args, float first = 0) {
     Cpu &w = g_guest;
     w = c;
     w.budget = 0x40000000;
     std::uint32_t r = 4;
     for (const std::uint32_t a : args) set32(w.r[r++], a);
     set32(w.r[29], (c.r[29].w[0] - 0x200u) & ~15u);
-    w.f[12] = 0;
+    w.f[12] = std::bit_cast<std::uint32_t>(first);
     set32(w.r[31], kSentinel);
     w.pc = fn;
     while (w.pc != kSentinel) {
@@ -104,6 +109,8 @@ struct Call {
     float share = 1;            // how much of its usual way it takes to stop
     Spot last{}, me{};          // the horse and the player, a frame ago
     float vx = 0, vz = 0;       // how the player moves, eased
+    bool wants = false;         // the button is still held: to get on
+    int charged = -1;           // the Musou gauge when filling it by hand began
     Spot was{};
 };
 Call g_calls[2];
@@ -334,12 +341,46 @@ void follow(Call &s, std::uint32_t officer) {
     s.trail[s.walked++] = me;
 }
 
+// The button is still held and the horse stands beside the player: on, as with the game's own button (0x142FB0, 0x141880).
+void get_on(const Cpu &c, std::uint32_t officer, std::uint32_t horse) {
+    if (ld16(officer + kMove) != 0 || ld16(horse + kMove) > 2u || ld32(horse + kRider) || apart(place_of(officer), place_of(horse)) > 198.0f) return;
+    const std::uint32_t keys = ld32(officer + kKeys);
+    st32(officer + kKeys, keys | 0x20u);
+    const std::uint32_t move = call(c, kGetOn, {officer});
+    st32(officer + kKeys, keys);
+    if (move != 0x1FFu) call(c, kGoTo, {move, officer}, ldf(officer));
+}
+
+// charge_reward: the gauge filled by hand, from half or less, in one go: attack, defense or speed as the game's items
+// give them, and an eighth of the player's life.
+void reward(const Cpu &c, int n, std::uint32_t officer, Call &s) {
+    const std::uint32_t move = ld16(officer + kMove);
+    if (move != 0x78u && move != 0x79u && move != 0x7Eu) return void(s.charged = -1);
+    const int now = static_cast<std::int16_t>(ld16(officer + kGauge)), full = static_cast<std::int16_t>(ld16(officer + kFullGauge));
+    if (s.charged < 0) s.charged = now;
+    if (telling() && frame_count() % 60 == 0) std::fprintf(stderr, "[gauge] f%llu %d of %d, from %d\n", static_cast<unsigned long long>(frame_count()), now, full, s.charged);
+    if (now < full || s.charged > full) return;
+    if (s.charged * 2 <= full) {
+        static std::uint32_t dice = 0x2545F491u;   // not the game's: its own must not notice
+        dice ^= dice << 13, dice ^= dice >> 17, dice ^= dice << 5;
+        const std::uint32_t item = 0x13u + (dice ^ static_cast<std::uint32_t>(frame_count())) % 3u;
+        call(c, kGiveItem, {item, officer});
+        call(c, kGiveLife, {officer, static_cast<std::uint32_t>(static_cast<std::int16_t>(ld16(officer + kFullLife)) * 10 / 8)});
+        if (telling()) std::fprintf(stderr, "[reward] f%llu player %d: item %X, life %d, flags %X\n", static_cast<unsigned long long>(frame_count()), n + 1, item, ld16(officer + kHealth), ld32(officer + 0x198u));
+    }
+    s.charged = 0x7FFF;   // (once)
+}
+
 // Once a frame of a battle, before the game moves the horses.
 void frame(const Cpu &c) {
     for (int n = 0; n < 2; ++n) {
         Call &s = g_calls[n];
         const std::uint32_t player = kPlayers + static_cast<std::uint32_t>(n) * kPlayerSize, officer = ld16(player + 0x12u) ? ld32(player + 0x24u) : 0;
-        const bool held = iop::sio2::buttons(n) & 2u, pressed = held && !s.held;
+        const std::uint32_t mode = settings::get().horse_call;
+        // Up on the D-pad comes from the keyboard's arrow as well, with the stick pushed: that one still walks.
+        const bool up = mode == 2 && (iop::sio2::buttons(n) & 0x10u) && std::abs(static_cast<int>(iop::sio2::axis(n, 3)) - 128) < 40;
+        const bool held = (iop::sio2::buttons(n) & 2u) || up, pressed = held && !s.held;
+        if (mode == 2 && officer) iop::sio2::hide(n, up ? 0x10u : 0u);
         s.held = held;
         if (!officer || ld8(officer + kKind) != 0) {
             s = {};
@@ -352,7 +393,11 @@ void frame(const Cpu &c) {
                          ldf(officer + kStick), ldf(officer + 0x1C4u), ldf(officer + kSeen), ldf(officer + kGround), ldf(officer + kSeen + 8), ld32(officer + kHorse) != 0, ldf(ld32(player + 0x30u) + kSeen) - ldf(officer + kSeen), ldf(ld32(player + 0x30u) + kSeen + 8) - ldf(officer + kSeen + 8), ld16(ld32(player + 0x30u) + kMove));
         follow(s, officer);
         if (pressed && settings::get().horse_call && !ld32(officer + kHorse) && ld16(officer + kHealth)) summon(c, n, player, officer, s);
+        if (pressed) s.wants = settings::get().horse_call != 0;
+        if (!held || ld32(officer + kHorse)) s.wants = false;
         if (s.horse) ride(c, officer, s);
+        else if (const std::uint32_t mine = ld32(player + 0x30u); s.wants && mine && ld32(mine + kUsed) && ld32(mine + kOwner) == officer) get_on(c, officer, mine);
+        if (settings::get().options[settings::kOptReward]) reward(c, n, officer, s);
     }
 }
 
@@ -364,7 +409,7 @@ bool on_break(Cpu &c, std::uint32_t pc) {
         return true;
     }
     if (pc != kHorsesBreak) return false;
-    if (&c == &g_cpu) frame(c);
+    if (&c == &g_cpu) bars::always_shown(), frame(c);
     return true;
 }
 

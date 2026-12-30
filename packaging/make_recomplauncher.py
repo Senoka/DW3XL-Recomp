@@ -36,11 +36,15 @@ def steps(name):
 effects = [(key, label, about, re.findall(r'"([^"]+)"', names)) for key, label, about, count, names in re.findall(r'\{"(fx_\w+)", "([^"]+)", "([^"]+)", (\d+), \{([^}]+)\}\}', text)]
 preset_names = re.findall(r'"([^"]+)"', re.search(r'kPresetNames\{([^}]+)\}', text).group(1))
 presets = [[v.strip() for v in row.split(',')] for row in re.findall(r'\{((?:\d+, )+\d+)\}', text[text.index('kPresets{{'):text.index('kPresets{{') + 900])]
-assert len(effects) == 20 and len(presets) == len(preset_names) == 5 and all(len(p) == 20 for p in presets)
+options = [(key, label, about.replace('\\n', ' '), re.findall(r'"([^"]+)"', names)) for key, label, about, names in
+           re.findall(r'\{"(\w+)", "([^"]+)", "([^"]+)", "[^"]*", \d+, \d+, \d+, \{([^}]+)\}\}', text)]
+OPTION_GROUPS = {'vsync': 'Picture', 'renderer': 'Troubleshooting', 'frame_skip': 'Picture', 'ground_detail': 'Picture', 'stick_camera': 'Picture', 'attack_camera': 'Picture'}
+OPTION_LABELS = {'names_and_life': 'Names and Life', 'sounds_at_once': 'Sounds at Once'}
+assert len(effects) == 22 and len(options) == 14 and len(presets) == len(preset_names) == 5 and all(len(p) == 20 for p in presets)
 
 
 def fx(preset):
-    return {row[0]: value for row, value in zip(effects, presets[preset]) if row[0] not in ('fx_upscaling', 'fx_dlss', 'fx_weather_kind')}   # (not about looks)
+    return {row[0]: value for row, value in zip(effects, presets[preset]) if row[0] not in ('fx_upscaling', 'fx_dlss', 'fx_weather_kind', 'fx_sunbeams', 'fx_shadow_distance')}   # (not about looks)
 
 
 used = set()
@@ -77,8 +81,7 @@ OWN = ('Your Own Mix', {})
 
 settings = [
     setting('preset', 'Preset', 'Start Here', 'Sets everything below at once. Balanced suits most PCs.', [(name, {**dict(zip(KEYS, values, strict=True)), **fx(k)}) for name, (values, k) in PRESETS.items()] + [OWN]),
-    {'id': 'window', 'label': 'Window', 'group': 'Picture', 'in': 'args', 'help': 'F11 switches while you play. Big Picture mode is always full screen.',
-     'choices': [{'label': 'Window', 'args': []}, {'label': 'Full Screen', 'args': ['--fullscreen']}]},
+    setting('full_screen', 'Window', 'Picture', 'F11 switches while you play. Exclusive sets the screen itself. Big Picture mode is always full screen.', [('Window', '0'), ('Full Screen', '1'), ('Exclusive', '2')]),
     setting('scale', 'Resolution', 'Picture', 'How sharp the picture is. Lower it first if the game runs slowly.',
             named(steps('kScales'), {'1': 'Original', '2': '2x, 720p', '3': '3x, 1080p', '4': '4x, 1440p', '6': '6x, 4K'}, '%sx')),
     setting('widescreen', 'Picture Shape', 'Picture', '16:9 shows more at the sides.', [('4:3', '0'), ('16:9', '1')]),
@@ -87,7 +90,7 @@ settings = [
     setting('camera_angle', 'Camera Angle', 'Picture', 'Raises the battle camera, a little more with each step.', named(steps('kCameraAngles'), {'0': 'Original'})),
     setting('camera_speed', 'Camera Speed', 'Picture', 'How fast the right stick turns the battle camera.', named(steps('kCameraSpeeds'), {})),
     setting('turn_lock', 'Turn Lock', 'Battles', 'Off lets the left stick turn you during attacks.', [('On, Original', '1'), ('Off', '0')]),
-    setting('horse_call', 'Summon Horse', 'Battles', 'Press L3, or 3 on the keyboard, and your horse comes.', [('Off', '0'), ('On', '1')]),
+    setting('horse_call', 'Summon Horse', 'Battles', 'Your horse comes when you press the button. Hold it to get on as well.', [('Off', '0'), ('L3, or 3 on the Keyboard', '1'), ('D-Pad Up', '2')]),
     setting('view_distance', 'View Distance', 'Picture', 'How far you can see.', named(steps('kViews'), {'1': 'Original'}, '%sx')),
     setting('soldier_distance', 'Soldier Distance', 'Picture', 'How far away soldiers appear.', named(steps('kSoldiers'), {'1': 'Original', '0': 'Same as the View'}, '%sx'), advanced=True),
     setting('fsr', 'FSR Upscaling', 'Picture', 'A clearer picture when the resolution is lower than your screen. Works on any card.', [('Off', '0'), ('On', '1')], advanced=True),
@@ -105,6 +108,9 @@ settings = [
     setting('soldier_spacing', 'Soldiers Step Apart', 'Battles', 'Looser crowds, but soldiers move about more.', [('Off', '0'), ('On', '1')], advanced=True),
     setting('effects', 'Effects', 'Effects', 'Shadows, light, glow and more, all at once. High and Ultra need a fast graphics card.', [(name, fx(i)) for i, name in enumerate(preset_names)] + [OWN]),
 ]
+for key, label, about, names in options:
+    if key not in used:
+        settings.append(setting(key, OPTION_LABELS.get(key, label.title()), OPTION_GROUPS.get(key, 'Battles'), about, [(n, str(i)) for i, n in enumerate(names)], advanced=key in ('renderer', 'frame_skip', 'vsync')))
 for key, label, about, names in effects:
     settings.append(setting(key, label if label == 'DLSS' else label.title(), 'Effects', about, [(n, str(i)) for i, n in enumerate(names)], advanced=True))
 settings += [

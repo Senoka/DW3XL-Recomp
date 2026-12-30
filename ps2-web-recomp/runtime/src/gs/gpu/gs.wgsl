@@ -887,6 +887,39 @@ struct Attr {
     z: u32,
 }
 
+// GROUND DETAIL (hw.wgsl has the same for what the triangle hardware draws): how s, t and q of the triangle change from
+// one sample to the next, across and down, and how many places of the texture are taken together at most (0: one).
+var<private> tex_across: vec3<f32>;
+var<private> tex_down: vec3<f32>;
+var<private> tex_places: f32;
+
+fn sample_wide(s: Setup, u: f32, v: f32, q: f32, k: u32) -> u32 {
+    let t = sample(s, u, v, k);
+    let size = vec2<f32>(f32(1u << s.tw), f32(1u << s.th));
+    let here = vec2<f32>(u, v) / size;
+    var long_way = (tex_across.xy - here * tex_across.z) / q * size;
+    var short_way = (tex_down.xy - here * tex_down.z) / q * size;
+    if (dot(long_way, long_way) < dot(short_way, short_way)) {
+        let other = long_way;
+        long_way = short_way;
+        short_way = other;
+    }
+    let covers = length(long_way);
+    let n = clamp(ceil(covers), 1.0, tex_places);
+    if (n <= 1.0 || covers > 4096.0) {
+        return t;
+    }
+    let across = select(vec2<f32>(0.0), short_way, dot(short_way, short_way) > 1.0);
+    var sum = vec4<f32>(0.0);
+    for (var i = 0.0; i < n; i = i + 1.0) {
+        let at = vec2<f32>(u, v) + long_way * ((i + 0.5) / n - 0.5) + across * (fract(i * 0.618034 + 0.5) - 0.5);
+        let c = sample(s, at.x, at.y, k);
+        sum = sum + vec4<f32>(f32(c & 0xFFu), f32((c >> 8u) & 0xFFu), f32((c >> 16u) & 0xFFu), f32(c >> 24u));
+    }
+    let mean = vec4<u32>(sum / n + 0.5);
+    return mean.x | (mean.y << 8u) | (mean.z << 16u) | (select(mean.w, t >> 24u, has(s, F_ATE)) << 24u);  // (what has holes keeps their edges)
+}
+
 fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
     if (x < s.scax0 || x > s.scax1 || y < s.scay0 || y > s.scay1) {
         return;
@@ -953,7 +986,11 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
         }
         var t = 0x80808080u;
         if (RASTER_TEST != 3u) {
-            t = sample(s, u, v, k);
+            if (tex_places > 1.0 && !has(s, F_FST) && has(s, F_BILINEAR) && at.q != 0.0) {
+                t = sample_wide(s, u, v, at.q, k);
+            } else {
+                t = sample(s, u, v, k);
+            }
         }
         let tr = i32(t & 0xFFu);
         let tg = i32((t >> 8u) & 0xFFu);
@@ -1196,6 +1233,7 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
     let v1 = v0 + VERTEX_WORDS;
     var at: Attr;
     smooth_box = vec4<i32>(0, 0, -1, -1);  // (of the primitive before)
+    tex_places = 0.0;
     switch kind {
         case 0u {
             let v2 = v1 + VERTEX_WORDS;
@@ -1219,6 +1257,15 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
             let w2 = 1.0 - w0 - w1;
             let c = vertex_attr(select(v0, v2, flat)) * w0 + vertex_attr(select(v1, v2, flat)) * w1 + vertex_attr(v2) * w2;
             let t = vertex_tex(v0) * w0 + vertex_tex(v1) * w1 + vertex_tex(v2) * w2;
+            if (prm(15u) > 1u) {
+                let step = inv / select(f32(SCALE), bitcast<f32>(prm(12u)), prm(12u) != 0u);
+                let t0 = vertex_tex(v0).xyz;
+                let t1 = vertex_tex(v1).xyz;
+                let t2 = vertex_tex(v2).xyz;
+                tex_across = (t0 * (y1 - y2) + t1 * (y2 - y0) + t2 * (y0 - y1)) * step;
+                tex_down = (t0 * (x2 - x1) + t1 * (x0 - x2) + t2 * (x1 - x0)) * step;
+                tex_places = f32(prm(15u));
+            }
             let e0 = data[v0 + 7u] >> 8u;
             zf_new = 0u;
             if (zf_at != 0u && (e0 & 0x80u) != 0u) {

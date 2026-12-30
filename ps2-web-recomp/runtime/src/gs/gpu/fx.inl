@@ -389,7 +389,7 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
         run(kFxBlurY, {.t0 = b, .t1 = normals_view, .out16 = a}, 2, 2);
         shade_view = a;
     }
-    if (shade || shadows || lighting || on[ps2::settings::kFxHaze]) {
+    if (shade || shadows || lighting || on[ps2::settings::kFxHaze] || f.v[42][3] > 0.0f) {
         const WGPUTextureView to = next();
         run(kFxLight, {.t0 = now, .t1 = shade_view, .t2 = normals_view, .shadow = shadow_view, .people = people_view, .out16 = to});
         now = to;
@@ -587,6 +587,9 @@ bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &
     put(39, fire ? 1 : 0, fog ? 1 : 0, fire || night || fog || wet ? 0 : 1, on[S::kFxWeatherKind] == 7 || on[S::kFxWeatherKind] == 8 ? 2 : night);
     put(41, kMuch[std::min<int>(on[S::kFxMetal], 2)], 0.8 * gust, 0.35 * gust, std::clamp(top / 128.0, 0.15, 1.0));
 
+    // Sunbeams, only on a clear day.
+    if (const int beams = on[S::kFxBeams]; beams && !(fire || night || fog || wet) && on[S::kFxWeatherKind] != 7 && on[S::kFxWeatherKind] != 8) put(42, seconds, 0, 0, beams == 2 ? 0.62 : 0.34);
+
     static const bool log = std::getenv("PS2_FX_LIGHT_LOG") != nullptr;
     if (log) std::fprintf(stderr, "[light] %u way %.3f %.3f %.3f main %.0f %.0f %.0f ambient %.0f %.0f %.0f strength %.3f tone %.3f %.3f %.3f fog %.0f %.0f %.0f\n", frame, way.x, way.y, way.z, main[0], main[1], main[2], ambient[0], ambient[1], ambient[2], strength, tone[0] / top, tone[1] / top, tone[2] / top, static_cast<double>(f.v[27][0] * 255), static_cast<double>(f.v[27][1] * 255), static_cast<double>(f.v[27][2] * 255));
 
@@ -598,7 +601,8 @@ bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &
     const double tan_x = 320.0 * length / px, tan_y = 112.0 * length / py, t2 = tan_x * tan_x + tan_y * tan_y;
     const FxVec right = unit(cross({0, 0, 1}, way)), up = cross(way, right);
     for (std::uint32_t c = 0; c < shape.count; ++c) {
-        const double reach = shape.reach[c], ahead = t2 < 1 ? reach * (1 + t2) / 2 : reach, r = t2 < 1 ? ahead : reach * std::sqrt(t2), texel = 2 * r / shape.size, deep = r + 1200;
+        const double times = on[S::kFxShadowReach] == 2 ? 2.4 : on[S::kFxShadowReach] ? 1.6 : 1.0;   // (the first map stays as fine as it is)
+        const double reach = shape.reach[c] * (c == 0 ? 1.0 : c + 1 == shape.count ? times : std::sqrt(times)), ahead = t2 < 1 ? reach * (1 + t2) / 2 : reach, r = t2 < 1 ? ahead : reach * std::sqrt(t2), texel = 2 * r / shape.size, deep = r + 1200;
         const FxVec at{eye.x + forward.x * ahead, eye.y + forward.y * ahead, eye.z + forward.z * ahead};
         // Whole steps of the map only, or the shadows' edges would swim as the camera moves.
         const double cx = std::floor(dot(right, at) / texel) * texel, cy = std::floor(dot(up, at) / texel) * texel, cz = dot(way, at);
@@ -610,7 +614,7 @@ bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &
     put(22, shape.count, shape.size ? 1.0 / shape.size : 0, shape.soft, shape.taps);
     static constexpr double kShade[4][3] = {{0, 0, 0}, {0.6, 45, 8}, {0.85, 60, 12}, {1.0, 80, 20}};
     const auto &shade = kShade[on[S::kFxShade]];
-    put(23, shade[0], shade[1], shade[2], shape.count ? shape.reach[shape.count - 1] : 0);
+    put(23, shade[0], shade[1], shade[2], shape.count ? shape.reach[shape.count - 1] * (on[S::kFxShadowReach] == 2 ? 2.4 : on[S::kFxShadowReach] ? 1.6 : 1.0) : 0);
     static constexpr double kGlow[4][2] = {{0, 1}, {0.35, 0.72}, {0.60, 0.64}, {0.95, 0.55}};
     put(24, kGlow[on[S::kFxBloom]][0], kGlow[on[S::kFxBloom]][1], 0, 0);
     const int far = on[S::kFxDepthBlur];

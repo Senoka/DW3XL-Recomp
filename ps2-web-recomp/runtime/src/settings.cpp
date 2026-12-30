@@ -138,11 +138,12 @@ Values clamped(Values v) {
     v.soldier_models = std::min(v.soldier_models, 2u);
     v.cpu_threads = std::min(v.cpu_threads, 16u);
     v.soldier_drawing = std::min(v.soldier_drawing, 2u);
-    v.fov = std::clamp(v.fov, 41.5f, 75.0f);
+    v.fov = std::clamp(v.fov, 41.5f, 90.0f);
     v.camera_angle = std::min(v.camera_angle, 5u);
     v.camera_speed = std::clamp(v.camera_speed, 1u, 10u);
     v.turn_lock = std::min(v.turn_lock, 1u);
-    v.horse_call = std::min(v.horse_call, 1u);
+    v.horse_call = std::min(v.horse_call, 2u);
+    for (std::size_t i = 0; i < kOptions; ++i) v.options[i] = static_cast<std::uint8_t>(std::min<int>(v.options[i], kOptionRows[i].count - 1));
     v.battle_sounds = std::min(v.battle_sounds, 2u);
     for (int i = 0; i < kEffects; ++i) v.effects[i] = static_cast<std::uint8_t>(std::min<int>(v.effects[i], kEffectRows[i].count - 1));
     v.view_distance = std::clamp(v.view_distance, 0.5f, 5.0f);
@@ -192,9 +193,12 @@ void load(const std::string &path) {
             else if (key == "camera_speed") v.camera_speed = static_cast<std::uint32_t>(std::max(std::atoi(value.c_str()), 0));
             else if (key == "turn_lock") v.turn_lock = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "horse_call") v.horse_call = static_cast<std::uint32_t>(std::atoi(value.c_str()));
-            else
+            else {
+                for (std::size_t i = 0; i < kOptions; ++i)
+                    if (key == kOptionRows[i].key) v.options[i] = static_cast<std::uint8_t>(std::clamp(std::atoi(value.c_str()), 0, 99));
                 for (int i = 0; i < kEffects; ++i)
                     if (key == kEffectRows[i].key) v.effects[i] = static_cast<std::uint8_t>(std::clamp(std::atoi(value.c_str()), 0, 99)), said[static_cast<std::size_t>(i)] = true;
+            }
         }
     }
     // Older settings know nothing of these: with light by the pixel, whose shine they take the place of, they are on.
@@ -265,7 +269,7 @@ bool save() {
         << "# cpu_threads: how many processor threads work out the soldiers' poses each frame. 0 = automatic (6 on a 12-thread processor or\n"
         << "# better, 4 on 8, 2 on 4), 1 = off (one thread, as the game was written), 2-16 = that many. Applies after restarting.\n"
         << "cpu_threads=" << g_values.cpu_threads << "\n"
-        << "# fov: battle camera field of view in degrees, 41.5-75 (41.5 = original game; higher shows more and draws more people)\n"
+        << "# fov: battle camera field of view in degrees, 41.5-90 (41.5 = original game; higher shows more and draws more people)\n"
         << "fov=" << g_values.fov << "\n"
         << "# camera_angle: raises the battle camera, a little more with each step, 0-5 (0 = original game).\n"
         << "camera_angle=" << g_values.camera_angle << "\n"
@@ -274,9 +278,18 @@ bool save() {
         << "# turn_lock: 1 = as in the original game: you turn only as an attack begins, and to an enemy close by; 0 = the stick turns you\n"
         << "# all through an attack.\n"
         << "turn_lock=" << g_values.turn_lock << "\n"
-        << "# horse_call: 1 = L3 (3 on the keyboard) brings your horse, 0 = off, as in the original game.\n"
+        << "# horse_call: 1 = L3 (3 on the keyboard) brings your horse, 2 = up on the D-pad does, 0 = off, as in the original game.\n"
+        << "# Hold the button and you get on as well.\n"
         << "horse_call=" << g_values.horse_call << "\n"
-        << "# How many of a big battle's swings, hits and shouts are heard at once (your own always are).\n"
+        ;
+    for (std::size_t i = 0; i < kOptions; ++i) {
+        std::string about = kOptionRows[i].about;
+        std::replace(about.begin(), about.end(), '\n', ' ');
+        out << "# " << about;
+        for (int k = 0; k < kOptionRows[i].count; ++k) out << (k ? ", " : " ") << k << " = " << kOptionRows[i].names[static_cast<std::size_t>(k)];
+        out << "\n" << kOptionRows[i].key << "=" << static_cast<int>(g_values.options[i]) << "\n";
+    }
+    out << "# How many of a big battle's swings, hits and shouts are heard at once (your own always are).\n"
         << "# 1 = calm, 2 = livelier, 0 = all of them.\n"
         << "battle_sounds=" << g_values.battle_sounds << "\n"
         << "# Effects on the battle's picture (the second page of GRAPHICS in the game's options: R1 or L1). 0 = as in the original game.\n";

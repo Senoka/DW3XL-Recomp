@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(__LLVM_INSTR_PROFILE_GENERATE)
@@ -105,7 +106,7 @@ double g_screen_hz = 0.0;                       // the window's screen, 0 = unkn
 
 bool display_sync_enabled() {
     static const bool enabled = [] { const char *e = std::getenv("PS2_DISPLAY_SYNC"); return !e || std::atoi(e) != 0; }();
-    return enabled;
+    return enabled && ps2::settings::get().options[ps2::settings::kOptVsync] != 0;
 }
 
 double game_rate() { return ps2::g_options.pal ? 50.0 : 60.0; }
@@ -368,7 +369,52 @@ void poll_port(int port) {
     ps2::set_pad_axis(3, ly, port);
 }
 
+// The window, the whole screen as the desktop has it (1), or a screen set for the game (2): the desktop's size and the
+// highest refresh rate there is that goes into 60 pictures a second.
+int g_screen_kind = 0;
+int g_screen_asked = -1;   // what the settings had when this was last looked at
+void set_screen(int kind) {
+    if (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(g_window, 0);
+    g_screen_kind = 0;
+    if (kind == 2) {
+        const int display = std::max(0, SDL_GetWindowDisplayIndex(g_window));
+        SDL_DisplayMode desk{}, best{};
+        SDL_GetDesktopDisplayMode(display, &desk);
+        for (int i = 0; i < SDL_GetNumDisplayModes(display); ++i) {
+            SDL_DisplayMode m{};
+            if (SDL_GetDisplayMode(display, i, &m) != 0 || m.w != desk.w || m.h != desk.h) continue;
+            const int times = (m.refresh_rate + 1) / 60;
+            if (times >= 1 && std::abs(m.refresh_rate - 60 * times) <= 1 && m.refresh_rate > best.refresh_rate) best = m;
+        }
+        if (!best.w) best = desk;
+        if (SDL_SetWindowDisplayMode(g_window, &best) == 0 && SDL_SetWindowFullscreen(g_window, SDL_WINDOW_FULLSCREEN) == 0) {
+            g_screen_kind = 2;
+            std::fprintf(stderr, "[window] exclusive full screen: %d x %d at %d Hz\n", best.w, best.h, best.refresh_rate);
+        } else {
+            std::fprintf(stderr, "[window] no exclusive full screen (%s)\n", SDL_GetError());
+        }
+    }
+    if (kind && !g_screen_kind && SDL_SetWindowFullscreen(g_window, SDL_WINDOW_FULLSCREEN_DESKTOP) == 0) g_screen_kind = 1;
+    SDL_ShowCursor(g_screen_kind ? SDL_DISABLE : SDL_ENABLE);
+}
+// What the menus have chosen since.
+void follow_settings() {
+    static const bool still = std::getenv("PS2_WINDOW_BACK") != nullptr;   // (test runs stay a window)
+    const ps2::settings::Options o = ps2::settings::get().options;
+    if (const int kind = o[ps2::settings::kOptScreen]; !still && kind != g_screen_asked) {
+        const bool first = std::exchange(g_screen_asked, kind) < 0;
+        if (kind != g_screen_kind && !(first && kind == 0)) set_screen(kind);   // (--fullscreen counts for this time only)
+    }
+    static int vsync = 1;
+    if (const int on = o[ps2::settings::kOptVsync]; on != vsync) {
+        vsync = on;
+        update_display_clock();
+        ps2::set_wait_for_refresh(wait_for_refresh());
+    }
+}
+
 void poll() {
+    follow_settings();
     static std::uint64_t display_checked = SDL_GetPerformanceCounter();
     if (SDL_GetPerformanceCounter() - display_checked > SDL_GetPerformanceFrequency()) {
         display_checked = SDL_GetPerformanceCounter();
@@ -401,9 +447,14 @@ void poll() {
         // F9 opens and closes the disc tray, for prompts that ask for a disc swap.
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F9 && !e.key.repeat) ps2::cycle_disc_tray();
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
-            const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
-            SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-            SDL_ShowCursor(full ? SDL_ENABLE : SDL_DISABLE);
+            static int last = 1;
+            if (g_screen_kind) last = g_screen_kind;
+            ps2::settings::Values v = ps2::settings::get();
+            v.options[ps2::settings::kOptScreen] = static_cast<std::uint8_t>(g_screen_kind ? 0 : last);
+            g_screen_asked = v.options[ps2::settings::kOptScreen];
+            set_screen(g_screen_asked);
+            ps2::settings::set(v);
+            ps2::settings::save();
         }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
             int w = 0, h = 0;
@@ -786,7 +837,10 @@ bool open_window(bool fullscreen) {
     }
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
-    if (fullscreen) SDL_ShowCursor(SDL_DISABLE);
+    if (fullscreen) {   // (the launcher says so, whatever the settings have)
+        SDL_ShowCursor(SDL_DISABLE);
+        g_screen_kind = 1;
+    }
     return true;
 }
 

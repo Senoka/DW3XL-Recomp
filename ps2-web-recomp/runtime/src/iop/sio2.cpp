@@ -31,6 +31,10 @@ struct Pad {
     std::uint8_t poll_mask[3] = {0xFF, 0xFF, 0x03};
 };
 
+struct Hidden { std::uint16_t mask = 0; std::uint64_t until = 0; };
+Hidden g_hidden[2];
+std::uint16_t hidden(int pad) { return g_hidden[pad].until >= frame_count() && g_hidden[pad].until <= frame_count() + 3 ? g_hidden[pad].mask : std::uint16_t{0}; }
+
 constexpr std::uint8_t kLibpadMotors[6] = {0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF};
 
 struct Feel {
@@ -85,7 +89,7 @@ void controller(int port, std::size_t at, std::uint32_t out_size) {
     put(0, 0xFF);
     put(1, p.config ? kConfig : p.mode);
     put(2, 0x5A);
-    const std::uint16_t raw = static_cast<std::uint16_t>(~p.buttons);
+    const std::uint16_t raw = static_cast<std::uint16_t>(~(p.buttons & ~hidden(static_cast<int>(&p - g_pads))));
     auto data = [&]() {
         put(3, static_cast<std::uint8_t>(raw));
         put(4, static_cast<std::uint8_t>(raw >> 8));
@@ -407,6 +411,9 @@ void set_axis(int pad, int axis, std::uint8_t value) {
     if (pad >= 0 && pad < 2 && axis >= 0 && axis < 4) g_pads[pad].axes[axis] = value;
 }
 
+void hide(int pad, std::uint16_t mask) {
+    if (pad >= 0 && pad < 2) g_hidden[pad] = {mask, frame_count() + 3};
+}
 std::uint16_t buttons(int pad) { return pad >= 0 && pad < 2 ? g_pads[pad].buttons : std::uint16_t{0}; }
 std::uint8_t axis(int pad, int axis) { return pad >= 0 && pad < 2 && axis >= 0 && axis < 4 ? g_pads[pad].axes[axis] : 0x80; }
 

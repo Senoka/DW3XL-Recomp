@@ -118,13 +118,14 @@ void text_right(int right, int y, const std::string &s, Rgb c) { text(right - te
 // --- the page ---
 bool g_open = false;
 int g_row = 0;
-constexpr int kRows = 18, kShown = 15;   // (more than fit: the page scrolls)
+constexpr int kOwnRows = 18, kRows = kOwnRows + ps2::settings::kOptions, kShown = 15;   // (more than fit: the page scrolls)
 int g_top = 0;
 
 using namespace ps2::settings;  // the steps of each setting (settings_lists.hpp)
 
 std::string value_text(int row, const ps2::settings::Values &v) {
     char buf[64];
+    if (row >= kOwnRows) return kOptionRows[static_cast<std::size_t>(row - kOwnRows)].names[v.options[static_cast<std::size_t>(row - kOwnRows)]];
     if (row == 0 && v.widescreen) {
         // In 16:9 the picture's 640 columns per step fill a 16:9 screen's width: the steps are the
         // usual 16:9 resolutions (the picture has 448 rows per step, a little more than those need).
@@ -142,7 +143,7 @@ std::string value_text(int row, const ps2::settings::Values &v) {
     else if (row == 14) std::snprintf(buf, sizeof buf, v.camera_angle ? "%u" : "Original", v.camera_angle);
     else if (row == 15) std::snprintf(buf, sizeof buf, "%u", v.camera_speed);
     else if (row == 16) std::snprintf(buf, sizeof buf, v.turn_lock ? "On  (original)" : "Off");
-    else if (row == 17) std::snprintf(buf, sizeof buf, v.horse_call ? "On" : "Off  (original)");
+    else if (row == 17) std::snprintf(buf, sizeof buf, v.horse_call == 1 ? "L3" : v.horse_call ? "D-pad Up" : "Off  (original)");
     else if (row == 8) std::snprintf(buf, sizeof buf, v.widescreen ? "16:9" : "4:3  (original)");
     else if (row == 10) std::snprintf(buf, sizeof buf, v.fsr ? "On" : "Off");
     else if (row == 13) std::snprintf(buf, sizeof buf, "%s", v.battle_sounds == 1 ? "Calm" : v.battle_sounds ? "Livelier" : "All at once");
@@ -166,7 +167,7 @@ void draw() {
     rect(x1 - 2, y0, x1, y1, kBorder, 255);
     text(x0 + 24, y0 + 16, "GRAPHICS SETTINGS", kText);
     rect(x0 + 24, y0 + 44, x1 - 24, y0 + 45, kBorder, 200);
-    static const char *const kLabels[kRows] = {"Resolution", "Units on screen", "View distance", "Soldier distance", "Squad size", "Game CPU speed", "People on the field", "Field of view", "Picture shape", "Soldier models", "FSR upscaling", "Fighters per enemy", "Effects", "Battle sounds", "Camera angle", "Camera speed", "Turn lock", "Summon horse"};
+    static const char *const kLabels[kOwnRows] = {"Resolution", "Units on screen", "View distance", "Soldier distance", "Squad size", "Game CPU speed", "People on the field", "Field of view", "Picture shape", "Soldier models", "FSR upscaling", "Fighters per enemy", "Effects", "Battle sounds", "Camera angle", "Camera speed", "Turn lock", "Summon horse"};
     g_top = std::clamp(g_top, std::max(0, std::min(g_row + 2, kRows) - kShown), std::max(0, g_row - 1));
     rect(x1 - 20, y0 + 50, x1 - 16, y0 + 50 + 20 * kShown - 6, kBorder, 90);
     rect(x1 - 20, y0 + 50 + (20 * kShown - 6) * g_top / kRows, x1 - 16, y0 + 50 + (20 * kShown - 6) * (g_top + kShown) / kRows, kDim, 255);
@@ -174,7 +175,10 @@ void draw() {
         const int y = y0 + 47 + (row - g_top) * 20;
         const bool sel = row == g_row;
         if (sel) rect(x0 + 12, y - 1, x1 - 24, y + 20, Rgb{60, 40, 10}, 120);
-        text(x0 + 28, y, kLabels[row], sel ? kText : kDim);
+        std::string name = row < kOwnRows ? kLabels[row] : kOptionRows[static_cast<std::size_t>(row - kOwnRows)].label;
+        if (row >= kOwnRows)
+            for (std::size_t i = 1; i < name.size(); ++i) name[i] = static_cast<char>(name[i] >= 'A' && name[i] <= 'Z' ? name[i] + 32 : name[i]);
+        text(x0 + 28, y, name, sel ? kText : kDim);
         const std::string value = value_text(row, v);
         text_right(x1 - 52, y, value, sel ? kGold : kText);
         if (sel) {
@@ -190,8 +194,14 @@ void draw() {
     else if (g_row == 10) text(x0 + 28, y1 - 58, "FSR: for a resolution below the window's size.", kGold);
     else if (g_row == 11) text(x0 + 28, y1 - 58, "Soldiers fighting soldiers. Not those after you.", kGold);
     else if (g_row == 13) text(x0 + 28, y1 - 58, "How much of a big fight is heard. You always are.", kGold);
+    else if (g_row >= kOwnRows) {
+        std::string about = kOptionRows[static_cast<std::size_t>(g_row - kOwnRows)].about;
+        std::replace(about.begin(), about.end(), '\n', ' ');
+        const auto stop = about.find(". ");
+        text(x0 + 28, y1 - 58, stop == std::string::npos ? about : about.substr(0, stop + 1), kGold);
+    }
     else if (g_row == 16) text(x0 + 28, y1 - 58, "Off: the left stick turns you during attacks.", kGold);
-    else if (g_row == 17) text(x0 + 28, y1 - 58, "L3 brings your horse. Keyboard: 3.", kGold);
+    else if (g_row == 17) text(x0 + 28, y1 - 58, "It brings your horse. Hold it to get on. Keyboard: 3.", kGold);
     else if (g_row == 12) text(x0 + 28, y1 - 58, "Shadows, light, glow. One by one: Options, GRAPHICS, R1.", kGold);
     text(x0 + 28, y1 - 34, "Arrows: select and change     F10: close", kDim);
     ps2::set_overlay(g_px.data());
@@ -216,7 +226,11 @@ void change(int dir) {
     else if (g_row == 14) v.camera_angle = kCameraAngles[std::clamp(nearest(kCameraAngles, v.camera_angle) + dir, 0, static_cast<int>(kCameraAngles.size()) - 1)];
     else if (g_row == 15) v.camera_speed = kCameraSpeeds[std::clamp(nearest(kCameraSpeeds, v.camera_speed) + dir, 0, static_cast<int>(kCameraSpeeds.size()) - 1)];
     else if (g_row == 16) v.turn_lock = v.turn_lock ? 0u : 1u;
-    else if (g_row == 17) v.horse_call = v.horse_call ? 0u : 1u;
+    else if (g_row == 17) v.horse_call = static_cast<std::uint32_t>(std::clamp(static_cast<int>(v.horse_call) + dir, 0, 2));
+    else if (g_row >= kOwnRows) {
+        const std::size_t o = static_cast<std::size_t>(g_row - kOwnRows);
+        v.options[o] = static_cast<std::uint8_t>(std::clamp(v.options[o] + dir, 0, kOptionRows[o].count - 1));
+    }
     else if (g_row == 8) v.widescreen = v.widescreen ? 0u : 1u;
     else if (g_row == 10) v.fsr = v.fsr ? 0u : 1u;
     else if (g_row == 13) {  // in the order calm, livelier, all

@@ -618,14 +618,13 @@ private:
         if (row < 0 || row >= static_cast<int>(options_.size())) return;
         const options::Row &r = options_[row];
         setup::Values now = values_;
-        now["fullscreen"] = choices_.fullscreen ? "1" : "0";
+        if (!now.contains("full_screen")) now["full_screen"] = choices_.fullscreen ? "1" : "0";   // (settings from 1.12 or older)
         const int n = static_cast<int>(r.choices.size()), at = options::current(r, now);
         const int next = at < 0 ? (by > 0 ? 0 : n - 1) : (at + by + n) % n;
         setup::Values changed = r.choices[next].values;
-        if (const auto it = changed.find("fullscreen"); it != changed.end()) {
-            choices_.fullscreen = it->second == "1";
+        if (changed.contains("full_screen") && choices_.fullscreen) {
+            choices_.fullscreen = false;   // (from now on the settings say it)
             setup::save_choices(places_, choices_);
-            return;
         }
         setup::prepare_folders(places_);
         for (const auto &[key, value] : changed) values_[key] = value;
@@ -1458,7 +1457,7 @@ private:
     void page_options() {
         back_heading(L"Options", L"The rest is in the game: F10, or Options and then GRAPHICS.");
         setup::Values now = values_;
-        now["fullscreen"] = choices_.fullscreen ? "1" : "0";
+        if (!now.contains("full_screen")) now["full_screen"] = choices_.fullscreen ? "1" : "0";   // (settings from 1.12 or older)
         const float top = 98, high = 43, right = kLeft + 640;
         plate(RectF(kLeft - 14, top - 8, right + 14, top + high * options_.size() + 10), 12, hue(0x061019, 0.72f), hue(kGold, 0.26f));
         int shown = 0;
@@ -1515,7 +1514,7 @@ private:
             {{L"W"}, L"R1  /  RB", L"Bow"},
             {{L"1"}, L"L2  /  LT", L"Officers' names and health on and off"},
             {{L"2"}, L"R2  /  RT", L"Whole map or local map"},
-            {{L"3"}, L"L3  /  left stick pressed", L"Your horse, with Summon horse on"},
+            {{L"3"}, L"L3  /  left stick pressed", L"Your horse, if Summon horse is on"},
             {{L"Enter"}, L"Start", L"Pause"},
             {{L"Backspace"}, L"Select  /  Back", L"Select"},
             {{L"F10"}, L"", L"All settings, in the game"},

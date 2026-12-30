@@ -113,6 +113,15 @@ bool on_break(Cpu &c, std::uint32_t pc) {
         return true;
     }
     if (pc != kBreak && pc != kViewBreak) return false;
+    if (pc == kViewBreak && &c == &g_cpu && !settings::get().options[settings::kOptMusouPause]) {
+        constexpr std::uint32_t kComing = kGp - 0x7A74u, kScenes = 0x00282CC0u + 0xB0u, kBack = 0x00190690u;  // the flags of the next frame; the scenes round the two players; the camera as it was
+        const std::uint32_t coming = ld32(kComing);
+        if (coming & 0x7800u) {
+            st32(kComing, coming & ~0x7800u);
+            for (std::uint32_t p = 0; p < 2; ++p)
+                if ((coming & 0x800u << p) && ld32(kScenes + p * 0xF0u)) call_game(c, kBack, {p});
+        }
+    }
     if (&c == &g_cpu && pc == kBreak) force_weather(c, c.r[16].w[0] & 1u);
     if (&c != &g_cpu || !wanted()) return true;
     const bool begins = pc == kViewBreak;

@@ -638,6 +638,7 @@ void set_overlay(const std::uint32_t *rgba) {
 }
 bool attach_window(const WindowTarget &t) { return gs::attach_window(static_cast<int>(t.kind), t.display, t.window, t.surface, t.selector, t.width, t.height, t.wait_for_refresh); }
 void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_window(width, height); }
+void set_wait_for_refresh(bool wait) { gs::set_wait_for_refresh(wait); }
 void detach_window() { gs::detach_window(); }
 bool present_frame() { return gs::present(); }
 void init_graphics() { gs::init(); }
