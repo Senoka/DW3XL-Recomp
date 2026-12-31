@@ -10,6 +10,12 @@
 // Or, for a player who has none yet, the kind the game gives their officer, if they may ride it, else an ordinary one.
 // It is made as the game makes one when a battle goes on from a saved point (0x150D00, 0x150740). A horse without a
 // rider is moved by the same routine as a ridden one (0x14EFB0), so it gets a stick of its own to gallop with.
+//
+// ko_morale. Every 50 enemies an officer of the player's side beats, Dynasty Warriors 4 rolls once: 1 time in 4 the morale of
+// everybody who commands on that side goes up by 100, a star (DW4 XL 0x19F6D0). Dynasty Warriors 3 has a smaller rule at the same
+// place (0x1CA8C0): 1 time in 4, with the commander on the field, 50 for that officer alone. The setting puts DW4's in its place, for
+// all, for one of them, or up to the most there is. At 1,000 the game itself gives everybody the most, as DW4 does: that stays.
+// The game itself reports each officer whose morale rises (message 9, and a flash on the map).
 #include "iop/sio2.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
@@ -23,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <string>
 
 namespace ps2::bars { void always_shown(); }
 
@@ -30,7 +37,7 @@ namespace ps2::controls {
 
 namespace {
 
-constexpr std::uint32_t kTurnBreak = 0x0606BD80u, kHorsesBreak = 0x0606BDC0u;
+constexpr std::uint32_t kTurnBreak = 0x0606BD80u, kHorsesBreak = 0x0606BDC0u, kBeatenBreak = 0x001CA9B4u;
 constexpr std::uint32_t kFlags = 0x002D0700u;      // what is going on: 4, 8: a duel or a scene, unless 0x20
 // Somebody's record, and a horse's (the same up to +0x200).
 constexpr std::uint32_t kMove = 0x3C, kRow = 0x2C, kHorse = 0x38, kAngles = 0x40, kFacing = 0x44, kPlace = 0x50, kTurnLeft = 0x18, kTurnTo = 0x1C, kSeen = 0x150, kGround = 0x180,
@@ -372,6 +379,45 @@ void reward(const Cpu &c, int n, std::uint32_t officer, Call &s) {
     s.charged = 0x7FFF;   // (once)
 }
 
+// KO MORALE. Morale is kept for each of a side's twelve commanders.
+constexpr std::uint32_t kCommanders = 0x00331300u, kCommanderSize = 0x240u, kSquads = 0x002F2570u, kSquadSize = 0x48u, kSideSquads = 0x47B8u, kMostMorale = 899;
+constexpr std::uint32_t kAddMorale = 0x001593F0u, kDice = 0x0023C330u;
+int dice(const Cpu &c, int sides) { return static_cast<int>(static_cast<std::uint64_t>(call(c, kDice, {})) * static_cast<std::uint64_t>(sides) >> 31); }
+
+// Whether the game's own rule is left out.
+bool beaten(const Cpu &c, int count, std::uint32_t commander, std::uint32_t who) {
+    const int mode = settings::get().options[settings::kOptMorale];
+    if (!mode || ld8(who + 0x34u) != 0 || ld8(0x0033490Cu) == 0x21u || (count % 1000 == 0 && commander != 0xFFu)) return false;
+    const bool lucky = dice(c, 4) == 0;
+    if (telling()) std::fprintf(stderr, "[morale] f%llu %d beaten: %s\n", static_cast<unsigned long long>(frame_count()), count, lucky ? "yes" : "no");
+    if (!lucky) return true;
+    std::uint32_t can[12];
+    int n = 0;
+    for (std::uint32_t i = 0; i < 12; ++i) {   // (the ones 0x158E80 counts)
+        const std::uint32_t at = kCommanders + i * kCommanderSize, plan = ld32(kSquads + ld8(at + 0x220u) * kSquadSize);
+        if (ld8(at + 0x222u) || !plan) continue;
+        const std::uint32_t kind = ld8(plan + 0x15u);
+        if (kind != 1 && kind != 2 && kind != 4 && ld16(at + 0x232u) < kMostMorale && (mode != 2 || ld16(at + 0x232u))) can[n++] = i;   // (0: not in the battle yet)
+    }
+    if (!n) return true;
+    const std::uint32_t by = mode == 3 ? kMostMorale : 100u, one = can[mode == 2 ? dice(c, n) : 0];
+    for (int k = 0; k < n; ++k)
+        if (mode != 2 || can[k] == one) call(c, kAddMorale, {0, can[k], by});
+    return true;
+}
+
+// Once a frame. PS2_KO_NEXT=<n> (test aid): the next one the player beats is always number n.
+void morale_frame() {
+    static const char *next = std::getenv("PS2_KO_NEXT");
+    if (telling() && frame_count() % 30 == 0) {
+        std::string s;
+        for (std::uint32_t i = 0; i < 12; ++i) s += ' ' + std::to_string(ld16(kCommanders + i * kCommanderSize + 0x232u));
+        std::fprintf(stderr, "[morale] f%llu%s\n", static_cast<unsigned long long>(frame_count()), s.c_str());
+    }
+    const std::uint32_t me = ld16(kPlayers + 0x12u) ? ld32(kPlayers + 0x24u) : 0;
+    if (next && me) st16(kSquads + ld8(me + 0x234u) * kSideSquads + ld8(me + 0x239u) * kSquadSize + 0x42u, static_cast<std::uint16_t>(std::atoi(next) - 1));
+}
+
 // HORSE PICKUP. The game takes up what lies within 110 of the middle of somebody's body, up and down as well, and does not ask
 // whether they ride: in the saddle they are 150 to 200 above it. So for a rider it looks once more, from where their middle would be on foot.
 void pick_up(const Cpu &c, std::uint32_t player, std::uint32_t officer) {
@@ -439,8 +485,12 @@ bool on_break(Cpu &c, std::uint32_t pc) {
         set32(c.r[3], &c == &g_cpu && turn(c.r[16].w[0]) ? 1u : 0u);
         return true;
     }
+    if (pc == kBeatenBreak) {
+        if (&c == &g_cpu && beaten(c, static_cast<int>(c.r[16].w[0]), c.r[17].w[0], c.r[18].w[0])) set32(c.r[17], 0xFFu);   // (no commander: no 50 for the officer)
+        return true;
+    }
     if (pc != kHorsesBreak) return false;
-    if (&c == &g_cpu) bars::always_shown(), frame(c);
+    if (&c == &g_cpu) bars::always_shown(), morale_frame(), frame(c);
     return true;
 }
 

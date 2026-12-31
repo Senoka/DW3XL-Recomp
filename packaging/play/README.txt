@@ -91,7 +91,7 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
   fx_dlss        1: NVIDIA DLSS 4.5 does both instead. GeForce RTX, after a restart
   button_icons   the buttons in the menus: 0 as your controller is, 1 PlayStation, 2 Xbox
   fx_...         effects on the battle's picture: shadows, lighting, glow, haze, colors and so
-                 on. In the game: Options, GRAPHICS, then R1 or L1. All off to start; the
+                 on. In the game: Options, GRAPHICS, EFFECTS. All off to start; the
                  PRESET row sets them together. High and Ultra need a fast graphics card
   battle_sounds  how much of a big battle is heard at once: 1 = calm (to start), 2 = livelier,
                  0 = every swing, hit and shout. What you do is always heard

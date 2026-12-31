@@ -2,6 +2,12 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.17 (2026-12-31)
+
+- **GRAPHICS is sorted.** It opens with eight names: CAMERA, DETAIL, EFFECTS, SYSTEM, DISPLAY, SOUND, BATTLE and ARMIES. Cross opens one, Triangle goes back, L1 and R1 go on to the next. DEFAULT sets only the page you are on. F10 and RecompLauncher have the same names.
+- **KO MORALE**, under BATTLE: every 50 KOs there is a 1 in 4 chance that morale rises. **Full army**: every officer's on your side, by a star, as in Dynasty Warriors 4. **Random officer**: one officer's, by a star. **Max**: every officer's, all the way. It starts as in the original.
+- **Fixed:** a small dot beside the letter Y in the names of settings.
+
 ## 1.16 (2026-12-31)
 
 - **FRAME RATE counts everywhere**: still menu pages, the pause menu and movies stayed at 60 with a higher setting. They follow it now. The game's own speed stays the same.

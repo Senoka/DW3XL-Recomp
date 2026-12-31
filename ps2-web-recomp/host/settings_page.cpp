@@ -117,11 +117,29 @@ void text_right(int right, int y, const std::string &s, Rgb c) { text(right - te
 
 // --- the page ---
 bool g_open = false;
-int g_row = 0;
-constexpr int kOwnRows = 18, kRows = kOwnRows + ps2::settings::kOptions, kShown = 15;   // (more than fit: the page scrolls)
-int g_top = 0;
-
 using namespace ps2::settings;  // the steps of each setting (settings_lists.hpp)
+
+constexpr int kOwnRows = 18, kShown = 15;   // (more than fit: the page scrolls)
+// The settings by category, as in the game's own GRAPHICS menu (dw3_menu.cpp). Below 0: the name of a category, -1 the first.
+constexpr int own(Option o) { return kOwnRows + o; }
+const std::vector<int> kLines{
+    -1 - kInCamera, 7, 14, own(kOptStick), 15, own(kOptAttackCamera),
+    -1 - kInDetail, 2, 3, 9, own(kOptGround),
+    -1 - kInEffects, 12,
+    -1 - kInSystem, 0, own(kOptScreen), 10, own(kOptRate), own(kOptSkip), own(kOptVsync), own(kOptRenderer), 5,
+    -1 - kInDisplay, 8, own(kOptNames), own(kOptBars), own(kOptAllyBars), own(kOptRateShown),
+    -1 - kInSound, 13, own(kOptVoices), own(kOptReach),
+    -1 - kInBattle, 16, own(kOptMorale), own(kOptMusouPause), own(kOptReward), 17, own(kOptPickup),
+    -1 - kInArmies, 6, 1, 4, 11};
+const int kRows = static_cast<int>(kLines.size());
+int g_line = 1, g_top = 0;
+int g_row = kLines[1];   // the setting in the chosen line
+
+void move_to(int by) {
+    do g_line = (g_line + by + kRows) % kRows;
+    while (kLines[static_cast<std::size_t>(g_line)] < 0);
+    g_row = kLines[static_cast<std::size_t>(g_line)];
+}
 
 std::string value_text(int row, const ps2::settings::Values &v) {
     char buf[64];
@@ -168,16 +186,22 @@ void draw() {
     text(x0 + 24, y0 + 16, "GRAPHICS SETTINGS", kText);
     rect(x0 + 24, y0 + 44, x1 - 24, y0 + 45, kBorder, 200);
     static const char *const kLabels[kOwnRows] = {"Resolution", "Units on screen", "View distance", "Soldier distance", "Squad size", "Game CPU speed", "People on the field", "Field of view", "Picture shape", "Soldier models", "FSR upscaling", "Fighters per enemy", "Effects", "Battle sounds", "Camera angle", "Camera speed", "Turn lock", "Summon horse"};
-    g_top = std::clamp(g_top, std::max(0, std::min(g_row + 2, kRows) - kShown), std::max(0, g_row - 1));
+    g_top = std::clamp(g_top, std::max(0, std::min(g_line + 2, kRows) - kShown), std::max(0, g_line - 1));
     rect(x1 - 20, y0 + 50, x1 - 16, y0 + 50 + 20 * kShown - 6, kBorder, 90);
     rect(x1 - 20, y0 + 50 + (20 * kShown - 6) * g_top / kRows, x1 - 16, y0 + 50 + (20 * kShown - 6) * (g_top + kShown) / kRows, kDim, 255);
-    for (int row = g_top; row < g_top + kShown; ++row) {
-        const int y = y0 + 47 + (row - g_top) * 20;
+    for (int line = g_top; line < g_top + kShown; ++line) {
+        const int y = y0 + 47 + (line - g_top) * 20, row = kLines[static_cast<std::size_t>(line)];
+        if (row < 0) {
+            const std::string name = kCategoryRows[static_cast<std::size_t>(-1 - row)].label;
+            text(x0 + 18, y, name, kGold);
+            rect(x0 + 26 + text_width(name), y + 12, x1 - 28, y + 13, kBorder, 160);
+            continue;
+        }
         const bool sel = row == g_row;
         if (sel) rect(x0 + 12, y - 1, x1 - 24, y + 20, Rgb{60, 40, 10}, 120);
         std::string name = row < kOwnRows ? kLabels[row] : kOptionRows[static_cast<std::size_t>(row - kOwnRows)].label;
         if (row >= kOwnRows)
-            for (std::size_t i = 1; i < name.size(); ++i) name[i] = static_cast<char>(name[i] >= 'A' && name[i] <= 'Z' ? name[i] + 32 : name[i]);
+            for (std::size_t i = 1; i < name.size(); ++i) name[i] = static_cast<char>(name[i] >= 'A' && name[i] <= 'Z' && name.compare(0, i + 1, "KO") != 0 && name != "Show FPS" ? name[i] + 32 : name[i]);
         text(x0 + 28, y, name, sel ? kText : kDim);
         const std::string value = value_text(row, v);
         text_right(x1 - 52, y, value, sel ? kGold : kText);
@@ -202,7 +226,7 @@ void draw() {
     }
     else if (g_row == 16) text(x0 + 28, y1 - 58, "Off: the left stick turns you during attacks.", kGold);
     else if (g_row == 17) text(x0 + 28, y1 - 58, "It brings your horse. Hold it to get on. Keyboard: 3.", kGold);
-    else if (g_row == 12) text(x0 + 28, y1 - 58, "One by one: Options, GRAPHICS, R1.", kGold);
+    else if (g_row == 12) text(x0 + 28, y1 - 58, "One by one: Options, GRAPHICS, EFFECTS.", kGold);
     text(x0 + 28, y1 - 34, "Arrows: select and change     F10: close", kDim);
     ps2::set_overlay(g_px.data());
     // PS2_PAGE_DUMP=<file> (test aid, with PS2_PAGE_KEYS): the page's pixels each time it is drawn,
@@ -340,8 +364,8 @@ bool key(int scancode) {
     }
     if (!g_open) return false;
     switch (code) {
-    case SDL_SCANCODE_UP: g_row = (g_row + kRows - 1) % kRows; break;
-    case SDL_SCANCODE_DOWN: g_row = (g_row + 1) % kRows; break;
+    case SDL_SCANCODE_UP: move_to(-1); break;
+    case SDL_SCANCODE_DOWN: move_to(1); break;
     case SDL_SCANCODE_LEFT: change(-1); break;
     case SDL_SCANCODE_RIGHT: change(1); break;
     case SDL_SCANCODE_ESCAPE:

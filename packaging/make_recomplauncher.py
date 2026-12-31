@@ -36,11 +36,11 @@ def steps(name):
 effects = [(key, label, about, re.findall(r'"([^"]+)"', names)) for key, label, about, count, names in re.findall(r'\{"(fx_\w+)", "([^"]+)", "([^"]+)", (\d+), \{([^}]+)\}\}', text)]
 preset_names = re.findall(r'"([^"]+)"', re.search(r'kPresetNames\{([^}]+)\}', text).group(1))
 presets = [[v.strip() for v in row.split(',')] for row in re.findall(r'\{((?:\d+, )+\d+)\}', text[text.index('kPresets{{'):text.index('kPresets{{') + 900])]
-options = [(key, label, about.replace('\\n', ' '), re.findall(r'"([^"]+)"', names)) for key, label, about, names in
-           re.findall(r'\{"(\w+)", "([^"]+)", "([^"]+)", "[^"]*", \d+, \d+, \d+, \{([^}]+)\}\}', text)]
-OPTION_GROUPS = {'vsync': 'Picture', 'frame_rate': 'Picture', 'show_fps': 'Picture', 'renderer': 'Troubleshooting', 'frame_skip': 'Picture', 'ground_detail': 'Picture', 'stick_camera': 'Picture', 'attack_camera': 'Picture'}
-OPTION_LABELS = {'names_and_life': 'Names and Life', 'sounds_at_once': 'Sounds at Once'}
-assert len(effects) == 22 and len(options) == 17 and len(presets) == len(preset_names) == 5 and all(len(p) == 20 for p in presets)
+options = [(key, label, about.replace('\\n', ' '), re.findall(r'"([^"]+)"', names), category) for key, label, about, category, names in
+           re.findall(r'\{"(\w+)", "([^"]+)", "([^"]+)", "[^"]*", kIn(\w+), \d+, \d+, \{([^}]+)\}\}', text)]
+GROUPS = ('Start Here', 'Camera', 'Detail', 'Effects', 'System', 'Display', 'Sound', 'Battle', 'Armies', 'Troubleshooting')   # (as in the game's own GRAPHICS menu, settings_lists.hpp Category)
+OPTION_LABELS = {'names_and_life': 'Names and Life', 'sounds_at_once': 'Sounds at Once', 'show_fps': 'Show FPS', 'ko_morale': 'KO Morale'}
+assert len(effects) == 22 and len(options) == 18 and len(presets) == len(preset_names) == 5 and all(len(p) == 20 for p in presets)
 
 
 def fx(preset):
@@ -81,42 +81,43 @@ OWN = ('Your Own Mix', {})
 
 settings = [
     setting('preset', 'Preset', 'Start Here', 'Sets everything below at once. Balanced suits most PCs.', [(name, {**dict(zip(KEYS, values, strict=True)), **fx(k)}) for name, (values, k) in PRESETS.items()] + [OWN]),
-    setting('full_screen', 'Window', 'Picture', 'F11 switches while you play. Exclusive sets the screen itself. Big Picture mode is always full screen.', [('Window', '0'), ('Full Screen', '1'), ('Exclusive', '2')]),
-    setting('scale', 'Resolution', 'Picture', 'How sharp the picture is. Lower it first if the game runs slowly.',
+    setting('full_screen', 'Window', 'System', 'F11 switches while you play. Exclusive sets the screen itself. Big Picture mode is always full screen.', [('Window', '0'), ('Full Screen', '1'), ('Exclusive', '2')]),
+    setting('scale', 'Resolution', 'System', 'How sharp the picture is. Lower it first if the game runs slowly.',
             named(steps('kScales'), {'1': 'Original', '2': '2x, 720p', '3': '3x, 1080p', '4': '4x, 1440p', '6': '6x, 4K'}, '%sx')),
-    setting('widescreen', 'Picture Shape', 'Picture', '16:9 shows more at the sides.', [('4:3', '0'), ('16:9', '1')]),
-    setting('smooth_text', 'Smooth Font', 'Picture', 'Letters and menu pictures with smooth edges.', [('Off', '0'), ('On', '1')]),
-    setting('fov', 'Field of View', 'Picture', 'How wide the view is in battle, in degrees.', named(steps('kFovs'), {'41.5': 'Original (41.5)'})),
-    setting('camera_angle', 'Camera Angle', 'Picture', 'Raises the battle camera, a little more with each step.', named(steps('kCameraAngles'), {'0': 'Original'})),
-    setting('camera_speed', 'Camera Speed', 'Picture', 'How fast the right stick turns the battle camera.', named(steps('kCameraSpeeds'), {})),
-    setting('turn_lock', 'Turn Lock', 'Battles', 'Off lets the left stick turn you during attacks.', [('On, Original', '1'), ('Off', '0')]),
-    setting('horse_call', 'Summon Horse', 'Battles', 'Your horse comes when you press the button. Hold it to get on as well.', [('Off', '0'), ('L3, or 3 on the Keyboard', '1'), ('D-Pad Up', '2')]),
-    setting('view_distance', 'View Distance', 'Picture', 'How far you can see.', named(steps('kViews'), {'1': 'Original'}, '%sx')),
-    setting('soldier_distance', 'Soldier Distance', 'Picture', 'How far away soldiers appear.', named(steps('kSoldiers'), {'1': 'Original', '0': 'Same as the View'}, '%sx'), advanced=True),
-    setting('fsr', 'FSR Upscaling', 'Picture', 'A clearer picture when the resolution is lower than your screen. Works on any card.', [('Off', '0'), ('On', '1')], advanced=True),
-    setting('squad_size', 'Squad Size', 'Battles', 'Soldiers in each squad. Bigger squads need a faster PC.',
+    setting('widescreen', 'Picture Shape', 'Display', '16:9 shows more at the sides.', [('4:3', '0'), ('16:9', '1')]),
+    setting('smooth_text', 'Smooth Font', 'Display', 'Letters and menu pictures with smooth edges.', [('Off', '0'), ('On', '1')]),
+    setting('fov', 'Field of View', 'Camera', 'How wide the view is in battle, in degrees.', named(steps('kFovs'), {'41.5': 'Original (41.5)'})),
+    setting('camera_angle', 'Camera Angle', 'Camera', 'Raises the battle camera, a little more with each step.', named(steps('kCameraAngles'), {'0': 'Original'})),
+    setting('camera_speed', 'Camera Speed', 'Camera', 'How fast the right stick turns the battle camera.', named(steps('kCameraSpeeds'), {})),
+    setting('turn_lock', 'Turn Lock', 'Battle', 'Off lets the left stick turn you during attacks.', [('On, Original', '1'), ('Off', '0')]),
+    setting('horse_call', 'Summon Horse', 'Battle', 'Your horse comes when you press the button. Hold it to get on as well.', [('Off', '0'), ('L3, or 3 on the Keyboard', '1'), ('D-Pad Up', '2')]),
+    setting('view_distance', 'View Distance', 'Detail', 'How far you can see.', named(steps('kViews'), {'1': 'Original'}, '%sx')),
+    setting('soldier_distance', 'Soldier Distance', 'Detail', 'How far away soldiers appear.', named(steps('kSoldiers'), {'1': 'Original', '0': 'Same as the View'}, '%sx'), advanced=True),
+    setting('fsr', 'FSR Upscaling', 'System', 'A clearer picture when the resolution is lower than your screen. Works on any card.', [('Off', '0'), ('On', '1')], advanced=True),
+    setting('squad_size', 'Squad Size', 'Armies', 'Soldiers in each squad. Bigger squads need a faster PC.',
             [('Normal (5)', '1'), ('Large (10)', '2'), ('Huge (25)', '3')]),
-    setting('battle_size', 'People in Battle', 'Battles', 'Everyone on the field at once, both armies together. A change counts from the next battle.', named(steps('kBattleSizes'), {'128': 'Original (128)'})),
-    setting('unit_limit', 'People on Screen', 'Battles', 'Automatic shows as many as your PC can draw at 60 frames a second.',
+    setting('battle_size', 'People in Battle', 'Armies', 'Everyone on the field at once, both armies together. A change counts from the next battle.', named(steps('kBattleSizes'), {'128': 'Original (128)'})),
+    setting('unit_limit', 'People on Screen', 'Armies', 'Automatic shows as many as your PC can draw at 60 frames a second.',
             [('Automatic', '0')] + named([v for v in steps('kUnits') if v != '0'], {'22': 'Original (22)'})),
-    setting('ee_rate', 'Game CPU Speed', 'Battles', 'Raise it when big battles play in slow motion.', named(steps('kCpuSpeeds'), {'100': 'Original', '600': 'As Fast as It Goes'}, '%s%%')),
-    setting('soldier_fighters', 'Fighters per Enemy', 'Battles', 'How many soldiers may go for one enemy soldier at once. Above the original they also spread out.',
+    setting('ee_rate', 'Game CPU Speed', 'System', 'Raise it when big battles play in slow motion.', named(steps('kCpuSpeeds'), {'100': 'Original', '600': 'As Fast as It Goes'}, '%s%%')),
+    setting('soldier_fighters', 'Fighters per Enemy', 'Armies', 'How many soldiers may go for one enemy soldier at once. Above the original they also spread out.',
             named(steps('kFighters'), {'5': 'Original (5)', '0': 'No Limit'})),
-    setting('battle_sounds', 'Battle Sounds', 'Battles', "How much of a big battle's noise is heard at once. Your own hits always are.", [('Calm', '1'), ('Livelier', '2'), ('All at Once', '0')]),
-    setting('soldier_models', 'Soldier Models', 'Battles', 'Lighter models far away make big battles faster.', [('Original', '0'), ('Lighter Far Away', '2'), ('Lighter Everywhere', '1')], advanced=True),
-    setting('button_icons', 'Button Pictures', 'Picture', 'The buttons the game shows in its menus.', [('As Your Controller', '0'), ('Xbox', '2'), ('PlayStation', '1')], advanced=True),
-    setting('soldier_spacing', 'Soldiers Step Apart', 'Battles', 'Looser crowds, but soldiers move about more.', [('Off', '0'), ('On', '1')], advanced=True),
+    setting('battle_sounds', 'Battle Sounds', 'Sound', "How much of a big battle's noise is heard at once. Your own hits always are.", [('Calm', '1'), ('Livelier', '2'), ('All at Once', '0')]),
+    setting('soldier_models', 'Soldier Models', 'Detail', 'Lighter models far away make big battles faster.', [('Original', '0'), ('Lighter Far Away', '2'), ('Lighter Everywhere', '1')], advanced=True),
+    setting('button_icons', 'Button Pictures', 'Display', 'The buttons the game shows in its menus.', [('As Your Controller', '0'), ('Xbox', '2'), ('PlayStation', '1')], advanced=True),
+    setting('soldier_spacing', 'Soldiers Step Apart', 'Armies', 'Looser crowds, but soldiers move about more.', [('Off', '0'), ('On', '1')], advanced=True),
     setting('effects', 'Effects', 'Effects', 'Shadows, light, glow and more, all at once. High and Ultra need a fast graphics card.', [(name, fx(i)) for i, name in enumerate(preset_names)] + [OWN]),
 ]
-for key, label, about, names in options:
+for key, label, about, names, category in options:
     if key not in used:
-        settings.append(setting(key, OPTION_LABELS.get(key, label.title()), OPTION_GROUPS.get(key, 'Battles'), about, [(n, str(i)) for i, n in enumerate(names)], advanced=key in ('renderer', 'frame_skip', 'vsync')))
+        settings.append(setting(key, OPTION_LABELS.get(key, label.title()), category, about, [(n, str(i)) for i, n in enumerate(names)], advanced=key in ('renderer', 'frame_skip', 'vsync')))
 for key, label, about, names in effects:
     settings.append(setting(key, label if label == 'DLSS' else label.title(), 'Effects', about, [(n, str(i)) for i, n in enumerate(names)], advanced=True))
 settings += [
     setting('soldier_drawing', 'Soldier Drawing', 'Troubleshooting', 'If soldiers look wrong, try the others.', [('Automatic', '0'), ('Partly by the Processor', '2'), ('By the Processor', '1')], advanced=True),
     setting('cpu_threads', 'Processor Threads', 'Troubleshooting', 'How many threads move the soldiers.', [('Automatic', '0'), ('One', '1'), ('2', '2'), ('4', '4'), ('6', '6'), ('8', '8'), ('12', '12'), ('16', '16')], advanced=True),
 ]
+settings.sort(key=lambda s: GROUPS.index(s['group']))
 missing = set(start) - used
 if missing:
     sys.exit('settings without a row in recomplauncher.json: ' + ', '.join(sorted(missing)))
@@ -152,7 +153,7 @@ manifest = {
         '23': "Some of the game's files are missing or damaged. Reinstall the game; your saves stay.",
         '24': "Windows didn't let the game start. Your virus scanner or Smart App Control may have blocked it.",
     },
-    'looks': {'allowed': False, 'reason': "The game has its own: Effects, here and on the second GRAPHICS page of its options."},
+    'looks': {'allowed': False, 'reason': "The game has its own: Effects, here and under GRAPHICS in its options."},
     'system': {
         'windows': {'version': '10'},
         'minimum': {'os': 'Windows 10 or 11, 64-bit', 'gpu': 'A graphics card with current drivers (DirectX 12 or Vulkan)'},

@@ -690,6 +690,9 @@ CONTROLS_HOOK = {0x0013F68C: (0x8E05002C, 0x08000000 | (TURN_CAVE >> 2)),   # lw
                  0x001D2A50: (0x27BDFF20, 0x08000000 | (NAME_CAVE >> 2)),   # addiu sp,sp,-0xE0 -> j the cave (delay slot: lui v1,0x7000)
                  0x0016B308: (0x4614A836, 0x0000000D), 0x0016B30C: (0x00000000, 0x4614A836),   # c.ole.s f21,f20 and a nop -> break, c.ole.s
                  0x0016B500: (0x4614A836, 0x0000000D), 0x0016B504: (0x00000000, 0x4614A836)}   # (with two players)
+# ko_morale: when somebody has beaten another 50 (0x1CA8C0, s0 = how many, s1 = who commands the side or 0xFF, s2 = who), in
+# between a division and its answer.
+MORALE_HOOK = {0x001CA9B4: (0x00000000, 0x0000000D)}   # nop -> break
 CONTROLS_CODE = {
     TURN_CAVE: [0x0000000D,   # break: v1 = 1: settled
                 0x8E05002C,   # lw a1,0x2C(s0)
@@ -1969,7 +1972,7 @@ def main():
     think = [i for i, q in enumerate(patches) if q[1] == 0x001824F0]
     assert len(think) == 1 and patches[think[0]][3] == 0x08000000 | (0x06067240 >> 2), 'unexpected hook at the start of the think routine'
     patches[think[0]] = (*patches[think[0]][:3], 0x08000000 | (MOOD_CAVE >> 2))
-    for hook, code in ((LOCAL_PICK_HOOK, LOCAL_PICK_CODE), (SOUND_HOOK, SOUND_CODE), ({}, MOOD_CODE), (LANDS_HOOK, LANDS_CODE), (CAMERA_HOOK, CAMERA_CODE), (CONTROLS_HOOK, CONTROLS_CODE)):
+    for hook, code in ((LOCAL_PICK_HOOK, LOCAL_PICK_CODE), (SOUND_HOOK, SOUND_CODE), ({}, MOOD_CODE), (LANDS_HOOK, LANDS_CODE), (CAMERA_HOOK, CAMERA_CODE), (CONTROLS_HOOK, CONTROLS_CODE), (MORALE_HOOK, {})):
         for address, (was, now) in hook.items():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))

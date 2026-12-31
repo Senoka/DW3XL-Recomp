@@ -28,31 +28,46 @@ inline constexpr std::array<std::uint32_t, 10> kCameraSpeeds{1, 2, 3, 4, 5, 6, 7
 inline constexpr std::array<std::uint32_t, 6> kFighters{5, 8, 10, 15, 20, 0};
 
 // Settings with a few named steps, the first of them 0. `usual`: where they start, which is the original game, except for
-// the stick's camera and the screen, which have nothing to do with it. `page`: 0 = GRAPHICS, 1 = BATTLE (dw3_menu.cpp).
-enum Option { kOptScreen, kOptVsync, kOptRate, kOptRenderer, kOptSkip, kOptGround, kOptStick, kOptAttackCamera, kOptNames, kOptAllyBars, kOptBars, kOptMusouPause, kOptReward, kOptVoices, kOptReach, kOptPickup, kOptRateShown, kOptions };
+// the stick's camera and the screen, which have nothing to do with it. `category`: where they are, in the menu, on the F10 page and in
+// RecompLauncher (packaging/make_recomplauncher.py).
+enum Category { kInCamera, kInDetail, kInEffects, kInSystem, kInDisplay, kInSound, kInBattle, kInArmies, kCategories };
+struct CategoryRow { const char *label, *name, *about; };
+inline constexpr std::array<CategoryRow, kCategories> kCategoryRows{{
+    {"CAMERA", "Camera", "The view in battle."},
+    {"DETAIL", "Detail", "How far and how clearly you see."},
+    {"EFFECTS", "Effects", "Shadows, light, weather and more."},
+    {"SYSTEM", "System", "Screen, frame rate and speed."},
+    {"DISPLAY", "Display", "Names, life bars and letters."},
+    {"SOUND", "Sound", "The sounds of a battle."},
+    {"BATTLE", "Battle", "Attacks, your horse and morale."},
+    {"ARMIES", "Armies", "How many soldiers there are."},
+}};
+enum Option { kOptScreen, kOptVsync, kOptRate, kOptRenderer, kOptSkip, kOptGround, kOptStick, kOptAttackCamera, kOptNames, kOptAllyBars, kOptBars, kOptMusouPause, kOptReward, kOptVoices, kOptReach, kOptPickup, kOptRateShown, kOptMorale, kOptions };
 struct OptionRow {
     const char *key, *label, *about, *note;
-    int page, usual, count;
+    Category category;
+    int usual, count;
     std::array<const char *, 5> names;
 };
 inline constexpr std::array<OptionRow, kOptions> kOptionRows{{
-    {"full_screen", "FULL SCREEN", "The game over the whole screen.", "", 0, 0, 3, {"Off", "On", "Exclusive"}},
-    {"vsync", "VSYNC", "Pictures wait for your screen.", "", 0, 1, 2, {"Off", "On"}},
-    {"frame_rate", "FRAME RATE", "Pictures a second. The game's own\nspeed stays the same.", "", 0, 0, 5, {"60", "120", "144", "240", "Unlimited"}},
-    {"renderer", "RENDERER", "What draws the pictures.", "After restarting the game.", 0, 0, 3, {"Automatic", "DirectX", "Vulkan"}},
-    {"frame_skip", "FRAME SKIP", "A slow PC leaves out pictures\nand keeps the game's speed.", "", 0, 0, 2, {"Off", "On"}},
-    {"ground_detail", "GROUND DETAIL", "Clear ground in the distance.", "", 0, 0, 5, {"Original", "2x", "4x", "8x", "16x"}},
-    {"stick_camera", "STICK CAMERA", "The right stick turns the camera.", "", 1, 1, 3, {"Off", "On", "Inverted"}},
-    {"attack_camera", "ATTACK CAMERA", "Guarding brings the camera behind\nyou in the middle of an attack.", "", 1, 0, 2, {"Off", "On"}},
-    {"names_and_life", "SHOW NAMES", "Names and life bars always show.\nOff: L2 shows and hides them.", "", 1, 0, 2, {"Off", "On"}},
-    {"ally_bars", "ALLY BARS", "Soldiers on your side have\nlife bars too.", "", 1, 0, 2, {"Off", "On"}},
-    {"bar_style", "LIFE BARS", "The life bars over people.", "", 1, 0, 3, {"Original", "Squad", "Framed"}},
-    {"musou_pause", "MUSOU PAUSE", "The battle stops for a moment\nwhen a Musou attack begins.", "", 1, 1, 2, {"Off", "On"}},
-    {"charge_reward", "CHARGE REWARD", "Filling the Musou gauge by hand, from\nhalf or less, gives a bonus and life.", "", 1, 0, 2, {"Off", "On"}},
-    {"sounds_at_once", "SOUNDS AT ONCE", "How many sounds play together.", "", 1, 0, 3, {"Original", "2x", "3x"}},
-    {"sound_distance", "SOUND DISTANCE", "How far away you hear a battle.", "", 1, 0, 4, {"Original", "2x", "3x", "4x"}},
-    {"horse_pickup", "HORSE PICKUP", "Riding over an item picks it up.", "", 1, 0, 2, {"Off", "On"}},
-    {"show_fps", "SHOW FPS", "The pictures drawn each second,\nin the corner of the screen.", "", 0, 0, 2, {"Off", "On"}},
+    {"full_screen", "FULL SCREEN", "The game over the whole screen.", "", kInSystem, 0, 3, {"Off", "On", "Exclusive"}},
+    {"vsync", "VSYNC", "Pictures wait for your screen.", "", kInSystem, 1, 2, {"Off", "On"}},
+    {"frame_rate", "FRAME RATE", "Pictures a second. The game's own\nspeed stays the same.", "", kInSystem, 0, 5, {"60", "120", "144", "240", "Unlimited"}},
+    {"renderer", "RENDERER", "What draws the pictures.", "After restarting the game.", kInSystem, 0, 3, {"Automatic", "DirectX", "Vulkan"}},
+    {"frame_skip", "FRAME SKIP", "A slow PC leaves out pictures\nand keeps the game's speed.", "", kInSystem, 0, 2, {"Off", "On"}},
+    {"ground_detail", "GROUND DETAIL", "Clear ground in the distance.", "", kInDetail, 0, 5, {"Original", "2x", "4x", "8x", "16x"}},
+    {"stick_camera", "STICK CAMERA", "The right stick turns the camera.", "", kInCamera, 1, 3, {"Off", "On", "Inverted"}},
+    {"attack_camera", "ATTACK CAMERA", "Guarding brings the camera behind\nyou in the middle of an attack.", "", kInCamera, 0, 2, {"Off", "On"}},
+    {"names_and_life", "SHOW NAMES", "Names and life bars always show.\nOff: L2 shows and hides them.", "", kInDisplay, 0, 2, {"Off", "On"}},
+    {"ally_bars", "ALLY BARS", "Soldiers on your side have\nlife bars too.", "", kInDisplay, 0, 2, {"Off", "On"}},
+    {"bar_style", "LIFE BARS", "The life bars over people.", "", kInDisplay, 0, 3, {"Original", "Squad", "Framed"}},
+    {"musou_pause", "MUSOU PAUSE", "The battle stops for a moment\nwhen a Musou attack begins.", "", kInBattle, 1, 2, {"Off", "On"}},
+    {"charge_reward", "CHARGE REWARD", "Filling the Musou gauge by hand, from\nhalf or less, gives a bonus and life.", "", kInBattle, 0, 2, {"Off", "On"}},
+    {"sounds_at_once", "SOUNDS AT ONCE", "How many sounds play together.", "", kInSound, 0, 3, {"Original", "2x", "3x"}},
+    {"sound_distance", "SOUND DISTANCE", "How far away you hear a battle.", "", kInSound, 0, 4, {"Original", "2x", "3x", "4x"}},
+    {"horse_pickup", "HORSE PICKUP", "Riding over an item picks it up.", "", kInBattle, 0, 2, {"Off", "On"}},
+    {"show_fps", "SHOW FPS", "The pictures drawn each second,\nin the corner of the screen.", "", kInDisplay, 0, 2, {"Off", "On"}},
+    {"ko_morale", "KO MORALE", "50 KOs can raise your side's morale.", "", kInBattle, 0, 4, {"Original", "Full army", "Random officer", "Max"}},
 }};
 using Options = std::array<std::uint8_t, kOptions>;
 inline constexpr Options kUsualOptions = [] { Options o{}; for (std::size_t i = 0; i < o.size(); ++i) o[i] = static_cast<std::uint8_t>(kOptionRows[i].usual); return o; }();

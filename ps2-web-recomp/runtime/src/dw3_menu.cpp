@@ -28,9 +28,9 @@
 // labels has (H, Q and Z) and the icon are drawn by this file. Fading, the pulse of the chosen row
 // and the big ball are the game's: this file reads the brightness of a sprite the game fades.
 //
-// L1 and R1 turn to a second page, on which the effects are (settings_lists.hpp Effect): shadows, light,
-// glow, colours and so on. It is the same page 22 with other rows; there are more of them than fit, so
-// all but the last two scroll.
+// It opens with the names of the categories (settings_lists.hpp Category), as the GRAPHICS menu of the Dynasty Warriors 4
+// recomp does: Cross opens one, Triangle goes back to the names, L1 and R1 go on to the next one. All of them are the same
+// page 22 with other rows. Where there are more than fit (the effects), all but the last two scroll.
 //
 // PS2_DW3_MENU=0 leaves the menu as it was.
 #include "ps2/buttons.hpp"
@@ -83,8 +83,9 @@ enum Row { kView, kTroops, kSoldiersShown, kBattle, kSquad, kResolution, kCpu, k
 
 std::uint32_t g_gp = 0;
 std::uint32_t g_row = 0;         // the row the page was left on
-int g_page = 0;                  // which page shows: the picture, the battle, the effects
-std::uint32_t g_left_at[3] = {};   // the rows the others were left on
+constexpr int kNames = -1;
+int g_page = kNames;             // which category shows (settings::Category); kNames: their names
+std::uint32_t g_left_at[settings::kCategories] = {};   // the rows they were left on
 int g_top = 0;                   // the first setting of the page that shows
 bool g_list = false;             // RESOLUTION's list is open
 int g_pick = 0;                  // the line chosen in it
@@ -306,7 +307,7 @@ struct Letter { char name; std::uint16_t u, v, w; };
 constexpr Letter kLetters[] = {
     {'A', 356, 237, 13}, {'B', 329, 357, 12}, {'C', 192, 421, 11}, {'D', 439, 197, 12}, {'E', 190, 101, 10}, {'F', 193, 141, 10}, {'G', 154, 221, 12},
     {'I', 405, 13, 3},   {'K', 370, 357, 11}, {'L', 178, 381, 9},  {'M', 168, 221, 15}, {'N', 426, 13, 12},  {'O', 188, 381, 13}, {'P', 185, 181, 11},
-    {'R', 365, 13, 12},  {'S', 170, 181, 12}, {'T', 377, 93, 11},  {'U', 390, 93, 12},  {'V', 330, 13, 13},  {'W', 341, 53, 19},  {'Y', 404, 317, 13},
+    {'R', 365, 13, 12},  {'S', 170, 181, 12}, {'T', 377, 93, 11},  {'U', 390, 93, 12},  {'V', 330, 13, 13},  {'W', 341, 53, 19},  {'Y', 405, 317, 12},
 };
 
 struct Shape { std::uint32_t picture; float u, v, w; bool tail; };
@@ -370,29 +371,36 @@ using settings::Values;
 constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLDIERS", "BATTLE SIZE", "SQUAD SIZE", "RESOLUTION", "CPU POWER", "WIDESCREEN", "FIELD OF VIEW", "CAMERA ANGLE", "CAMERA SPEED", "TURN LOCK", "SUMMON HORSE", "FSR UPSCALING", "SMOOTH FONT", "SOLDIER MODELS", "FIGHTERS", "BATTLE SOUNDS", "DEFAULT", "BACK"};
 // Top to bottom. The page is round: the long names sit where it is widest.
 constexpr Row option(settings::Option o) { return static_cast<Row>(kFirstOption + o); }
-const std::vector<Row> kOrders[2] = {
-    {kResolution, option(settings::kOptScreen), kWide, kSmooth, kFsr, option(settings::kOptGround), kView, kTroops, kSoldiersShown, kModels, kCpu, option(settings::kOptRate), option(settings::kOptRateShown), option(settings::kOptSkip), option(settings::kOptVsync), option(settings::kOptRenderer), kDefault, kBack},
-    {kBattle, kSquad, kFighting, kFov, kAngle, option(settings::kOptStick), kSpeed, option(settings::kOptAttackCamera), kTurn, kCall, option(settings::kOptPickup), option(settings::kOptNames), option(settings::kOptAllyBars), option(settings::kOptBars),
-     option(settings::kOptMusouPause), option(settings::kOptReward), kSounds, option(settings::kOptVoices), option(settings::kOptReach), kDefault, kBack}};
+const std::vector<Row> kOrders[settings::kCategories] = {   // (in the order of settings::Category)
+    {kFov, kAngle, option(settings::kOptStick), kSpeed, option(settings::kOptAttackCamera), kDefault, kBack},
+    {kView, kTroops, kModels, option(settings::kOptGround), kDefault, kBack},
+    {},   // (the effects have a list of their own)
+    {kResolution, option(settings::kOptScreen), kFsr, option(settings::kOptRate), option(settings::kOptSkip), option(settings::kOptVsync), option(settings::kOptRenderer), kCpu, kDefault, kBack},
+    {kWide, kSmooth, option(settings::kOptNames), option(settings::kOptBars), option(settings::kOptAllyBars), option(settings::kOptRateShown), kDefault, kBack},
+    {kSounds, option(settings::kOptVoices), option(settings::kOptReach), kDefault, kBack},
+    {kTurn, option(settings::kOptMorale), option(settings::kOptMusouPause), option(settings::kOptReward), kCall, option(settings::kOptPickup), kDefault, kBack},
+    {kBattle, kSoldiersShown, kSquad, kFighting, kDefault, kBack}};
 const settings::OptionRow *option_of(Row row) { return row >= kFirstOption ? &settings::kOptionRows[static_cast<std::size_t>(row - kFirstOption)] : nullptr; }
-bool effects_show() { return g_page == 2; }
+bool names_show() { return g_page == kNames; }
+bool effects_show() { return g_page == settings::kInEffects; }
 Row row_at(int i) { return kOrders[g_page][static_cast<std::size_t>(i)]; }
 
 constexpr bool on_off(Row row) { return row == kWide || row == kFsr || row == kSmooth || row == kTurn || (row >= kFirstOption && settings::on_off(settings::kOptionRows[static_cast<std::size_t>(row - kFirstOption)])); }
 
-// The second page: a preset, the effects, and the same two last rows.
+// The effects: a preset, each of them, and the same two last rows. The names: BACK alone comes after them.
 constexpr int kShown = 8;  // settings that fit
-int rows() { return effects_show() ? settings::kEffects + 3 : static_cast<int>(kOrders[g_page].size()); }
-int settings_rows() { return rows() - 2; }
-bool is_default(int i) { return i == rows() - 2; }
+int rows() { return names_show() ? settings::kCategories + 1 : effects_show() ? settings::kEffects + 3 : static_cast<int>(kOrders[g_page].size()); }
+int settings_rows() { return rows() - (names_show() ? 1 : 2); }
+bool is_default(int i) { return !names_show() && i == rows() - 2; }
 bool is_back(int i) { return i == rows() - 1; }
 const char *label_of(int i) {
+    if (names_show()) return is_back(i) ? "BACK" : settings::kCategoryRows[static_cast<std::size_t>(i)].label;
     if (!effects_show()) return option_of(row_at(i)) ? option_of(row_at(i))->label : kLabels[row_at(i)];
     return is_back(i) ? "BACK" : is_default(i) ? "DEFAULT" : i ? settings::kEffectRows[i - 1].label : "PRESET";
 }
 // Where a row is on the page, from the top; -1: not in sight.
 int place_of(int i) {
-    if (i >= settings_rows()) return kShown + i - settings_rows();
+    if (i >= settings_rows()) return kShown + 2 + i - rows();
     return i >= g_top && i < g_top + kShown ? i - g_top : -1;
 }
 // The chosen row in sight, with one more beyond it where there is one.
@@ -482,6 +490,7 @@ std::string say(const char *format, auto... values) {
 }
 
 Step step_at(int i, const Values &v) {
+    if (names_show()) return {0, 0};
     if (!effects_show()) return step_of(row_at(i), v);
     if (i == 0) return {settings::nearest_preset(v.effects), static_cast<int>(settings::kPresets.size())};
     return i < settings_rows() ? Step{v.effects[i - 1], settings::kEffectRows[i - 1].count} : Step{0, 0};
@@ -517,6 +526,7 @@ std::string value_of(Row row, const Values &v) {
 }
 
 std::string value_at(int i, const Values &v) {
+    if (names_show()) return "";
     if (!effects_show()) return value_of(row_at(i), v);
     if (i == 0) return settings::preset_of(v.effects) < 0 ? "Custom" : settings::kPresetNames[settings::preset_of(v.effects)];
     return settings::kEffectRows[i - 1].names[v.effects[i - 1]];
@@ -535,6 +545,7 @@ About about(Row row, const Values &v) {
         else if (row == option(settings::kOptRate)) a.note = !at ? "" : v.options[settings::kOptVsync] ? "VSYNC limits it to your screen." : at == 4 ? "As many as your PC can." : "";
         else if (row == option(settings::kOptRenderer)) a.text += v.effects[settings::kFxDlss] ? "\nDLSS always uses DirectX." : "\nTry another if the game runs badly.";
         else if (row == option(settings::kOptStick)) a.text += at == 2 ? "\nUp and down the other way round." : at ? "\nUp and down too." : "\nOff, as in the original game.";
+        else if (row == option(settings::kOptMorale)) a.text += at == 0 ? "\n1 in 4: yours alone, by half a star." : at == 1 ? "\n1 in 4: every officer's, by a star." : at == 2 ? "\n1 in 4: one officer's, by a star." : "\n1 in 4: every officer's, all the way.";
         else if (row == option(settings::kOptBars)) a.text += at == 0 ? "\nAs in the original game." : at == 1 ? "\nOne for a squad, with a block for each." : "\nEach in a metal frame.";
         else if (one_line) a.text += at == o->usual ? "\nAs in the original game." : say("\n%s the original.", at == 1 ? "2 times" : at == 2 ? (row == option(settings::kOptGround) ? "4 times" : "3 times") : at == 3 ? (row == option(settings::kOptGround) ? "8 times" : "4 times") : "16 times");
         return a;
@@ -581,14 +592,15 @@ About about(Row row, const Values &v) {
         return {v.horse_call == 0 ? "A button brings your horse to you.\nOff, as in the original game." : v.horse_call == 1 ? "L3 or key 3 brings your horse.\nHold it to get on as well." : "Up on the D-pad brings your horse.\nHold it to get on as well.", ""};
     case kSpeed:
         return {"How fast the right stick turns\nthe camera in battle.", ""};
-    case kDefault: return {g_page ? "Sets this page as in the original\ngame." : "Sets this page as in the original\ngame, with CPU power at 200%.", ""};
-    default: return {"Returns to the options.", ""};
+    case kDefault: return {g_page != settings::kInSystem ? "Sets this page as in the original\ngame." : "Sets this page as in the original\ngame, with CPU power at 200%.", ""};
+    default: return {"Returns to the categories.", ""};
     }
 }
 
 About about_at(int i, const Values &v) {
+    if (names_show()) return {is_back(i) ? "Returns to the options." : settings::kCategoryRows[static_cast<std::size_t>(i)].about, ""};
     if (!effects_show()) return about(row_at(i), v);
-    if (is_back(i)) return {"Returns to the options.", ""};
+    if (is_back(i)) return {"Returns to the categories.", ""};
     if (is_default(i)) return {"Sets this page as in the original\ngame: every effect off.", ""};
     About a;
     if (i == 0) {
@@ -649,7 +661,7 @@ void set_tables() {
 }
 
 // The resolution is chosen from a list.
-bool lists(int i) { return !effects_show() && i < settings_rows() && row_at(i) == kResolution; }
+bool lists(int i) { return !names_show() && !effects_show() && i < settings_rows() && row_at(i) == kResolution; }
 
 void placed(const Cpu &c, std::uint32_t page) {
     if (page == kRing) set_tables();
@@ -662,7 +674,7 @@ void placed(const Cpu &c, std::uint32_t page) {
     place(kRowLit, 0x80);
     // The bottom bar: Select, Change, Exit on a setting; Select, Enter, Exit on the last two rows.
     const int at = static_cast<int>(std::min<std::uint32_t>(ld32(g + 0x110) == kPage ? ld32(g + 0x118) : g_row, static_cast<std::uint32_t>(rows() - 1)));
-    for (std::uint32_t i = 0; i < 6; ++i) st32(kBarTable + kPage * 24 + 4 * i, at < settings_rows() && !lists(at) ? 46 : 47);
+    for (std::uint32_t i = 0; i < 6; ++i) st32(kBarTable + kPage * 24 + 4 * i, !names_show() && at < settings_rows() && !lists(at) ? 46 : 47);
     scroll_to(at);
 
     const Values v = settings::get();
@@ -673,7 +685,7 @@ void placed(const Cpu &c, std::uint32_t page) {
     } else for (int i = 0; i < settings_rows(); ++i)
         if (const int spot = place_of(i); spot >= 0)
             if (const std::string text = value_at(i, v); !text.empty()) write_text(c, run++, text, lists(i) ? 256 : 482, static_cast<int>(row_y(spot)) + 8, lists(i) ? 200 : 110, 24, i == at ? 4 : 7);
-    write_text(c, run++, say("%s: %s  %d/3", buttons::xbox() ? "LB/RB" : "L1/R1", g_page == 0 ? "Picture" : g_page == 1 ? "Battle" : "Effects", g_page + 1), 380, 34, 220, 24, 7);
+    if (!names_show()) write_text(c, run++, say("%s: %s  %d/%d", buttons::xbox() ? "LB/RB" : "L1/R1", settings::kCategoryRows[static_cast<std::size_t>(g_page)].name, g_page + 1, static_cast<int>(settings::kCategories)), 380, 34, 220, 24, 7);
     const About a = about_at(at, v);
     write_text(c, run++, a.text, 238, 334, 360, 44, 7);
     if (!a.note.empty()) write_text(c, run++, a.note, 238, 376, 360, 22, 4);
@@ -739,7 +751,7 @@ void draw_page(Packet &p) {
         const float edge = 320 - std::sqrt(295.0f * 295.0f - (middle - 224) * (middle - 224)) + 7, right = 199;
         word(p, label_of(i), (edge + right) / 2, middle - 5, right - edge, 32, c);
         if (static_cast<std::uint32_t>(i) == at) box(kRingLight, 0, 320, shade_of(kRowLit), 36);
-        if (g_list) continue;
+        if (g_list || names_show()) continue;
         if (lists(i)) {
             box(kBoxes, 272, 288, c, 32, 236);
             word(p, "V", 414, middle - 5, 20, 32, c);
@@ -770,7 +782,7 @@ void draw_page(Packet &p) {
             if (settings::kScales[i] == v.scale) p.piece(kWidgets, 112, 32, 32, 32, 236, y, 40, c);
         }
     }
-    {  // how far down the page this is
+    if (settings_rows() > kShown) {  // how far down the page this is
         const float n = static_cast<float>(settings_rows()), tall = 32.0f * kShown - 12;
         p.piece(kWidgets, 369, 233, 6, 6, 584, 76, 4, tall, 32, times({0x20, 0x14, 0x08, 0x50}, 1, static_cast<float>(c.a) / 128));
         p.piece(kWidgets, 369, 233, 6, 6, 584, 76 + tall * static_cast<float>(g_top) / n, 4, tall * kShown / n, 34, times({0x70, 0x3A, 0x08, 0x70}, 1, static_cast<float>(c.a) / 128));
@@ -812,20 +824,15 @@ void send(const Cpu &c) {
 
 constexpr std::uint64_t kUp = 0x10, kRight = 0x20, kDown = 0x40, kLeft = 0x80, kL1 = 0x400, kR1 = 0x800, kTriangle = 0x1000, kCross = 0x4000;
 
-bool g_leaving = false;
 void go_to(const Cpu &c, std::uint32_t page) {
     const std::uint32_t g = area();
     // Page 22's row would be kept in g+0x178, which belongs to the controller page.
     const std::uint32_t kept = ld32(g + 0x178);
     g_list = false;
     write_down();
-    if (page != kPage) {  // (the settings come first the next time)
-        g_row = std::min<std::uint32_t>(ld32(g + 0x118), static_cast<std::uint32_t>(rows() - 1));
-        g_leaving = g_page != 0;
-    } else if (g_leaving || g_page) {
-        g_leaving = false;
-        if (g_page) g_left_at[g_page] = g_row, g_page = 0, g_row = g_left_at[0];
-    }
+    if (page != kPage) g_row = std::min<std::uint32_t>(ld32(g + 0x118), static_cast<std::uint32_t>(rows() - 1));
+    else if (g_page != kNames) g_row = static_cast<std::uint32_t>(g_page), g_page = kNames;   // (left with a reset)
+    else if (g_row >= settings::kCategories) g_row = 0;
     g_guest.call(c, kGoTo, {page, 0x84u});
     st32(g + 0x178, kept);
     if (page == kPage) st32(g + 0x118, g_row);
@@ -859,6 +866,47 @@ void ring_input(Cpu &c) {
     set32(c.r[3], kRingInput);
 }
 
+// Everything of a row's as it is in the original game.
+void reset(Row row, Values &v) {
+    const Values original;
+    if (option_of(row)) {
+        const auto o = static_cast<std::size_t>(row - kFirstOption);
+        if (o != settings::kOptScreen) v.options[o] = settings::kUsualOptions[o];
+        return;
+    }
+    switch (row) {
+    case kView: v.view_distance = 1.0f; break;
+    case kTroops: v.soldier_range = 1.0f; break;
+    case kSoldiersShown: v.unit_limit = 22; break;
+    case kBattle: v.battle_size = 128; break;
+    case kSquad: v.squad_size = 1; break;
+    case kResolution: v.scale = original.scale; break;
+    case kCpu: v.ee_rate = original.ee_rate; break;
+    case kWide: v.widescreen = original.widescreen; break;
+    case kFov: v.fov = original.fov; break;
+    case kAngle: v.camera_angle = original.camera_angle; break;
+    case kSpeed: v.camera_speed = original.camera_speed; break;
+    case kTurn: v.turn_lock = original.turn_lock; break;
+    case kCall: v.horse_call = original.horse_call; break;
+    case kFsr: v.fsr = original.fsr; break;
+    case kSmooth: v.smooth_text = 0; break;
+    case kModels: v.soldier_models = 0; break;
+    case kFighting: v.soldier_fighters = 5; break;
+    case kSounds: v.battle_sounds = 0; break;
+    default: break;
+    }
+}
+
+// To another category, or to their names.
+void turn_to(int page) {
+    const std::uint32_t row = area() + 0x118u;
+    if (!names_show()) g_left_at[g_page] = ld32(row);
+    const std::uint32_t at = page == kNames ? static_cast<std::uint32_t>(g_page) : g_left_at[page];
+    g_page = page;
+    g_top = 0;
+    st32(row, std::min<std::uint32_t>(at, static_cast<std::uint32_t>(rows() - 1)));
+}
+
 void page_input(Cpu &c) {
     const std::uint64_t pressed = ld64(g_gp - 0x7838u), held = ld64(g_gp - 0x7840u);
     const std::uint32_t g = area(), n = static_cast<std::uint32_t>(rows()), at = std::min<std::uint32_t>(ld32(g + 0x118), n - 1);
@@ -882,7 +930,11 @@ void page_input(Cpu &c) {
         }
         return;
     }
-    if ((pressed & kTriangle) || ((pressed & kCross) && is_back(row))) {
+    if (!names_show() && ((pressed & kTriangle) || ((pressed & kCross) && is_back(row)))) {
+        sound(c, 4);
+        write_down();
+        turn_to(kNames);
+    } else if ((pressed & kTriangle) || ((pressed & kCross) && is_back(row))) {
         sound(c, 4);
         for (std::uint32_t i = 0; i < 64; ++i) st32(g + 0x1CE0u + 4 * i, 0);
         go_to(c, kRing);
@@ -893,10 +945,12 @@ void page_input(Cpu &c) {
     } else if (held & kDown) {
         st32(g + 0x118, (at + 1) % n);
         sound(c, 1);
+    } else if (names_show()) {
+        if (!(pressed & kCross)) return;
+        turn_to(row);
+        sound(c, 3);
     } else if (pressed & (kL1 | kR1)) {
-        g_left_at[g_page] = at;
-        g_page = (g_page + (pressed & kR1 ? 1 : 2)) % 3;
-        st32(g + 0x118, std::min<std::uint32_t>(g_left_at[g_page], static_cast<std::uint32_t>(rows() - 1)));
+        turn_to((g_page + (pressed & kR1 ? 1 : settings::kCategories - 1)) % settings::kCategories);
         sound(c, 3);
     } else if ((pressed & kCross) && is_default(row) && effects_show()) {
         Values v = settings::get();
@@ -905,31 +959,7 @@ void page_input(Cpu &c) {
         sound(c, 3);
     } else if ((pressed & kCross) && is_default(row)) {
         Values v = settings::get();
-        const Values original;
-        for (std::size_t i = 0; i < settings::kOptions; ++i)
-            if (settings::kOptionRows[i].page == g_page && i != settings::kOptScreen) v.options[i] = settings::kUsualOptions[i];
-        if (g_page == 0) {
-            v.scale = original.scale;
-            v.widescreen = original.widescreen;
-            v.view_distance = 1.0f;
-            v.soldier_range = 1.0f;
-            v.unit_limit = 22;
-            v.ee_rate = original.ee_rate;
-            v.fsr = original.fsr;
-            v.smooth_text = 0;
-            v.soldier_models = 0;
-            keep(v);
-            return sound(c, 3);
-        }
-        v.battle_size = 128;
-        v.squad_size = 1;
-        v.fov = original.fov;
-        v.soldier_fighters = 5;
-        v.battle_sounds = 0;
-        v.camera_angle = original.camera_angle;
-        v.camera_speed = original.camera_speed;
-        v.turn_lock = original.turn_lock;
-        v.horse_call = original.horse_call;
+        for (const Row r : kOrders[g_page]) reset(r, v);
         keep(v);
         sound(c, 3);
     } else if (lists(row)) {
