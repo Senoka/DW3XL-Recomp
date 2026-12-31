@@ -2,6 +2,12 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.18 (2026-12-31)
+
+- **Fixed:** with FRAME RATE above 60, everybody's clothes flickered in wrong colors. 1.16 had fixed only a rare case of it.
+- **Fixed:** with FRAME RATE above 60, the letters on the screen before a Musou battle could be wrong, in black boxes.
+- **EXIT GAME** in the main menu, right of MUSOU. It asks first. With Xtreme Legends alone, LOAD ORIGINAL stays in its place.
+
 ## 1.17 (2026-12-31)
 
 - **GRAPHICS is sorted.** It opens with eight names: CAMERA, DETAIL, EFFECTS, SYSTEM, DISPLAY, SOUND, BATTLE and ARMIES. Cross opens one, Triangle goes back, L1 and R1 go on to the next. DEFAULT sets only the page you are on. F10 and RecompLauncher have the same names.

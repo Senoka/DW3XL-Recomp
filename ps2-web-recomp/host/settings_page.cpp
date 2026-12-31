@@ -275,7 +275,9 @@ void change(int dir) {
 // are wider than the letters were made for: they get three quarters of theirs.
 int g_rate = 0;       // the last second's
 int g_rate_up = -1;   // the number that is up; -1: none
+int g_asked = -1;     // EXIT GAME's question: what is chosen
 void draw_rate() {
+    if (g_asked >= 0) return;
     const bool on = ps2::settings::get().options[kOptRateShown] && g_rate > 0 && load_font();
     if (!on) {
         if (g_rate_up >= 0) ps2::set_overlay(nullptr);
@@ -321,10 +323,61 @@ void draw_rate() {
     ps2::set_overlay(px.data(), kTimes);
 }
 
+// EXIT GAME: a box as the game's own questions have, with its font (twice as fine, as above).
+void draw_question() {
+    constexpr int kTimes = 2, kWide = kW * kTimes, kHigh = kH * kTimes;
+    static std::vector<std::uint32_t> px;
+    px.assign(static_cast<std::size_t>(kWide) * kHigh, 0);
+    const double across = ps2::g_options.widescreen ? 0.75 : 1.0;
+    const auto dot = [&](int x, int y, Rgb c, double a) {
+        if (x < 0 || y < 0 || x >= kWide || y >= kHigh || a <= 0) return;
+        std::uint32_t &d = px[static_cast<std::size_t>(y) * kWide + static_cast<std::size_t>(x)];
+        const double b = (d >> 24) / 255.0 * (1 - a), all = a + b;
+        const auto part = [&](std::uint8_t v, int shift) { return static_cast<std::uint32_t>((v * a + (d >> shift & 255u) * b) / all + 0.5) << shift; };
+        d = part(c.r, 0) | part(c.g, 8) | part(c.b, 16) | static_cast<std::uint32_t>(all * 255 + 0.5) << 24;
+    };
+    // The box: round corners, a red line round it.
+    constexpr double kTall = 116, kRound = 5, kLine = 2;
+    const double wide = 372;   // (in the letters' own measure)
+    for (int y = static_cast<int>((kH - kTall) / 2 * kTimes); y < static_cast<int>((kH + kTall) / 2 * kTimes); ++y)
+        for (int x = static_cast<int>((kW - wide * across) / 2 * kTimes); x < static_cast<int>((kW + wide * across) / 2 * kTimes); ++x) {
+            const double dx = std::max(std::fabs((x + 0.5) / kTimes - kW / 2.0) / across - (wide / 2 - kRound), 0.0), dy = std::max(std::fabs((y + 0.5) / kTimes - kH / 2.0) - (kTall / 2 - kRound), 0.0);
+            const double in = kRound - (dx > 0 && dy > 0 ? std::hypot(dx, dy) : std::max(dx, dy));
+            if (in <= 0) continue;
+            dot(x, y, in < kLine ? kBorder : Rgb{8, 8, 28}, in < kLine ? std::min(1.0, in * 2) : 0.92);
+        }
+    const auto words = [&](const std::string &s, double middle, double down, Rgb c) {
+        double at = kW / 2.0 + (middle - text_width(s) / 2.0) * across;
+        for (const char ch : s) {
+            if (ch == ' ') {
+                at += 8 * across;
+                continue;
+            }
+            const int g = ch - 0x20, w = g_font.width[static_cast<std::size_t>(g)], cx = (g % 16) * 16, cy = (g / 16) * 24, left = g_font.left[static_cast<std::size_t>(g)];
+            const auto of = [&](int x, int y) { return x < 0 || y < 0 || x > 15 || y > 23 ? 0.0 : static_cast<double>(g_font.alpha[static_cast<std::size_t>((cy + y) * 256 + cx + x)]); };
+            for (int y = static_cast<int>(down * kTimes); y < static_cast<int>((down + 24) * kTimes); ++y)
+                for (int x = static_cast<int>(at * kTimes) - 1; x < static_cast<int>((at + (w + 1) * across) * kTimes); ++x) {
+                    const double u = ((x + 0.5) / kTimes - at) / across + left - 0.5, v = (y + 0.5) / kTimes - down - 0.5;
+                    const int iu = static_cast<int>(std::floor(u)), iv = static_cast<int>(std::floor(v));
+                    const double fu = u - iu, fv = v - iv;
+                    dot(x, y, c, ((of(iu, iv) * (1 - fu) + of(iu + 1, iv) * fu) * (1 - fv) + (of(iu, iv + 1) * (1 - fu) + of(iu + 1, iv + 1) * fu) * fv) / 255);
+                }
+            at += (w + 2) * across;
+        }
+    };
+    words("Do you want to exit the game?", 0, kH / 2.0 - 38, kText);
+    words("YES", -34, kH / 2.0 + 14, g_asked == 1 ? kGold : kDim);
+    words("NO", 34, kH / 2.0 + 14, g_asked == 0 ? kGold : kDim);
+    ps2::set_overlay(px.data(), kTimes);
+    if (const char *dump = std::getenv("PS2_ASK_DUMP"))   // (test aid: the picture, 1280 x 896 RGBA)
+        if (std::FILE *f = std::fopen(dump, "wb")) std::fwrite(px.data(), 4, px.size(), f), std::fclose(f);
+}
+
 void close_page() {
     g_open = false;
     ps2::set_overlay(nullptr);
     g_rate_up = -1;
+    if (g_asked >= 0) draw_question();
     draw_rate();
     if (!ps2::settings::save()) std::fprintf(stderr, "[settings] not saved (no --settings file)\n");
 }
@@ -332,6 +385,16 @@ void close_page() {
 }
 
 bool open() { return g_open; }
+
+void ask_exit(int chosen) {
+    if (!load_font()) return;
+    g_asked = chosen;
+    if (g_open) return;
+    if (chosen >= 0) return draw_question();
+    ps2::set_overlay(nullptr);
+    g_rate_up = -1;
+    draw_rate();
+}
 
 void show_rate(double pictures) {
     g_rate = static_cast<int>(pictures + 0.5);

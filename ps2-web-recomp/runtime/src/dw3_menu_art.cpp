@@ -3,9 +3,15 @@
 // The main menu (0x1D8660) is a ring of balls. Its words and pictures are in the menu's archive. Between reading it
 // and copying it to the GS (0x1D7CE0, patch_elf.py MENU_ART_CODE) this file writes over some: every ball's word anew
 // in the letters of the data base, and the ball itself without its speckle.
+//
+// EXIT GAME. *(gp-0x7310) = how many balls, 0x4B0660 = the kind of each (2 MUSOU, 3 FREE ... 7 OPTIONS, 8 LOAD ORIGINAL).
+// LOAD ORIGINAL is there only while Dynasty Warriors 3 is not loaded, and it is loaded before the menu here: its ball stays
+// (patch_elf.py) and is EXIT GAME, with the discs beside it. Its sign is set from letters of the other signs; none of them has an
+// X, which is a V on top of another one turned round. Without Dynasty Warriors 3 the ball is what it was.
 #include "ps2/disc.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
+#include "ps2/system.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +20,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ps2::menu_art {
@@ -286,21 +293,191 @@ void clean_ball(const Picture &p) {
     for (std::size_t i = 0; i < count; ++i) st8(p.pixels + static_cast<std::uint32_t>(i), which[i]);
 }
 
+// --- EXIT GAME's sign, from the letters of the others ---
+
+struct Spot { int x, y, v; };
+// One letter: its bright part, and that with the glow around it.
+struct SignLetter {
+    std::vector<Spot> face, all;
+    int left = 1 << 20, right = 0, top = 1 << 20, bottom = 0;
+};
+
+// The letters of a word in rows y0 .. y1 of a picture, from left to right.
+std::vector<SignLetter> sign_letters(const Picture &p, int y0, int y1, int edge) {
+    int most = 0;
+    for (int i = 0; i < 16; ++i) most = std::max(most, p.weight(i));
+    const auto bright = [&](int x, int y) { return p.weight(p.get(x, y)) * 100 >= most * 84; };
+    const auto cell = [&](int x, int y) { return static_cast<std::size_t>(y * p.w + x); };
+    std::vector<char> seen(cell(0, p.h));
+    std::vector<SignLetter> out;
+    for (int x0 = 0; x0 < p.w; ++x0)
+        for (int from = y0; from < y1; ++from) {
+            if (seen[cell(x0, from)] || !bright(x0, from)) continue;
+            SignLetter l;
+            std::vector<std::pair<int, int>> open{{x0, from}};
+            seen[cell(x0, from)] = 1;
+            while (!open.empty()) {
+                const auto [x, y] = open.back();
+                open.pop_back();
+                l.face.push_back({x, y, p.get(x, y)});
+                l.left = std::min(l.left, x), l.right = std::max(l.right, x), l.top = std::min(l.top, y), l.bottom = std::max(l.bottom, y);
+                for (int ny = std::max(y0, y - 1); ny <= std::min(y1 - 1, y + 1); ++ny)
+                    for (int nx = std::max(0, x - 1); nx <= std::min(p.w - 1, x + 1); ++nx)
+                        if (!seen[cell(nx, ny)] && bright(nx, ny)) seen[cell(nx, ny)] = 1, open.push_back({nx, ny});
+            }
+            if (l.face.size() < 12) continue;
+            std::vector<char> in(cell(0, p.h));
+            for (const Spot &s : l.face)
+                for (int dy = -edge; dy <= edge; ++dy)
+                    for (int dx = -edge; dx <= edge; ++dx)
+                        if (s.x + dx >= 0 && s.x + dx < p.w && s.y + dy >= 0 && s.y + dy < p.h && dx * dx + dy * dy <= edge * edge + 1) in[cell(s.x + dx, s.y + dy)] = 1;
+            for (int y = 0; y < p.h; ++y)
+                for (int x = 0; x < p.w; ++x)
+                    if (in[cell(x, y)]) l.all.push_back({x, y, p.get(x, y)});
+            out.push_back(std::move(l));
+        }
+    std::sort(out.begin(), out.end(), [](const SignLetter &a, const SignLetter &b) { return a.left + a.right < b.left + b.right; });
+    return out;
+}
+
+// An X: a V half as high, and below it the same one turned round.
+SignLetter letter_x(const Picture &p, const SignLetter &v) {
+    SignLetter out;
+    const int x0 = v.left - 4, y0 = v.top - 4, w = v.right - v.left + 9, tall = v.bottom - v.top + 1, h = tall + 8;
+    std::vector<int> was(static_cast<std::size_t>(w * h), p.nothing());
+    for (const Spot &s : v.all)
+        if (s.x >= x0 && s.x < x0 + w && s.y >= y0 && s.y < y0 + h) was[static_cast<std::size_t>((s.y - y0) * w + s.x - x0)] = s.v;
+    // (how far the foot of the V is from its middle: with it on the turning point the strokes go through)
+    double foot = 0;
+    int n = 0;
+    for (const Spot &s : v.face)
+        if (s.y > v.bottom - 4) foot += s.x, ++n;
+    const double fx = n ? foot / n - x0 : w / 2.0, half = tall / 2.0;
+    const auto at = [&](double x, double y) {   // the brighter of the two there; y from the middle, upwards below 0
+        const auto of = [&](double px, double from) {   // from: above the foot, 0 at it
+            const double py = 4 + tall - 0.5 - from * 1.92;
+            const int ix = static_cast<int>(std::lround(px)), iy = static_cast<int>(std::lround(py));
+            return ix < 0 || iy < 0 || ix >= w || iy >= h ? p.nothing() : was[static_cast<std::size_t>(iy * w + ix)];
+        };
+        const int a = of(fx + x, -y), b = of(fx - x, y);
+        return p.weight(a) >= p.weight(b) ? a : b;
+    };
+    for (int y = -static_cast<int>(half) - 4; y <= static_cast<int>(half) + 4; ++y)
+        for (int x = -w; x <= w; ++x) {
+            const int c = at(x, y);
+            if (p.weight(c) == p.weight(p.nothing())) continue;
+            const Spot s{x + w, y + static_cast<int>(half) + 4, c};
+            out.all.push_back(s);
+        }
+    int most = 0;
+    for (int i = 0; i < 16; ++i) most = std::max(most, p.weight(i));
+    for (const Spot &s : out.all)
+        if (p.weight(s.v) * 100 >= most * 84) out.face.push_back(s), out.left = std::min(out.left, s.x), out.right = std::max(out.right, s.x), out.top = std::min(out.top, s.y), out.bottom = std::max(out.bottom, s.y);
+    return out;
+}
+
+// How far right of a letter the next one goes: the slanted faces are `gap` apart where they are closest.
+int advance(const SignLetter &a, const SignLetter &b, int gap) {
+    int by = -1000;
+    for (const Spot &p : a.face)
+        for (const Spot &q : b.face)
+            if (std::abs((p.y - a.bottom) - (q.y - b.bottom)) <= 1) by = std::max(by, p.x - q.x + gap + 1);
+    return by;
+}
+
+// A word set from letters, its middle at x and its foot on row y, in rows y0 .. y1.
+void set_word(const Picture &p, const std::vector<SignLetter> &letters, int gap, int x, int y, int y0, int y1) {
+    std::vector<int> at{0};
+    for (std::size_t i = 1; i < letters.size(); ++i) at.push_back(at.back() + advance(letters[i - 1], letters[i], gap));
+    const int middle = (letters.front().left + letters.back().right + at.back()) / 2;
+    for (std::size_t i = 0; i < letters.size(); ++i)
+        for (const Spot &s : letters[i].all) {
+            const int px = s.x + at[i] + x - middle, py = s.y + y - letters[i].bottom;
+            if (px >= 0 && px < p.w && py >= y0 && py < y1 && p.weight(s.v) > p.weight(p.get(px, py))) p.put(px, py, s.v);
+        }
+}
+
+void write_sign(const Picture &p) {
+    constexpr int kTall = 112, kEdge = 4;
+    const auto line = [&](int sign, int from, int to) { return sign_letters(p, sign * kTall + from, sign * kTall + to, kEdge); };
+    const auto free = line(2, 14, 55), versus = line(3, 14, 55), mode = line(2, 58, 98), options = line(6, 14, 98), data = line(5, 14, 98), original = line(7, 58, 98);
+    if (free.size() != 4 || versus.size() != 6 || mode.size() != 4 || options.size() != 7 || data.size() != 8 || original.size() != 7) {  // (its last A and L touch)
+        std::fprintf(stderr, "[menu] the sign's letters were not found (%zu %zu %zu %zu %zu %zu)\n", free.size(), versus.size(), mode.size(), options.size(), data.size(), original.size());
+        return;
+    }
+    const std::vector<SignLetter> exit{free[2], letter_x(p, versus[0]), options[3], options[2]}, game{original[3], data[1], mode[0], mode[3]};
+    const int none = p.nothing();
+    for (int y = 7 * kTall; y < 8 * kTall; ++y)
+        for (int x = 0; x < p.w; ++x) p.put(x, y, none);
+    set_word(p, exit, 6, 212, versus[0].bottom + 4 * kTall, 7 * kTall, 8 * kTall);
+    set_word(p, game, 3, 212, mode[0].bottom + 5 * kTall, 7 * kTall, 8 * kTall);
+}
+
+// --- EXIT GAME's question ---
+
+constexpr std::uint32_t kInputBreak = 0x001D869Cu;     // was ld v0,-0x7838(gp): once a picture, while the menu waits
+constexpr std::uint32_t kGp = 0x002D8170u, kPressed = kGp - 0x7838u, kHeld = kGp - 0x7830u, kAgain = kGp - 0x7840u, kIdle = kGp - 0x730Cu;
+constexpr std::uint32_t kKinds = 0x004B0660u, kExit = 8, kSound = 0x0016D080u, kSentinel = 0x0A7FFFE0u;
+int g_asked = -1;   // 0: NO is chosen, 1: YES
+
+void sound(const Cpu &c, std::uint32_t id) {
+    static Cpu w;
+    w = c;
+    w.budget = 0x40000000;
+    set32(w.r[4], id), set32(w.r[5], 0x7Fu), set32(w.r[29], (c.r[29].w[0] - 0x100u) & ~15u), set32(w.r[31], kSentinel);
+    w.pc = kSound;
+    while (w.pc != kSentinel) {
+        if (w.pc & kUnwind) return halt("the main menu left the translated code");
+        dispatch(w, 0, 0);
+    }
+}
+
+void ask(int chosen) {
+    g_asked = chosen;
+    if (g_options.on_ask_exit) g_options.on_ask_exit(chosen);
+}
+
+void menu_input(Cpu &c) {
+    constexpr std::uint64_t kSides = 0xA0, kUpDown = 0x50, kStart = 8, kTriangle = 0x1000, kCross = 0x4000;
+    const std::uint64_t pressed = ld64(kPressed), again = ld64(kAgain);
+    const bool here = ld32(kOriginalLoaded) && ld32(kKinds + 4 * c.r[16].w[0]) == kExit;
+    if (g_asked < 0 && here && (pressed & (kCross | kStart))) {
+        sound(c, 2), ask(0);
+    } else if (g_asked >= 0) {
+        if (!here) ask(-1);
+        else if (pressed & kTriangle) sound(c, 4), ask(-1);
+        else if (pressed & (kCross | kStart)) {
+            if (g_asked == 1) halt("Exit");
+            sound(c, g_asked ? 3 : 4), ask(-1);
+        } else if (again & (kSides | kUpDown)) sound(c, 1), ask(g_asked ^ 1);
+    } else {
+        return;
+    }
+    st64(kPressed, 0), st64(kHeld, 0), st64(kAgain, 0);
+    st32(kIdle, 0);   // (left alone, the menu goes back to the title)
+}
+
 void write_menu_pictures(std::uint32_t archive) {
     if (archive < 0x00100000u || archive > 0x07000000u || (archive & 15) || ld32(archive) != 24 || letter_sheet().pixels.empty()) return;
     // (all of the balls' words, and those of the smaller menus after them)
     Picture p;
     if (!find_picture(archive, 8, 160, 288, p)) return;
-    write_words(p, {"CONTINUE", "CONTINUE", "MUSOU", "FREE", "VS", "CHALLENGE", "DATA BASE", "OPTIONS", "LOAD ORIGINAL"});
+    write_words(p, {"CONTINUE", "CONTINUE", "MUSOU", "FREE", "VS", "CHALLENGE", "DATA BASE", "OPTIONS", "EXIT GAME"});
     if (find_picture(archive, 21, 288, 96, p)) write_words(p, {"NEW GAME", "LOAD GAME"});
     if (find_picture(archive, 22, 288, 96, p)) write_words(p, {"XTREME", "ORIGINAL"});
     if (find_picture(archive, 23, 288, 96, p)) write_words(p, {"NORMAL BODYGUARD", "WARRIOR BODYGUARD"});
     if (find_picture(archive, 7, 160, 160, p, 5)) clean_ball(p);
+    if (find_picture(archive, 5, 368, 896, p)) write_sign(p);
 }
 
 }  // namespace
 
 bool on_break(Cpu &c, std::uint32_t pc) {
+    if (pc == kInputBreak) {
+        if (&c == &g_cpu) menu_input(c);
+        c.r[2].d[0] = ld64(kPressed);
+        return true;
+    }
     if (pc != kPicturesBreak) return false;
     c.r[18].d[0] = c.r[2].d[0];
     if (ld32(kOriginalLoaded)) write_menu_pictures(c.r[2].w[0]);

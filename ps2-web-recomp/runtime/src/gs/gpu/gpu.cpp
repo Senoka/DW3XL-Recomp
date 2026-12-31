@@ -425,7 +425,13 @@ std::vector<ClutKept> g_clut_kept(4096);
 std::uint64_t g_clut_reused = 0;
 std::uint32_t g_clut_top = 0, g_clut_floor = 0;  // the slot given out last; the one this submit started from
 std::uint64_t g_clut_odd = 0;                    // loads from drawn palettes: each has a name of its own
+// (`b` is mixed by itself first. Until 1.17 it was not: a palette's address and a count one step on made the same name as the
+// address beside it and the count before, for most of them, and people and letters were given another's palette.)
 std::uint64_t clut_mix(std::uint64_t a, std::uint64_t b) {
+    b += 0x9E3779B97F4A7C15ull;
+    b = (b ^ (b >> 30)) * 0xBF58476D1CE4E5B9ull;
+    b = (b ^ (b >> 27)) * 0x94D049BB133111EBull;
+    b ^= b >> 31;
     a ^= b + 0x9E3779B97F4A7C15ull + (a << 6) + (a >> 2);
     a = (a ^ (a >> 30)) * 0xBF58476D1CE4E5B9ull;
     a = (a ^ (a >> 27)) * 0x94D049BB133111EBull;
@@ -3943,10 +3949,11 @@ inline bool triangle_prim(const View &p, const std::uint32_t *v, bool iip, std::
     return true;
 }
 
-// The whole of what may be drawn to.
+// The whole of what may be drawn to. Without a SCISSOR (a picture as the game starts) that is no more than a frame is high: up to
+// line 2047 it was all of the memory behind it, whose palettes then counted as drawn, and were loaded anew for every strip.
 void tween_box(const std::uint32_t *setup, int *box) {
     box[0] = static_cast<int>(setup[10] & 0xFFFFu), box[1] = static_cast<int>(setup[11] & 0xFFFFu);
-    box[2] = std::min({static_cast<int>(setup[10] >> 16), static_cast<int>(setup[2] * 64u) - 1, 2047}), box[3] = std::min(static_cast<int>(setup[11] >> 16), 2047);
+    box[2] = std::min({static_cast<int>(setup[10] >> 16), static_cast<int>(setup[2] * 64u) - 1, 2047}), box[3] = std::min(static_cast<int>(setup[11] >> 16), 511);
     box[2] = std::max(box[0], box[2]), box[3] = std::max(box[1], box[3]);
 }
 
@@ -4009,7 +4016,7 @@ inline void add_record(SetupCache &cache, std::uint32_t *rec, const std::uint32_
     if (g_tween) {  // (on its way it may be anywhere)
         int box[4];
         tween_box(setup, box);
-        minx = box[0], miny = box[1], maxx = box[2], maxy = box[3];
+        minx = box[0], miny = box[1], maxx = box[2], maxy = std::max(box[3], maxy);
     }
     Batch &b = g_batch;
     const bool zte = flags & 512u;
@@ -4528,6 +4535,7 @@ bool draw_baked(const State &st, const std::uint32_t *recs, const std::uint16_t 
         const Context &c = st.ctx[(st.prim >> 9) & 1u];
         g_tween_offset = static_cast<std::uint32_t>(c.xyoffset & 0xFFFFu) | static_cast<std::uint32_t>((c.xyoffset >> 32) & 0xFFFFu) << 16;
         tween_box(setup, all);
+        all[3] = std::max(all[3], box[3]);
         box = all;
     }
     const std::uint32_t flags = cache.flags;

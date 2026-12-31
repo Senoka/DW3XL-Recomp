@@ -59,6 +59,7 @@ struct Options {
     std::string memcard_path;
     std::function<void(int done, int all)> on_shaders;   // shaders are being made (only when it takes a while); done < 0: ready
     std::function<void()> on_memcard_saved;
+    std::function<void(int)> on_ask_exit;   // whether to leave the game: 0 NO is chosen, 1 YES, -1 it is not asked any more
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
 };

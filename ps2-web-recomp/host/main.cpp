@@ -107,6 +107,7 @@ int main(int argc, char **argv) {
 
 #ifdef PS2_WINDOW
     if (window && !open_window(fullscreen)) return 1;
+    ps2::g_options.on_ask_exit = settings_page::ask_exit;
     // PS2_PAGE_KEYS="frame:KEY,...": presses settings-page keys at those frames (scripted screenshots).
     if (const char *spec = std::getenv("PS2_PAGE_KEYS")) {
         static std::vector<std::pair<std::uint64_t, std::string>> keys;

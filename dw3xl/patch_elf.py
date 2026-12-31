@@ -786,7 +786,11 @@ MENU_CODE = {
 }
 
 # The main menu's pictures are in memory: the runtime makes its words and balls cleaner (dw3_menu_art.cpp).
-MENU_ART_CODE = {0x1D7CE0: (0x0040902D, 0x0000000D)}   # move s2,v0 -> break
+# The ring's last ball is LOAD ORIGINAL, there only while Dynasty Warriors 3 is not loaded (0x1D81D0). It always is before the menu
+# here, so the ball is free: it is always put there, and is EXIT GAME.
+MENU_ART_CODE = {0x1D7CE0: (0x0040902D, 0x0000000D),   # move s2,v0 -> break
+                 0x1D81C8: (0x1440000B, 0x00000000),   # bnez v0,0x1D81F8 -> nop
+                 0x1D869C: (0xDF8287C8, 0x0000000D)}   # ld v0,-0x7838(gp) (the menu looks at the buttons) -> break
 
 # How far from his leader a man may fight. In 0x184210 one who is more than 1300 units away (the
 # squared distance 0x49CE4C80 at 0x18430C) leaves his enemy and walks to him. Nine men stand within
