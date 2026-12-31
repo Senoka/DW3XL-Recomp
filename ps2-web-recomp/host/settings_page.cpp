@@ -144,13 +144,7 @@ void move_to(int by) {
 std::string value_text(int row, const ps2::settings::Values &v) {
     char buf[64];
     if (row >= kOwnRows) return kOptionRows[static_cast<std::size_t>(row - kOwnRows)].names[v.options[static_cast<std::size_t>(row - kOwnRows)]];
-    if (row == 0 && v.widescreen) {
-        // In 16:9 the picture's 640 columns per step fill a 16:9 screen's width: the steps are the
-        // usual 16:9 resolutions (the picture has 448 rows per step, a little more than those need).
-        static const char *const kNames[7] = {"", "", ", 720p", ", 1080p", ", 1440p", "", ", 4K"};
-        std::snprintf(buf, sizeof buf, "%ux  (%u x %u%s)", v.scale, 640 * v.scale, 360 * v.scale, kNames[std::min(v.scale, 6u)]);
-    }
-    else if (row == 0) std::snprintf(buf, sizeof buf, v.scale >= 5 ? "%ux  (%u x %u, 4K)" : "%ux  (%u x %u)", v.scale, 640 * v.scale, 448 * v.scale);
+    if (row == 0) std::snprintf(buf, sizeof buf, "%u x %u", 640 * v.scale, 224 * v.scale);
     else if (row == 1 && v.unit_limit == 0) std::snprintf(buf, sizeof buf, "Auto 60 fps  (now %u)", ps2::settings::current_auto_limit());
     else if (row == 1) std::snprintf(buf, sizeof buf, v.unit_limit == 22 ? "%u  (original)" : "%u", v.unit_limit);
     else if (row == 2) std::snprintf(buf, sizeof buf, v.view_distance == 1.0f ? "%.2fx  (original)" : "%.2fx", static_cast<double>(v.view_distance));

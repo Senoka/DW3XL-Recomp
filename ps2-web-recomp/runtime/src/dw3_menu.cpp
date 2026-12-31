@@ -501,8 +501,8 @@ void step_to(int i, Values &v, int at) {
     else v.effects[i - 1] = static_cast<std::uint8_t>(at);
 }
 
-// "1920 x 1080  (3x)"
-std::string picture_size(const Values &v, std::uint32_t scale) { return say("%u x %u  (%ux)", 640 * scale, (v.widescreen ? 360 : 448) * scale, scale); }
+// "1920 x 672": what is really drawn, in 4:3 and in 16:9 (the game draws 224 rows and shows each twice: gs.cpp, halved).
+std::string picture_size(std::uint32_t scale) { return say("%u x %u", 640 * scale, 224 * scale); }
 
 std::string value_of(Row row, const Values &v) {
     if (const settings::OptionRow *o = option_of(row)) return on_off(row) ? "" : o->names[v.options[static_cast<std::size_t>(row - kFirstOption)]];
@@ -512,7 +512,7 @@ std::string value_of(Row row, const Values &v) {
     case kSoldiersShown: return v.unit_limit ? say("%u", v.unit_limit) : "Auto";
     case kBattle: return say("%u", v.battle_size);
     case kSquad: return settings::kSquadNames[v.squad_size];
-    case kResolution: return picture_size(v, v.scale);
+    case kResolution: return picture_size(v.scale);
     case kCpu: return say("%u%%", v.ee_rate);
     case kModels: return v.soldier_models == 0 ? "Normal" : v.soldier_models == 2 ? "Mixed" : "Light";
     case kFighting: return v.soldier_fighters ? say("%u", v.soldier_fighters) : "No limit";
@@ -567,7 +567,7 @@ About about(Row row, const Values &v) {
         return a;
     }
     case kResolution:
-        return {v.scale == 1 ? "Sharpness of the picture.\nAs in the original game." : say("Sharpness of the picture.\n%u times the original.", v.scale), v.scale != settings::startup_scale() ? "After restarting the game." : ""};
+        return {v.scale == 1 ? "Sharpness of the picture.\nAs in the original game." : "Sharpness of the picture.", v.scale != settings::startup_scale() ? "After restarting the game." : ""};
     case kCpu:
         return {v.ee_rate == 100 ? "Speed of the console.\nBig battles slow down, as on a PS2." : say("Speed of the console.\n%u%%, so big battles run smoothly.", v.ee_rate), ""};
     case kWide:
@@ -681,7 +681,7 @@ void placed(const Cpu &c, std::uint32_t page) {
     std::uint32_t run = 0;
     if (g_list) {
         for (int i = 0; i < static_cast<int>(settings::kScales.size()); ++i)
-            write_text(c, run++, picture_size(v, settings::kScales[i]), 292, static_cast<int>(row_y(i)) + 8, 200, 24, i == g_pick ? 4 : 7);
+            write_text(c, run++, picture_size(settings::kScales[i]), 292, static_cast<int>(row_y(i)) + 8, 200, 24, i == g_pick ? 4 : 7);
     } else for (int i = 0; i < settings_rows(); ++i)
         if (const int spot = place_of(i); spot >= 0)
             if (const std::string text = value_at(i, v); !text.empty()) write_text(c, run++, text, lists(i) ? 256 : 482, static_cast<int>(row_y(spot)) + 8, lists(i) ? 200 : 110, 24, i == at ? 4 : 7);

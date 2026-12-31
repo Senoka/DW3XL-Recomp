@@ -76,7 +76,8 @@ SETTINGS (F10 in the game, or ps2-web-recomp\games\dw3xl\settings.ini)
 The main ones are also in the game itself: OPTIONS, then GRAPHICS at the bottom.
 The kit starts with moderate settings that should run on most gaming PCs:
 
-  scale          internal resolution, 1 to 6 times 640x448 (2 to start; 5 is 4K class)
+  scale          resolution: 1 = 640 x 224, 2 = 1280 x 448, 3 = 1920 x 672, 4 = 2560 x 896,
+                 5 = 3200 x 1120, 6 = 3840 x 1344 (2 to start)
   unit_limit     people drawn at once (0 = Auto: as many as hold 60 fps; 22 = original)
   view_distance  scenery distance (1 = original)
   squad_size     soldiers in each squad: 1 = normal (5), 2 = large (10),

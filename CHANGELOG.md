@@ -2,6 +2,10 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.19 (2026-12-31)
+
+- **RESOLUTION** shows the real size of the picture the game draws, such as 1920 x 672, everywhere it can be set.
+
 ## 1.18 (2026-12-31)
 
 - **Fixed:** with FRAME RATE above 60, everybody's clothes flickered in wrong colors. 1.16 had fixed only a rare case of it.

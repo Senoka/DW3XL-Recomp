@@ -83,7 +83,7 @@ settings = [
     setting('preset', 'Preset', 'Start Here', 'Sets everything below at once. Balanced suits most PCs.', [(name, {**dict(zip(KEYS, values, strict=True)), **fx(k)}) for name, (values, k) in PRESETS.items()] + [OWN]),
     setting('full_screen', 'Window', 'System', 'F11 switches while you play. Exclusive sets the screen itself. Big Picture mode is always full screen.', [('Window', '0'), ('Full Screen', '1'), ('Exclusive', '2')]),
     setting('scale', 'Resolution', 'System', 'How sharp the picture is. Lower it first if the game runs slowly.',
-            named(steps('kScales'), {'1': 'Original', '2': '2x, 720p', '3': '3x, 1080p', '4': '4x, 1440p', '6': '6x, 4K'}, '%sx')),
+            [('%d x %d' % (640 * int(v), 224 * int(v)), v) for v in steps('kScales')]),
     setting('widescreen', 'Picture Shape', 'Display', '16:9 shows more at the sides.', [('4:3', '0'), ('16:9', '1')]),
     setting('smooth_text', 'Smooth Font', 'Display', 'Letters and menu pictures with smooth edges.', [('Off', '0'), ('On', '1')]),
     setting('fov', 'Field of View', 'Camera', 'How wide the view is in battle, in degrees.', named(steps('kFovs'), {'41.5': 'Original (41.5)'})),

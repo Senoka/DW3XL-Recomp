@@ -62,7 +62,7 @@ inline std::vector<Row> rows(const setup::Values &defaults) {
         all.push_back(row);
     };
     list("scale", "Resolution", "How sharp the picture is. Lower it first if the game runs slowly.",
-         {{"1", "Original"}, {"2", "2x, 720p"}, {"3", "3x, 1080p"}, {"4", "4x, 1440p"}, {"5", "5x"}, {"6", "6x, 4K"}});
+         {{"1", "640 x 224"}, {"2", "1280 x 448"}, {"3", "1920 x 672"}, {"4", "2560 x 896"}, {"5", "3200 x 1120"}, {"6", "3840 x 1344"}});
     all.push_back({"Screen", "F11 switches while you play.", {{"Window", {{"full_screen", "0"}}}, {"Full screen", {{"full_screen", "1"}}}, {"Exclusive", {{"full_screen", "2"}}}}});
     list("widescreen", "Picture shape", "16:9 shows more at the sides.", {{"1", "16:9"}, {"0", "4:3, original"}});
     Row effects{"Effects", "Shadows, light, glow and haze. High and Ultra need a fast graphics card.", {}};

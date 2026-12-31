@@ -791,12 +791,12 @@
       "group": "System",
       "help": "How sharp the picture is. Lower it first if the game runs slowly.",
       "choices": [
-        {"label": "Original", "set": {"scale": "1"}},
-        {"label": "2x, 720p", "set": {"scale": "2"}},
-        {"label": "3x, 1080p", "set": {"scale": "3"}},
-        {"label": "4x, 1440p", "set": {"scale": "4"}},
-        {"label": "5x", "set": {"scale": "5"}},
-        {"label": "6x, 4K", "set": {"scale": "6"}}
+        {"label": "640 x 224", "set": {"scale": "1"}},
+        {"label": "1280 x 448", "set": {"scale": "2"}},
+        {"label": "1920 x 672", "set": {"scale": "3"}},
+        {"label": "2560 x 896", "set": {"scale": "4"}},
+        {"label": "3200 x 1120", "set": {"scale": "5"}},
+        {"label": "3840 x 1344", "set": {"scale": "6"}}
       ],
       "defaults": {"scale": "2"}
     },
