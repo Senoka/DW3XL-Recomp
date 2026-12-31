@@ -481,6 +481,10 @@ void poll() {
             ps2::settings::set(v);
             ps2::settings::save();
         }
+        // For reports: some drivers and Windows itself hold a game back that is not the window in use.
+        if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST))
+            std::fprintf(stderr, "[window] %s use, frame %llu, screen %d of %d at %.1f Hz, vsync %d\n", e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED ? "in" : "not in", static_cast<unsigned long long>(ps2::frame_count()), SDL_GetWindowDisplayIndex(g_window) + 1,
+                         SDL_GetNumVideoDisplays(), g_screen_hz, ps2::settings::get().options[ps2::settings::kOptVsync]);
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
             int w = 0, h = 0;
 #ifdef __APPLE__
@@ -704,7 +708,11 @@ void show_speed() {
     }
     static int updates = 0;
     static const int every = std::getenv("PS2_SPEED_EVERY") ? std::max(1, std::atoi(std::getenv("PS2_SPEED_EVERY"))) : 10;
-    if (++updates % every == 0) {  // the same numbers in the log every ~10 s (PS2_SPEED_EVERY=n: every n s)
+    // A slow second is told at once, and the one after it.
+    static int slow = 0;
+    if (static_cast<double>(frames) / seconds < 0.9 * (ps2::g_options.pal ? 50.0 : 60.0)) slow = 2;
+    if (++updates % every == 0 || slow > 0) {
+        slow = std::max(slow - 1, 0);  // the same numbers in the log every ~10 s (PS2_SPEED_EVERY=n: every n s)
         std::fprintf(stderr, "[speed] frame %llu %s\n", static_cast<unsigned long long>(ps2::frame_count()), title + 15);
         std::fflush(stderr);
     }

@@ -433,12 +433,14 @@ std::atomic<std::uint64_t> g_ref_waits{0};
 // thread costs most of a frame. So a page earns it: from the first time a block covers it the page
 // is watched (kWatched in g_ref_epoch makes every store to it come by ref_write_wait); a store
 // marks it written for good; a page still unwritten kTrial refreshes later is trusted, and only
+// (kTrial was 60 until 2026-12-30: for the first second or two of a big battle every soldier was copied, and drawn without the
+// graphics card's help, which slowed the game to 40 with FRAME RATE above 60. No page of a model is written in its first frames.)
 // blocks lying wholly on trusted pages go by reference. Everything else is copied as before.
 // A trusted page that is written after all makes that one store wait, and is then written too.
 // Not for good: kAgain refreshes later it goes on trial once more. (The models of the next battle
 // are loaded over those of the last; for good meant every battle but the first had all of it copied.)
 constexpr std::uint32_t kWatched = 0xFFFFFFFFu;
-const std::uint32_t kTrial = [] { const char *e = std::getenv("PS2_VIF_REF_TRIAL"); return e ? static_cast<std::uint32_t>(std::atoi(e)) : 60u; }();  // vblanks
+const std::uint32_t kTrial = [] { const char *e = std::getenv("PS2_VIF_REF_TRIAL"); return e ? static_cast<std::uint32_t>(std::atoi(e)) : 10u; }();  // vblanks
 constexpr std::uint32_t kAgain = 900;
 enum : std::uint8_t { kUnknown, kOnTrial, kTrusted, kWritten };
 std::uint32_t g_ref_version[kRamSize >> kRefPageShift];  // goes up whenever the page becomes trusted: what was decoded from it before is void

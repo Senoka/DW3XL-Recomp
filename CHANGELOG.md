@@ -2,6 +2,14 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.15 (2026-12-30)
+
+- **All menus fill a 16:9 screen**: the title, stage and officer selection, the briefing, the pause menu, Options, the data base, the results. Nothing is stretched: what is at a page's edges goes on to both sides. Movies are still 4:3.
+- **HORSE PICKUP**: riding over an item picks it up. On the second GRAPHICS page, off as in the original.
+- **ATTACK CAMERA**: one press of L1 brings the camera all the way behind you. It took several.
+- **Fixed:** with FRAME RATE above 60, big battles began with a second or two of slow motion, and letters broke up in panels that slide in.
+- `play.log` has a line for every slow second, and for when the window is not the one in use.
+
 ## 1.14 (2026-12-30)
 
 - **FRAME RATE**: 60, 120, 144, 240 or Unlimited pictures a second, on the first GRAPHICS page. The game's own speed stays the same: the pictures in between show the movement in between. It starts at 60. With VSYNC on, your screen's refresh rate is the limit. Movies stay as they are.

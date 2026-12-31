@@ -810,6 +810,14 @@
       "defaults": {"sound_distance": "0"}
     },
     {
+      "id": "horse_pickup",
+      "label": "Horse Pickup",
+      "group": "Battles",
+      "help": "Riding over an item picks it up.",
+      "choices": [{"label": "Off", "set": {"horse_pickup": "0"}}, {"label": "On", "set": {"horse_pickup": "1"}}],
+      "defaults": {"horse_pickup": "0"}
+    },
+    {
       "id": "fx_shadows",
       "label": "Shadows",
       "group": "Effects",

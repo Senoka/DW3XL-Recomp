@@ -124,7 +124,7 @@ bool on_break(Cpu &c, std::uint32_t pc) {
         }
     }
     if (&c == &g_cpu && pc == kBreak) force_weather(c, c.r[16].w[0] & 1u);
-    const bool tweens = tween::marks();
+    const bool tweens = tween::marks() || (pc == kViewBreak && settings::widescreen());   // (pages and views: gs/gpu/page_wide.inl)
     if (&c != &g_cpu || (!tweens && !wanted())) return true;
     const bool begins = pc == kViewBreak, two = c.r[17].w[0] != 1;
     if (begins && !tweens && (!settings::upscaler() || two)) return true;  // (two players' views are drawn as ever)
@@ -146,7 +146,7 @@ bool on_break(Cpu &c, std::uint32_t pc) {
 
     // The marker: a DIRECT of register writes, 32 bits of it in each (gs.cpp write()).
     constexpr std::uint32_t kWords = 32, kMark = 0x4658u;  // "FX"
-    if (begins) words[31] = 1, words[30] = two;  // (31: begins)
+    if (begins) words[31] = 1, words[30] = (two ? 1u : 0u) | (ld32(0x00282F58u) != 0x3F800000u ? 2u : 0u);  // (31: begins)
     std::uint32_t at = kPacket + (half * 4 + (begins ? 2 + view % 2 : view)) * kPacketRoom;
     const std::uint32_t start = at;
     const auto qw = [&](std::uint64_t lo, std::uint64_t hi) {

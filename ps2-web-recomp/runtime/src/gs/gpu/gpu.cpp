@@ -4683,6 +4683,10 @@ bool shadows_cast() { return g_mode == Mode::primary && fx_shadows_on(); }
 
 // A battle's view begins: with the upscaler on it is drawn smaller, and a little aside, up to the mark at its end.
 void view_begins(const State &, const std::uint32_t *words) {
+    g_page.battle = true;
+    if (g_picture >= 0) g_page.drawn[g_picture] = g_page.view[g_picture] = true;
+    static const bool tell = std::getenv("PS2_PAGE_LOG") != nullptr;   // (test aid)
+    if (tell && g_options.widescreen && !(words[30] & 2u)) std::fprintf(stderr, "[page] frame %llu: a view made for 4:3\n", static_cast<unsigned long long>(frame_count()));
     flush_all();
     if (g_tween) {
         TweenCamera c;
@@ -4692,7 +4696,7 @@ void view_begins(const State &, const std::uint32_t *words) {
         ++g_tween_cameras;
         g_tween_view = true;
     }
-    if (words[30]) return;  // (two players' views are drawn as ever)
+    if (words[30] & 1u) return;  // (two players' views are drawn as ever)
     g_view_map = {};
     const std::uint32_t mode = ps2::settings::upscaler();
     if (!mode || !g_hw_on || g_mode == Mode::off || g_fx_state != 1 || g_fsr2_state != 1) return;  // (the first end mark makes them ready)
@@ -4880,6 +4884,11 @@ void image_begin(const State &s) {
     flush_image();
     Image &im = g_image;
     const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
+    // A film's picture is sent straight to where it is shown, a strip at a time (page_wide.inl).
+    if (const int film = frame_of(static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu); film >= 0) {
+        g_page.drawn[film] = g_page.view[film] = false;
+        if (g_picture == film) g_picture = -1;   // (whatever is drawn there next begins a picture)
+    }
     im = Image{};
     im.dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu;
     im.dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu;
@@ -5368,6 +5377,7 @@ void leave_out() { g_leave_next = true; }
 
 bool tweens() { return g_tween; }
 
+
 // A strip of PACKED ST / RGBAQ / XYZF2 vertices nobody has made ready ahead of time: made ready here, so that all of its
 // corners stay together, which is how FRAME RATE knows it again.
 bool bake_here(const State &s, const std::uint8_t *vertices, std::uint32_t count, BakedRun &run) {
@@ -5438,6 +5448,13 @@ bool present(const DisplaySource &src) {
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     // 16:9 only while the game draws a wide picture (settings::wide_scene); 4:3 pictures get bars at the sides.
     const bool widescreen = g_options.widescreen && menu_shape(frame_of(src.fbp), settings::wide_scene());
+    if (static const bool tell = std::getenv("PS2_PAGE_LOG") != nullptr; tell) {   // (test aid: every change of what is shown)
+        static int was = -1;
+        static std::uint64_t pictures = 0;
+        const int frame = frame_of(src.fbp), now = !widescreen ? 0 : frame >= 0 && g_page.view[frame] ? 2 : 1;
+        if (now != was) std::fprintf(stderr, "[page] frame %llu: %s (after %llu pictures)\n", static_cast<unsigned long long>(frame_count()), now == 0 ? "4:3, a film" : now == 1 ? "a page, wide" : "a view, wide", static_cast<unsigned long long>(std::exchange(pictures, 0)));
+        was = now, ++pictures;
+    }
     const float aspect = widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const PresentInfo shown{{src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),

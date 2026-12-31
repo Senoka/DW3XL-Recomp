@@ -249,7 +249,7 @@ bool save() {
         << "# men in front, and step in to strike when nobody else does. 5 = original game (enemies taken in squad-list order, and the rest of a\n"
         << "# squad walks round the fight with its guard up).\n"
         << "soldier_fighters=" << g_values.soldier_fighters << "\n"
-        << "# widescreen: 1 = 16:9 picture that shows more to the sides (0 = the game's 4:3; applies after restarting). The HUD is stretched in 16:9.\n"
+        << "# widescreen: 1 = 16:9 picture that shows more to the sides (0 = the game's 4:3; applies after restarting).\n"
         << "widescreen=" << g_values.widescreen << "\n"
         << "# button_icons: the button pictures in menus: 0 = as your controller is, 1 = PlayStation, 2 = Xbox (counts from the next loading).\n"
         << "button_icons=" << g_values.button_icons << "\n"
@@ -917,9 +917,9 @@ void apply() {
             if (g_values.fov > 41.6f) fov = g_values.fov;
         }
         if (const char *e = std::getenv("PS2_DW3_FOV")) fov = static_cast<float>(std::atof(e));
-        // Wide only while a wide picture is on screen: in menus and the character ring the window
-        // shows a 4:3 picture, and the game's 3D there (the character models) must keep 4:3 too.
-        const bool wide = widescreen() && wide_scene_now();
+        // Everywhere, menus and all (gs/gpu/page_wide.inl fits what is flat there). Until 2026-12-30 only while a battle
+        // was on the screen: its first picture, and the map in the pause menu, had the wrong shape.
+        const bool wide = widescreen();
         // The ground reaches half the view's width in the game; a wider picture or view needs more.
         // 16:9: 0.875, the value of the user's widescreen code, which covers a field of view of 64
         // in their emulator; more only past that. (A larger factor draws ground nobody sees, and

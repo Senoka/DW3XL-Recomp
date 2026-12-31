@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 
 namespace ps2::bars { void always_shown(); }
@@ -39,7 +40,7 @@ constexpr std::uint32_t kRider = 0x200, kOwner = 0x204, kAlone = 0x208, kUsed = 
 constexpr std::uint32_t kPlayers = 0x004B03A0u, kPlayerSize = 0x70;   // +0x12: plays, +0x24: the officer, +0x30: the horse
 // The game's routines.
 constexpr std::uint32_t kMake = 0x00150D00u, kMayRide = 0x001D4890u, kLeaveSlot = 0x00114B30u, kHeight = 0x0017CF40u, kWall = 0x0010C9D0u, kInSight = 0x00114400u, kBegin = 0x00143C20u, kGetOn = 0x00142FB0u, kGoTo = 0x00143B40u;
-constexpr std::uint32_t kGiveItem = 0x001520B0u, kGiveLife = 0x00143E90u;   // (0x13 attack, 0x14 defense, 0x15 speed; who), (who, tenths of a point)
+constexpr std::uint32_t kTakeUp = 0x001518E0u, kGiveItem = 0x001520B0u, kGiveLife = 0x00143E90u;   // (0x13 attack, 0x14 defense, 0x15 speed; who), (who, tenths of a point)
 constexpr std::uint32_t kFullLife = 0x220, kGauge = 0x222, kFullGauge = 0x252;
 constexpr std::uint32_t kEye = 0x00282CC0u + 0x30u, kCameraSize = 0xF0u;
 constexpr std::uint32_t kSentinel = 0x0A7FFFE0u;
@@ -371,6 +372,17 @@ void reward(const Cpu &c, int n, std::uint32_t officer, Call &s) {
     s.charged = 0x7FFF;   // (once)
 }
 
+// HORSE PICKUP. The game takes up what lies within 110 of the middle of somebody's body, up and down as well, and does not ask
+// whether they ride: in the saddle they are 150 to 200 above it. So for a rider it looks once more, from where their middle would be on foot.
+void pick_up(const Cpu &c, std::uint32_t player, std::uint32_t officer) {
+    const std::uint32_t horse = ld32(officer + kHorse);
+    if (!horse || ld8(officer + 0x23Au) || !ld16(officer + kHealth)) return;
+    const std::uint32_t height = ld32(officer + kSeen + 4);
+    stf(officer + kSeen + 4, ldf(horse + kGround) - 80.0f);
+    call(c, kTakeUp, {player});
+    st32(officer + kSeen + 4, height);
+}
+
 // Once a frame of a battle, before the game moves the horses.
 void frame(const Cpu &c) {
     for (int n = 0; n < 2; ++n) {
@@ -391,7 +403,26 @@ void frame(const Cpu &c) {
         if (telling() && n == 0 && frame_count() % 4 == 0)
             std::fprintf(stderr, "[you] f%llu move %u frame %.0f facing %.2f stick %.2f nearest %.0f at %.0f %.0f %.0f riding %d horse %.0f %.0f move %u\n", static_cast<unsigned long long>(frame_count()), ld16(officer + kMove), ldf(officer), ldf(officer + kFacing),
                          ldf(officer + kStick), ldf(officer + 0x1C4u), ldf(officer + kSeen), ldf(officer + kGround), ldf(officer + kSeen + 8), ld32(officer + kHorse) != 0, ldf(ld32(player + 0x30u) + kSeen) - ldf(officer + kSeen), ldf(ld32(player + 0x30u) + kSeen + 8) - ldf(officer + kSeen + 8), ld16(ld32(player + 0x30u) + kMove));
+        // PS2_CONTROLS_ITEM=<kind>[:<ahead>] (test aid): every second a thing of that kind lies at the player's feet, or that far ahead; what becomes of it.
+        static const char *thing = std::getenv("PS2_CONTROLS_ITEM");
+        if (thing && n == 0) {
+            constexpr std::uint32_t kThings = 0x00326C70u, kThing = 0x3D0u;
+            static std::uint32_t lies = 0;
+            const char *beside = std::strchr(thing, ':');
+            const std::uint64_t f = frame_count();
+            if (f % 60 == 0) {
+                for (std::uint32_t i = 0; i < 20; ++i) st32(kThings + i * kThing + 0x3C0u, 0);
+                const std::uint32_t at = (c.r[29].w[0] - 0x80u) & ~15u;
+                for (std::uint32_t i = 0; i < 4; ++i) st32(at + 4 * i, ld32(officer + kSeen + 4 * i));
+                if (beside) stf(at, ldf(at) + static_cast<float>(std::atof(beside + 1)) * std::sin(ldf(officer + kFacing))), stf(at + 8, ldf(at + 8) + static_cast<float>(std::atof(beside + 1)) * std::cos(ldf(officer + kFacing)));
+                call(c, 0x00152190u, {static_cast<std::uint32_t>(std::atoi(thing)), at, 0xFFFFu, 0});
+                lies = kThings;
+            } else if (lies && (f % 60 == 1 || f % 60 == 59)) {
+                std::fprintf(stderr, "[item] f%llu riding %d at %.0f %.0f (thing %.0f %.0f) seen y %.0f ground %.0f item y %.0f: %s\n", static_cast<unsigned long long>(f), ld32(officer + kHorse) != 0, ldf(officer + kSeen), ldf(officer + kSeen + 8), ldf(lies + 0x3B0u), ldf(lies + 0x3B8u), ldf(officer + kSeen + 4), ldf(officer + kGround), ldf(lies + 0x3B4u), ld32(lies + 0x3C0u) ? "lies" : "taken");
+            }
+        }
         follow(s, officer);
+        if (settings::get().options[settings::kOptPickup]) pick_up(c, player, officer);
         if (pressed && settings::get().horse_call && !ld32(officer + kHorse) && ld16(officer + kHealth)) summon(c, n, player, officer, s);
         if (pressed) s.wants = settings::get().horse_call != 0;
         if (!held || ld32(officer + kHorse)) s.wants = false;

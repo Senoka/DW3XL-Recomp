@@ -47,7 +47,16 @@ double tween_rate() {
     if (g_screen_waits.load(std::memory_order_relaxed) && hz > 0) return hz > 66 ? std::min(asked, hz) : 60;
     return asked;
 }
+// Finding the parts again took too long for some pictures in a row (tween_take): so many go by without pictures in between, and the
+// game keeps its speed.
+std::atomic<int> g_tween_rest{0};
+constexpr double kTweenMost = 9.0;  // ms
+
 bool tween_wanted() {
+    if (g_tween_rest.load(std::memory_order_relaxed) > 0 && !tween_options().forced) {
+        g_tween_rest.fetch_sub(1, std::memory_order_relaxed);
+        return false;
+    }
     if (g_mode != Mode::primary || !g_hw_on || !g_thread || !g_thread->split || g_profile_out) return false;
     return tween_options().forced || (g_surface && tween_rate() > 60);
 }
@@ -116,6 +125,7 @@ struct TweenPicture {
 struct TweenFinder {
     TweenPicture now, before;
     std::int32_t expected = 0;     // the part of the picture before that comes next
+    float along[2] = {};           // how far the last flat part had moved: a panel slides as one, and its letters look alike
     const void *owner = nullptr;   // whose the last part was that was found, in a row with the one before it: their things come in the same order
     std::vector<float> from;       // of the job under way, four a corner
     std::vector<TweenMove> moves;
@@ -124,6 +134,8 @@ struct TweenFinder {
     // for the log
     std::uint64_t again = 0, in_order = 0, stand = 0, lost = 0, still = 0, people = 0, corners = 0, pictures = 0;
     double ms = 0;
+    double spent = 0;              // on this picture
+    int slow = 0;                  // pictures in a row that took too long
 } g_finder;
 constexpr std::uint32_t kTweenHeads = 1u << 12;
 
@@ -472,13 +484,19 @@ void tween_match(const BinJob &bin) {
         const float reach_next = !cam ? 60.0f : !p.people ? 3.0f : probe.tile ? 40.0f : sure ? std::clamp(300.0f * unit, 20.0f, 640.0f) : std::clamp(40.0f * unit, 3.0f, 60.0f);
         std::int32_t best = -1;
         float far = 1e9f;
+        bool with = false;   // it goes along with the part before it
         const auto count = static_cast<std::int32_t>(g.before.parts.size());
         if (g.expected < count) {
             far = tween_apart(p, probe, g.before.parts[static_cast<std::size_t>(g.expected)]);
             if (far < reach_next) best = g.expected;
             else far = 1e9f;
+            if (best >= 0 && !cam) {
+                const TweenKnown &b = g.before.parts[static_cast<std::size_t>(best)];
+                const TweenCorner d = tween_corner(b.words, b.part);
+                with = std::fabs(probe.at[0].x - d.x - g.along[0]) < 1.5f && std::fabs(probe.at[0].y - d.y - g.along[1]) < 1.5f;
+            }
         }
-        if (far > near && !g.before.heads.empty()) {
+        if (far > near && !with && !g.before.heads.empty()) {
             // (one behind the other, the two sides of a spear's shaft look the same: only a much better fit is a better one)
             const float next = best >= 0 && !probe.tile ? 0.5f * far : 1e9f;
             int tries = 0;
@@ -500,6 +518,7 @@ void tween_match(const BinJob &bin) {
             g.owner = p.owner;
             const TweenCorner d = tween_corner(b.words, b.part);
             known.went[0] = probe.at[0].x - d.x, known.went[1] = probe.at[0].y - d.y;
+            if (!cam) g.along[0] = known.went[0], g.along[1] = known.went[1];
             // Flat things (menus, gauges): one that was already on its way moves on; one that jumps from rest is only shown at its new place.
             if (!cam && far > 3.0f && (std::fabs(known.went[0] - b.went[0]) > 2.0f + 0.6f * std::fabs(known.went[0]) || std::fabs(known.went[1] - b.went[1]) > 2.0f + 0.6f * std::fabs(known.went[1]))) moves_on = false;
             // (what stands goes by the camera alone: neighbours that share an edge share its way, too)
@@ -596,7 +615,8 @@ void tween_match(const BinJob &bin) {
             g.place.clear();
         }
     }
-    g.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    g.ms += took, g.spent += took;
 }
 
 // The tiles a primitive can touch on its way: those its two places and all between them lie in. False: it stands (add_spans).
@@ -671,6 +691,8 @@ void tween_take(Job &job) {
     g.now.clear();
     g.expected = 0;
     ++g.pictures;
+    g.slow = std::exchange(g.spent, 0.0) > kTweenMost ? g.slow + 1 : 0;
+    if (g.slow >= 14) g.slow = 0, g_tween_rest.store(60, std::memory_order_relaxed);
     if (tween_options().log && g.pictures % 120 == 0) {
         const double by = 1.0 / 120;
         std::fprintf(stderr, "[tween] a picture: %.0f people and %.0f parts found again (%.0f in order), %.0f taken as standing, %.0f not found, %.0f still; %.0f corners, %.2f ms\n", g.people * by, g.again * by, g.in_order * by,

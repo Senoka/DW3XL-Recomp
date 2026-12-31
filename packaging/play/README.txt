@@ -100,6 +100,7 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
   turn_lock      0: the left stick turns you during attacks (1 = original)
   horse_call     1: L3 brings your horse, 2: up on the D-pad does (0 = original). Hold to get on
   stick_camera   the right stick: 0 off, 1 on, 2 with up and down the other way round
+  horse_pickup   1: riding over an item picks it up
   attack_camera  1: guarding brings the camera behind you in the middle of an attack
   names_and_life, ally_bars, bar_style
                  names and life bars always shown; bars for your own soldiers; 1 one bar

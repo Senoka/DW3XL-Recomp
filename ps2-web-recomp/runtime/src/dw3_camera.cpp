@@ -46,6 +46,8 @@ struct View {
     int clear = 0, quiet = 0;      // frames without an obstacle; frames the game does not turn the camera itself
     float turn = 0, tip = 0;       // the stick, eased
     std::uint32_t setting = 0;
+    bool guarded = false;          // guard was down the frame before
+    int behind = 0;                // frames left of going behind the player in an attack
     float at[2] = {};
 };
 View g_views[2];
@@ -96,13 +98,19 @@ void before(std::uint32_t cam, View &s, int pad) {
     s.stick = std::clamp(s.stick + s.tip * speed * 0.6f, -base, kMost - base);
     if (s.turn != 0 || s.tip != 0) s.quiet = 90;
     if (ld32(cam + kFlags) & 1u) s.quiet = 0;
-    // Guarding in the middle of an attack brings it behind the player, as it does in the original at any other time.
+    // Guarding in the middle of an attack brings it behind the player, as it does in the original at any other time: one
+    // press is enough for all the way, at the pace the game itself has when the player stands (180 degrees to 55 in 6 frames).
     float behind = 0;
-    if (const std::uint32_t me = ld32(0x004B03A0u + 0x70u * static_cast<std::uint32_t>(pad) + 0x24u); s.turn == 0 && me >= 0x00100000u && me < 0x08000000u && (ld32(me + 0x194u) & 0x4000u)) {
-        const std::uint32_t move = ld16(me + 0x3Cu);
-        if (move >= 0x96u && v.options[settings::kOptAttackCamera])
-            behind = std::clamp(std::remainder(ldf(me + 0x44u) - ldf(cam + kYaw), 6.2831853f) * 0.14f, -0.09f, 0.09f);
-        if (std::fabs(behind) < 0.0005f) behind = 0;
+    if (const std::uint32_t me = ld32(0x004B03A0u + 0x70u * static_cast<std::uint32_t>(pad) + 0x24u); me >= 0x00100000u && me < 0x08000000u) {
+        const bool guards = (ld32(me + 0x194u) & 0x4000u) != 0;
+        if (guards && ld16(me + 0x3Cu) >= 0x96u && v.options[settings::kOptAttackCamera]) s.behind = s.guarded ? std::max(s.behind, 2) : 40;
+        s.guarded = guards;
+        if (s.turn != 0) s.behind = 0;
+        if (s.behind > 0) {
+            --s.behind;
+            behind = std::remainder(ldf(me + 0x44u) - ldf(cam + kYaw), 6.2831853f) * 0.18f;
+            if (std::fabs(behind) < 0.0005f) behind = 0;
+        }
     }
     if (s.turn != 0 || behind != 0) {
         const float a = s.turn * speed + behind, sine = std::sin(a), cosine = std::cos(a);
