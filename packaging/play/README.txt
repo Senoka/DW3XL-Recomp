@@ -109,6 +109,7 @@ and Everything. The main ones are also in the game: OPTIONS, then GRAPHICS at th
   sounds_at_once, sound_distance
                  more sounds together, and from farther away
   ground_detail  1 to 4: clearer ground in the distance
+  frame_rate     1 to 4: 120, 144, 240 or as many pictures a second as can be had
   full_screen    0 window, 1 full screen, 2 exclusive. vsync, renderer, frame_skip:
                  explained in settings.ini
   widescreen, fov, fsr, soldier_models, cpu_threads: explained in settings.ini

@@ -500,8 +500,17 @@ bool fx_shadows_on() {
     return !off && g_hw_on && ps2::settings::get().effects[ps2::settings::kFxShadows] != 0;
 }
 
-// `words`: the marker's (dw3_effects.cpp). False: the picture stays as it is.
-bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &set) {
+// What the effects keep of the picture before, for each view.
+struct FxMemory {
+    double before[4][16] = {};
+    FxVec eye[4] = {}, forward[4] = {};
+    std::uint32_t frame[4] = {};
+    double falls[4][2] = {};
+};
+FxMemory g_fx_memory;
+
+// `words`: the marker's (dw3_effects.cpp). `t`: how far it is on its way there from the picture before (tween.inl). False: the picture stays as it is.
+bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &set, FxMemory &memory, float t = 1.0f) {
     namespace S = ps2::settings;
     const S::Effects &on = f.on = set.effects;
     const auto real = [&](int i) { float x; std::memcpy(&x, words + i, 4); return static_cast<double>(x); };
@@ -521,9 +530,9 @@ bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &
     const FxVec eye{inverse[8] * B, inverse[9] * B, inverse[10] * B};
     for (int i = 0; i < 4; ++i) put(i, inverse[i * 4], inverse[i * 4 + 1], inverse[i * 4 + 2], inverse[i * 4 + 3]);
 
-    static double before[4][16];
-    static FxVec eye_before[4], forward_before[4];
-    static std::uint32_t frame_before[4] = {};
+    auto &before = memory.before;
+    auto &eye_before = memory.eye, &forward_before = memory.forward;
+    auto &frame_before = memory.frame;
     const std::uint32_t view_index = words[19] & 3u, frame = words[24];
     const FxVec step{eye.x - eye_before[view_index].x, eye.y - eye_before[view_index].y, eye.z - eye_before[view_index].z};
     // (a cut to another place is no movement)
@@ -577,12 +586,11 @@ bool fx_fill(FxJob &f, const std::uint32_t *words, const ps2::settings::Values &
     // WEATHER (dw3_effects.cpp has packed it): showers of rain up to 10, of snow up to 25. More and less come in steps
     // of a shower: here they pass slowly into each other.
     const int rain = words[19] >> 2 & 31, snow = words[19] >> 7 & 31, kind = words[19] >> 12 & 31, also = words[19] >> 17 & 0xFFF, better = on[S::kFxWeather];
-    static double now[4][2] = {};
-    double *falls = now[view_index];
+    double *falls = memory.falls[view_index];
     const double want[2] = {std::min(rain / 10.0, 1.0), std::min(snow / 20.0, 1.0)};
     for (int i = 0; i < 2; ++i) falls[i] = moved_on ? falls[i] + std::clamp(want[i] - falls[i], -0.004, 0.004) : want[i];
     const bool fire = (kind >= 10 && kind <= 13) || (kind >= 19 && kind <= 23), night = (also & 0x20) != 0, fog = kind == 14 || kind == 15, wet = rain || snow || falls[0] > 0 || falls[1] > 0;
-    const double seconds = (frame % 216000) / 60.0, gust = 1 + 0.5 * std::sin(seconds * 0.31) + 0.3 * std::sin(seconds * 0.83 + 1);
+    const double seconds = ((frame % 216000) + t - 1.0f) / 60.0, gust = 1 + 0.5 * std::sin(seconds * 0.31) + 0.3 * std::sin(seconds * 0.83 + 1);
     put(38, better ? falls[0] : 0, better ? falls[1] : 0, seconds, better);
     put(39, fire ? 1 : 0, fog ? 1 : 0, fire || night || fog || wet ? 0 : 1, on[S::kFxWeatherKind] == 7 || on[S::kFxWeatherKind] == 8 ? 2 : night);
     put(41, kMuch[std::min<int>(on[S::kFxMetal], 2)], 0.8 * gust, 0.35 * gust, std::clamp(top / 128.0, 0.15, 1.0));

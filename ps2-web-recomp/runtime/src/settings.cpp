@@ -644,6 +644,8 @@ bool widescreen() {
 // frame (0x70080000, patch_elf.py TERRAIN_LISTS): a mark written there each vblank is gone again
 // when a frame was built. Half a second of memory covers frames that take several vblanks.
 std::atomic<int> g_ground_seen{0};
+std::atomic<bool> g_paused{false};
+bool battle_paused() { return g_paused.load(std::memory_order_relaxed); }
 bool wide_scene_now() { return g_ground_seen.load(std::memory_order_relaxed) > 0; }
 void watch_ground() {
     constexpr std::uint32_t kList = 0x70080000u, kMark = 0x5EEDF00Du;
@@ -655,6 +657,9 @@ void watch_ground() {
     static const bool always = std::getenv("PS2_DW3_WIDE_ALWAYS") != nullptr;  // (test aid)
     if (always || ld32(kList) != kMark) g_ground_seen.store(30, std::memory_order_relaxed);
     else if (g_ground_seen.load(std::memory_order_relaxed) > 0 && !(ld32(kPaused) == 1u && ld32(kScene))) g_ground_seen.fetch_sub(1, std::memory_order_relaxed);
+    static int paused = 0;   // (the last pictures of the pause menu are still on their way when the battle goes on)
+    paused = ld32(kPaused) == 1u ? 10 : std::max(paused - 1, 0);
+    g_paused.store(paused > 0, std::memory_order_relaxed);
     st32(kList, kMark);
     static bool was = false;
     static std::uint64_t vblanks = 0;
@@ -1480,6 +1485,17 @@ std::uint32_t upscaler() {
 bool dlss() {
     static const char *const forced = std::getenv("PS2_DLSS");
     return forced ? std::atoi(forced) != 0 : g_values.effects[kFxDlss] != 0;
+}
+
+double frame_rate() {
+    static constexpr double kRates[5] = {60, 120, 144, 240, 1e6};
+    return kRates[std::min<int>(g_values.options[kOptRate], 4)];
+}
+
+bool no_effects() {
+    for (int i = 0; i < kEffects; ++i)
+        if (g_values.effects[static_cast<std::size_t>(i)] && i != kFxWeatherKind) return false;
+    return true;
 }
 
 std::uint32_t button_icons() {

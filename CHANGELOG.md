@@ -2,6 +2,12 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.14 (2026-12-30)
+
+- **FRAME RATE**: 60, 120, 144, 240 or Unlimited pictures a second, on the first GRAPHICS page. The game's own speed stays the same: the pictures in between show the movement in between. It starts at 60. With VSYNC on, your screen's refresh rate is the limit. Movies stay as they are.
+- **The main menu fills a 16:9 screen**, with nothing stretched. The title, movies and the other menu pages are still 4:3.
+- **Fixed:** in 16:9 the results page was stretched for a moment after a battle.
+
 ## 1.13.3 (2026-12-30)
 
 - **Fixed:** the screen could stay white at He Fei after Sun Quan's jump over the bridge, if you were guarding when the scene ended.

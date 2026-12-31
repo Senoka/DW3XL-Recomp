@@ -12,6 +12,7 @@ enum class Mode { off, mirror, primary };
 struct DisplaySource {
     std::uint32_t fbp, fbw, psm, dbx, dby, width, height;
     bool halved;
+    std::uint64_t started = 0;  // when the frame that shows it began (ps2/tween.hpp)
 };
 
 struct SurfaceTarget {
@@ -90,6 +91,8 @@ void set_wait_for_refresh(bool wait);
 void leave_out();
 void draws_on(std::uint32_t block);
 bool left_out(std::uint32_t block);
+bool tweens();  // FRAME RATE: the picture under way is kept for several moments (tween.inl)
+bool bake_here(const State &s, const std::uint8_t *vertices, std::uint32_t count, BakedRun &run);
 bool has_surface();
 // Waits (at most two seconds) until the GPU thread has nothing in flight, so no present is running.
 void park();

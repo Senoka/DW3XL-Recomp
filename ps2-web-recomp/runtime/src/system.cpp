@@ -140,6 +140,24 @@ void dump_frame() {
 }
 
 void apply_presses() {
+    // PS2_PRESS2="<frame>:<button>[:<frames>] ..." (test aid): the same for a second controller, which is there from the start.
+    static const std::vector<Press> second = [] {
+        std::vector<Press> all;
+        const char *e = std::getenv("PS2_PRESS2");
+        for (std::string rest = e ? e : ""; !rest.empty();) {
+            const auto end = rest.find(' ');
+            if (Press p; parse_press(rest.substr(0, end), p)) all.push_back(p);
+            rest = end == std::string::npos ? "" : rest.substr(end + 1);
+        }
+        return all;
+    }();
+    if (!second.empty()) {
+        std::uint16_t mask = 0;
+        for (const Press &p : second)
+            if (g_frames >= p.frame && g_frames < p.frame + p.frames) mask |= p.buttons;
+        iop::sio2::set_connected(1, true);
+        iop::sio2::set_buttons(1, mask);
+    }
     // Once the last press is over the pad is left alone, so the web page's live input works after a scripted start.
     std::uint64_t last = 0;
     for (const Press &p : g_options.presses) last = std::max<std::uint64_t>(last, p.frame + p.frames);

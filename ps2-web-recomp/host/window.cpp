@@ -4,6 +4,7 @@
 #include "ps2/buttons.hpp"
 #include "ps2/settings.hpp"
 #include "ps2/system.hpp"
+#include "ps2/tween.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN  // before SDL_syswm.h pulls in windows.h
@@ -170,6 +171,28 @@ void update_display_clock() {
         std::fprintf(stderr, "[display] the screen refreshes at %.3f Hz: the game keeps its own %.0f frames a second\n", hz, game_rate());
     else
         std::fprintf(stderr, "[display] the screen's refresh rate is unknown: the game keeps its own %.0f frames a second\n", game_rate());
+}
+
+std::uint64_t steady_ns(std::uint64_t t) {  // a moment of the performance counter, as the steady clock has it
+    const std::uint64_t f = SDL_GetPerformanceFrequency();
+    return t / f * 1000000000ull + t % f * 1000000000ull / f;
+}
+bool wait_for_refresh();
+// FRAME RATE (ps2/tween.hpp) goes by the screen, too. PS2_TWEEN_HZ=<n> (test aid): as on a screen of that rate, without waiting for it.
+void tell_screen() {
+    static const double pretended = [] { const char *e = std::getenv("PS2_TWEEN_HZ"); return e ? std::atof(e) : 0.0; }();
+    ps2::tween::Screen s;
+    s.hz = pretended > 0 ? pretended : g_screen_hz;
+    s.waits = pretended > 0 ? false : wait_for_refresh();
+    s.follows = pretended > 0 ? 0 : steady_ns(g_frame_period.load(std::memory_order_relaxed));
+#ifdef _WIN32
+    s.timing = [](std::uint64_t &refresh, std::uint64_t &period) {
+        if (!compositor_timing(refresh, period)) return false;
+        refresh = steady_ns(refresh), period = steady_ns(period);
+        return true;
+    };
+#endif
+    ps2::tween::screen(s);
 }
 
 // PS2_FRAME_TIMES: the screen's latest refresh, once a frame (emulation thread), to see where the
@@ -410,6 +433,7 @@ void follow_settings() {
         vsync = on;
         update_display_clock();
         ps2::set_wait_for_refresh(wait_for_refresh());
+        tell_screen();
     }
 }
 
@@ -419,6 +443,7 @@ void poll() {
     if (SDL_GetPerformanceCounter() - display_checked > SDL_GetPerformanceFrequency()) {
         display_checked = SDL_GetPerformanceCounter();
         update_display_clock();
+        tell_screen();
     }
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -576,6 +601,7 @@ void pace() {
         // After a long stall the schedule starts again on the screen's beat.
         if (follow && refresh_phase(now, now, error, refresh)) g_last += static_cast<std::uint64_t>(error <= 0 ? -error : refresh - error);
     }
+    ps2::tween::frame_started(steady_ns(g_last));
 }
 
 double process_cpu_seconds() {
@@ -647,6 +673,14 @@ void show_speed() {
                   static_cast<double>(frames) / seconds, game_rate, (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0),
                   (emu - emu_start) / (seconds * 10.0), (vu - vu_start) / (seconds * 10.0), (gs - gs_start) / (seconds * 10.0), resident_mb(), queued,
                   g_audio_speed.load(std::memory_order_relaxed));
+    static double shown_start = 0;
+    const double shown = ps2::tween::shown();
+    if (shown > shown_start) {
+        const std::size_t used = std::strlen(title);
+        std::snprintf(title + used, sizeof title - used, "  shown %.1f", (shown - shown_start) / seconds);
+    }
+    const double pictures = (shown - shown_start) / seconds;
+    shown_start = shown;
     if (interpreted > interpreted_start) {
         const std::size_t used = std::strlen(title);
         std::snprintf(title + used, sizeof title - used, "  vu1 interpreted %.0f/s", static_cast<double>(interpreted - interpreted_start) / seconds);
@@ -662,8 +696,8 @@ void show_speed() {
     // PS2_WINDOW_TITLE=<name> (the ready-to-play package): the game's name and its speed; the numbers stay in the log.
     if (const char *name = std::getenv("PS2_WINDOW_TITLE")) {
         char plain[256];
-        const double shown = game != game_start ? static_cast<double>(game - game_start) / seconds : static_cast<double>(frames) / seconds;
-        std::snprintf(plain, sizeof plain, "%s   %.0f fps", name, std::min(shown, static_cast<double>(frames) / seconds));
+        const double made = game != game_start ? static_cast<double>(game - game_start) / seconds : static_cast<double>(frames) / seconds;
+        std::snprintf(plain, sizeof plain, "%s   %.0f fps", name, pictures > 61 ? pictures : std::min(made, static_cast<double>(frames) / seconds));
         SDL_SetWindowTitle(g_window, plain);
     } else {
         SDL_SetWindowTitle(g_window, title);
@@ -855,6 +889,7 @@ int run_window(const std::function<int()> &emulate) {
     };
     ps2::init_graphics();
     update_display_clock();
+    tell_screen();
     g_gpu_present = attach_gpu();
     std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
     if (!g_gpu_present && !create_renderer()) return 1;

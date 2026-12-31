@@ -50,6 +50,7 @@ std::uint32_t soldier_drawing();
 // True while the game is drawing a 3D scene with ground (the only pictures it draws wide); menus
 // and movies stay 4:3 inside a 16:9 window.
 bool wide_scene();
+bool battle_paused();   // its pause menu is open, or was a moment ago
 // FSR 1 for the final picture (the fsr setting; PS2_FSR=0/1 overrides it), and how much softer
 // than its sharpest it sharpens, in tenths of a stop (PS2_FSR_SOFT, default 2).
 bool fsr();
@@ -62,6 +63,9 @@ std::uint32_t button_icons();
 std::uint32_t upscaler();
 // DLSS instead of FSR 2 for it, where there is one (gs/gpu/dlss.inl; PS2_DLSS=0/1 overrides). It needs Direct3D 12 from the start.
 bool dlss();
+// How many pictures a second are wanted: 60 the game's own, 120, 144, 240, or 1e6 for as many as can be had (gs/gpu/tween.inl).
+double frame_rate();
+bool no_effects();   // on the battle's picture
 std::uint32_t fsr_softness();
 
 inline constexpr std::uint32_t kMostSquad = 3;   // squad_size: normal, large, huge

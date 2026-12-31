@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include "ps2/settings.hpp"
+#include "ps2/tween.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -1021,6 +1022,9 @@ bool write_vertices_st_rgbaq_xyzf2(const std::uint8_t *data, std::uint32_t count
         if (gpu::bake_params(s, now)) {
             gpu::publish_bake_params(now);
             const BakedRun *b = g_baked;
+            BakedRun here;
+            if (gpu::tweens() && s.count == 0 && !(b && b->vertices == data && b->count == count && b->xyoffset == now.xyoffset && b->scissor == now.scissor && b->scale == now.scale && b->prim == now.prim) &&
+                gpu::bake_here(s, data, count, here)) b = &here;
             if (b && b->vertices == data && b->count == count && s.count == 0 && b->xyoffset == now.xyoffset && b->scissor == now.scissor && b->scale == now.scale && b->prim == now.prim) {
                 // The triangles are made already. First the state is left as the vertices would
                 // leave it (the last ST, Q and RGBAQ; the strip's last two vertices in the
@@ -1252,6 +1256,7 @@ void vblank_start_delivered() {
     g_field_swap_at = std::max(g_field_swap_at, now() + hblank_cycles() * 7u / 2u);
 }
 
+void dump_presents();
 void vblank(bool start) {
     if (start) {
         capture::vblank();
@@ -1263,6 +1268,7 @@ void vblank(bool start) {
         if (queue::active()) queue::post(queue::kVblank, 0, 0, nullptr, 0);
 #ifdef PS2_GPU
         else if (gpu_on()) gpu::flush();
+        if (!queue::active()) dump_presents();
 #endif
     }
 }
@@ -1334,7 +1340,7 @@ bool present(const DisplayRegs &r) {
     const std::uint32_t width = ((static_cast<std::uint32_t>(disp >> 32) & 0xFFFu) + 1) / magh, height = shown_lines((static_cast<std::uint32_t>(disp >> 44) & 0x7FFu) + 1, static_cast<std::uint32_t>(disp >> 12) & 0x7FFu, r.smode2) / magv;
     if (!width || !height || width > 2048 || height > 2048) return true;
     const gpu::DisplaySource src{(static_cast<std::uint32_t>(fb) & 0x1FFu) * 32, static_cast<std::uint32_t>(fb >> 9) & 0x3Fu, static_cast<std::uint32_t>(fb >> 15) & 0x1Fu,
-                                 static_cast<std::uint32_t>(fb >> 32) & 0x7FFu, static_cast<std::uint32_t>(fb >> 43) & 0x7FFu, width, height, (r.smode2 & 3u) == 3u};
+                                 static_cast<std::uint32_t>(fb >> 32) & 0x7FFu, static_cast<std::uint32_t>(fb >> 43) & 0x7FFu, width, height, (r.smode2 & 3u) == 3u, r.started};
     return gpu::present(src);
 #else
     return false;
@@ -1443,7 +1449,8 @@ void flush_and_wait() {
 void start_thread() { queue::render().start(256u << 20); }  // a 120-person frame is ~20 MB of GIF data
 
 void post_present() {
-    const DisplayRegs regs = display_regs();
+    DisplayRegs regs = display_regs();
+    regs.started = ps2::tween::frame_started();
     queue::post(queue::kPresent, 0, 0, &regs, sizeof regs);
     ++g_posted_presents;
     // PS2_FRAMES_AHEAD=n: presents the emulation may run ahead of the drawing thread (default 2).
@@ -1499,7 +1506,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kSoftReset: soft_reset(); break;
         case queue::kVblank:
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::flush();
+            if (gpu_on() && !gpu::tweens()) gpu::flush();
 #endif
             break;
         case queue::kPresent: {

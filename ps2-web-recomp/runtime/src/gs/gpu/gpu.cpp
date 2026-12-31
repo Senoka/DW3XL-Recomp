@@ -11,6 +11,7 @@
 #undef far
 #endif
 #include "ps2/settings.hpp"
+#include "ps2/tween.hpp"
 #include "gpu.hpp"
 #include "../../soldier_mesh.hpp"
 #include "../queue.hpp"
@@ -66,8 +67,8 @@ namespace ps2::gs::gpu {
 
 namespace {
 
-enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kPipelines, kHwBatch, kHwSkin, kFx, kCommands };  // kHwBatch: no compute pipeline (x: which of the job's hw)
-const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode"};
+enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kMend, kPipelines, kHwBatch, kHwSkin, kFx, kCommands };  // kHwBatch: no compute pipeline (x: which of the job's hw)
+const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode", "mend"};
 
 constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 8192;  // 16 MB: a DW3 battle needs 200 to 400 a frame, each palette once (load_clut); a full ring forces a submit
@@ -247,6 +248,10 @@ PrimChunk *take_chunk() {
 // GS thread: whoever bins the batch copies them in as it bins them (bin_batch), or the GS thread
 // itself in the rare cases where it reads a batch's records (materialize). `release` then lets go
 // of the hold on the memory the records come from (let_go).
+struct BinJob;
+class SpanList;
+void tween_match(const BinJob &bin);
+bool tween_spans(const BinJob &bin, const std::uint32_t *rec, SpanList &out);
 struct LazyRecords {
     std::uint32_t at, count, setup_index;  // records [at, at + count) of the batch; their setup row
     const std::uint32_t *src;
@@ -285,7 +290,51 @@ struct SeenLook {
 std::vector<SeenLook> g_seen;
 std::uint32_t g_view_ways = 8;  // how many different ways aside
 
+// ---- FRAME RATE (tween.inl): what a batch tells the thread that finds its parts again in the picture before
+struct TweenPart {
+    std::uint64_t key = 0;               // the same for the same thing in two pictures: its texture and kind (a person: mesh and look)
+    std::uint32_t vat = 0, vcount = 0;   // its vertices in the batch; a pose: its words
+    std::uint32_t offset = 0;            // XYOFFSET, x | y << 16
+    const void *owner = nullptr;         // of people: the unit it came in (vu_units.cpp)
+    std::int16_t camera = -1;            // which of the picture's cameras saw it, -1: none (texts, gauges)
+    bool people = false, pose = false, textured = false, depth = false;  // depth: Q is one over the distance
+};
+struct TweenCamera {
+    float m[16] = {};
+    std::uint32_t view = 0;
+};
+struct TweenNotes {
+    std::vector<TweenPart> parts;
+    std::vector<TweenCamera> cameras;    // that come before them
+    int box[4] = {};                     // what is drawn to
+};
+struct TweenMove {
+    std::uint32_t chunk, at, from, head;  // the vertex chunk and the word in it; where it came from; how many, what kind
+};
+struct TweenMend {
+    std::uint32_t command, param;        // of its job
+    std::uint32_t view = 0;
+    float m[16] = {};                    // the camera
+    float samples = 1, x = 0, y = 0, w = 0, h = 0;  // a dot's; the view, with XYOFFSET, in dots
+    float offset[2] = {};
+};
+std::vector<TweenMend> g_tween_mends;     // of the submit being built
+struct TweenRecords {
+    std::uint32_t chunk, at, vchunk, vat, setup, count;
+};
+bool g_tween = false;                    // the thread that builds batches: this picture is for several moments
+int g_tween_cameras = 0;                 // cameras of this picture so far
+bool g_tween_whole = false, g_tween_open = false;  // it was followed from its first command on; there is one under way
+std::uint64_t g_tween_picture = 0;       // its number
+std::uint32_t g_tween_offset = 0;        // XYOFFSET of what is being drawn
+constexpr int kTweenMargin = 64;
+float g_tween_shown = 1;                 // which moment is on its way to the screen
+bool g_tween_view = false;               // between the marks of a battle's view
+std::atomic<int> g_tween_margin{0};      // pixels round the picture in which triangles are kept, for the moments they are in it
+
 struct BinJob {
+    TweenNotes *tween = nullptr;                            // (owned)
+    std::uint32_t setup = 0;                                // where the batch's setups are in the job's arena
     float samples = 0;                                      // ViewMap's, if one was on
     bool hw = false;                                        // a hardware batch's strips, or some of them: only to copy (copy_hw)
     const std::uint32_t *recs = nullptr;                    // prims x kPrimWords words in a PrimChunk
@@ -400,6 +449,24 @@ struct Range {
     }
 };
 
+// Memory that is written after it was read in the same picture is not what it was when the picture is drawn once more. The
+// blocks of 256 bytes read so far, and written.
+std::uint64_t g_tween_read[256] = {}, g_tween_written[256] = {};
+std::vector<Range> g_tween_spoilt;
+std::uint64_t g_tween_spoils = 0;
+template <class Each> void tween_blocks(const Range &r, Each &&each) {
+    if (r.lo >= r.hi) return;
+    for (std::uint64_t i = r.lo >> 8, end = std::min<std::uint64_t>((r.hi + 255) >> 8, 16384); i < end; ++i) each(i >> 6, 1ull << (i & 63));
+}
+void tween_reads(const Range &r) {
+    tween_blocks(r, [](std::uint64_t at, std::uint64_t bit) { if (!(g_tween_written[at] & bit)) g_tween_read[at] |= bit; });
+}
+void tween_writes(const Range &r) {
+    bool spoils = false;
+    tween_blocks(r, [&](std::uint64_t at, std::uint64_t bit) { spoils = spoils || (g_tween_read[at] & bit); g_tween_written[at] |= bit; });
+    if (spoils) g_tween_spoilt.push_back(r), ++g_tween_spoils;
+}
+
 // ---- Finer depth
 // The battle's z buffer has 65,536 steps, and far off one is several units wide. The scenery's builders put
 // layers closer together than that: a roof's dark inner side behind its thatch, shutters in front of a wall.
@@ -452,6 +519,7 @@ struct Batch {
     std::vector<std::uint32_t> items;  // meshes, four words each (skin.wgsl)
     std::uint32_t offset[2] = {};      // XYOFFSET for them
     std::uint64_t serial = 0;
+    TweenNotes *tween = nullptr;
 } g_batch;
 
 constexpr std::uint32_t kBatchOwners = 96;   // well below what the recorder waits for (200)
@@ -494,6 +562,7 @@ struct SetupCache {
     std::uint64_t key = 0;
     Range tex;
     std::uint64_t serial = 0;  // bumped whenever setup[] is rebuilt
+    std::uint64_t look = 0;    // TweenPart::key
 } g_setup_cache;
 
 struct PreOp {
@@ -761,6 +830,7 @@ void add_spans(const std::uint32_t *rec, const std::uint32_t *verts, std::uint32
         const auto last = [&](std::uint32_t v) { return (static_cast<int>(static_cast<float>(v + 1) * samples) + 1) / 16; };
         tx0 = first(lo & 0xFFFFu), ty0 = first(lo >> 16), tx1 = last(hi & 0xFFFFu), ty1 = last(hi >> 16);
     }
+    if ((lo & 0xFFFFu) > (hi & 0xFFFFu)) return;  // (beside the picture: tween.inl)
     Span *to = out.room(static_cast<std::size_t>(ty1 - ty0 + 1));  // at most a span a row
     const auto done = [&] { out.commit(to); };
     const auto whole = [&] {
@@ -1325,6 +1395,7 @@ void copy_hw(const BinJob &bin) {
     if (lazy.size() >= 64) g_bin_pool.run(copy);
     else copy(0);
     let_go(lazy.data(), 0, lazy.size());
+    if (bin.tween) tween_match(bin), delete bin.tween;
     bin.lazy->clear();
     const std::lock_guard<std::mutex> lock(g_lazy_mutex);
     g_lazy_free.push_back(bin.lazy);
@@ -1342,6 +1413,21 @@ void bin_batch(const BinJob &bin) {
     // Baked strips are copied in first, and the holds on their memory let go of after the binning,
     // a run of strips at a time (let_go). (Copying each strip just before binning it, to read its
     // records while still in the cache, measured no faster: 2026-12, 110 ms per million either way.)
+    if (bin.tween) {  // (tween.inl reads the corners before the tiles are found)
+        if (bin.lazy) {
+            const std::vector<LazyRecords> &all = *bin.lazy;
+            std::atomic<std::size_t> next{0};
+            const auto copy = [&](int) {
+                for (std::size_t i; (i = next.fetch_add(8, std::memory_order_relaxed)) < all.size();)
+                    for (std::size_t k = i, end = std::min(i + 8, all.size()); k < end; ++k) put_lazy(to, vto, all[k]);
+            };
+            if (all.size() >= 64) g_bin_pool.run(copy);
+            else copy(0);
+            let_go(all.data(), 0, all.size());
+            bin.lazy->clear();
+        }
+        tween_match(bin);
+    }
     const LazyRecords *lazy = bin.lazy ? bin.lazy->data() : nullptr;
     const std::size_t lazy_count = bin.lazy ? bin.lazy->size() : 0;
     g_touched.reset(g_tile_count.size());
@@ -1384,7 +1470,7 @@ void bin_batch(const BinJob &bin) {
                 const std::size_t from = part.spans.size();
                 part.span_start[i - part.first] = static_cast<std::uint32_t>(from);
                 const std::uint32_t *rec = recs + static_cast<std::size_t>(i) * kPrimWords;
-                add_spans(rec, verts, rec[1], rec[2], part.spans, bin.samples);
+                if (!bin.tween || !tween_spans(bin, rec, part.spans)) add_spans(rec, verts, rec[1], rec[2], part.spans, bin.samples);
                 for (std::size_t k = from; k < part.spans.size(); ++k) {
                     const Span &sp = part.spans[k];
                     std::uint32_t t = static_cast<std::uint32_t>(sp.ty * per_row + sp.tx0);
@@ -1419,7 +1505,7 @@ void bin_batch(const BinJob &bin) {
             const std::size_t from = spans.size();
             start[i] = static_cast<std::uint32_t>(from);
             const std::uint32_t *rec = recs + static_cast<std::size_t>(i) * kPrimWords;
-            add_spans(rec, verts, rec[1], rec[2], spans, bin.samples);
+            if (!bin.tween || !tween_spans(bin, rec, spans)) add_spans(rec, verts, rec[1], rec[2], spans, bin.samples);
             const std::size_t until = spans.size();
             for (std::size_t k = from; k < until; ++k) {
                 const Span sp = spans[k];
@@ -1508,7 +1594,9 @@ void bin_batch(const BinJob &bin) {
         }
     }
     for (std::uint32_t i = 0; i < tiles; ++i) count[touched[i]] = 0;
+    delete bin.tween;
     g_bins.push_back({bin, tail_offset, tiles, total});
+    g_bins.back().bin.tween = nullptr;
 }
 
 void flush_hw();
@@ -1581,6 +1669,12 @@ void flush_batch_body() {
                                              b.fine && b.zte && (b.zpsm == 0x32u || b.zpsm == 0x3Au) && b.maxx < static_cast<int>(kFineW) && b.maxy < static_cast<int>(kFineH) ? fine_base() : 0u,
                                              view_word(0), view_word(1), view_word(2), ground_places()});
     bin.samples = g_view_map.samples;
+    bin.setup = setup_offset;
+    if (b.tween) {
+        const int box[4] = {b.minx, b.miny, b.maxx, b.maxy};
+        std::memcpy(b.tween->box, box, sizeof box);
+        bin.tween = std::exchange(b.tween, nullptr);
+    }
     b.fine = false;
     bin.param = param;
     bin.info = note_raster(prims, snapshot);
@@ -1636,6 +1730,12 @@ void post_hw_copy() {
     if (!bin.lazy) bin.lazy = new std::vector<LazyRecords>;
     bin.lazy->swap(b.lazy);
     b.owners = 0;
+    if (b.tween) {
+        bin.vchunk = static_cast<std::uint32_t>(g_vchunks.size() - 1);
+        bin.vchunk_offset = static_cast<std::uint32_t>(b.verts - g_vchunks.back()->words.get());
+        bin.vcount = b.vcount;
+        bin.tween = std::exchange(b.tween, nullptr);
+    }
     post_bin(bin);
 }
 
@@ -1792,11 +1892,12 @@ void queue_pre(const PreOp &op) {
         if (g_batch.hw) ++g_hw_ends[op.clut ? 1 : 0];
         emit_all();
     }
+    if (g_tween) op.clut ? tween_reads(op.range) : tween_writes(op.range);
     g_pre.push_back(op);
 }
 
 struct PresentInfo;
-void submit(const PresentInfo *present = nullptr);
+void submit(const PresentInfo *present = nullptr, bool ends = false);  // ends: a picture of FRAME RATE's
 
 std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uint32_t lead_bits) {
     Image &im = g_image;
@@ -1925,6 +2026,7 @@ WGPUBuffer make_buffer(std::uint64_t size, WGPUBufferUsage usage) {
     return wgpuDeviceCreateBuffer(g_device, &d);
 }
 
+std::uint64_t g_data_edition = 0;  // goes up when g_data is another one
 bool g_hw_group_old = true;  // the hardware batches' bind group holds buffers that are gone
 void rebuild_group() {
     if (g_group) wgpuBindGroupRelease(g_group);
@@ -1972,6 +2074,7 @@ void ensure_capacity(std::uint64_t data_words, std::uint64_t param_count) {
         g_params = make_buffer(g_params_size, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
         changed = true;
     }
+    if (changed) ++g_data_edition;
     if (changed || !g_group) rebuild_group(), g_hw_group_old = true;
     if (changed) hitch_note("primitive buffer on the graphics card grown, MB", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), static_cast<double>(g_data_size >> 20));
 }
@@ -1993,6 +2096,7 @@ struct FxJob {
     bool moved_on = false;               // the last picture was of the same place
     bool dlss = false;                   // DLSS instead of FSR 2
     float ngx[2] = {};
+    std::uint32_t words[32] = {};        // the marker's, to do it over for another moment (tween.inl)
     std::uint32_t moved_count = 0, skinned = 0;  // looks whose last places are known or not (moved_people); vertices the card made
     ps2::settings::Effects on{};
 };
@@ -2017,6 +2121,19 @@ struct Job {
     std::vector<CacheWrite> cache_writes;
     std::vector<std::uint32_t> cache_data;
     bool present = false, profile = false;
+    // FRAME RATE (tween.inl)
+    bool tween = false, ends = false, whole = false, laid = false;  // one of a picture's jobs; its last; the picture was followed from its start; its data are on the card
+    std::uint64_t picture = 0, started = 0, arrived = 0;  // which; of a present: when the game's frame began, and when all of it was here
+    int frame_buffer = -1;                     // which it is drawn to; of a present: which is shown
+    std::atomic<int> uses{0};
+    std::vector<float> from;
+    std::vector<TweenMove> moves;
+    std::vector<TweenRecords> remakes;
+    std::vector<TweenMend> mends;
+    std::vector<Range> spoilt;                 // of a picture's last: memory it reads and then writes
+    struct TweenStore *store = nullptr;
+    std::uint64_t words = 0;                   // of g_data
+    std::uint32_t from_at = 0, moves_at = 0, move_count = 0, remakes_at = 0, remake_count = 0;
     PresentInfo shown{};
     std::uint64_t frame = 0;
     // The tile tables and lists binned for this job (moved here from g_bins / g_tail when the job's
@@ -2115,7 +2232,12 @@ void return_stage(Stage *st) {
     wgpuBufferMapAsync(st->buffer, WGPUMapMode_Write, 0, st->size, cb);
 }
 
+void tween_take(Job &job);
 void take_bins(Job &job) {
+    if (job.tween) {
+        if (job.present) return;  // (what is binned by now is a picture's)
+        tween_take(job);
+    }
     std::swap(job.bins, g_bins);
     std::swap(job.tail, g_tail);
 }
@@ -2125,7 +2247,14 @@ void take_bins(Job &job) {
 // vertices and tiles here, now that the layout is known. Cache writes go first: they were made for
 // this job's commands, after every earlier job was built, so they must land after the earlier jobs
 // are queued and before this one.
+void tween_store(Job &job, const std::vector<std::uint32_t> &chunks, const std::vector<std::uint32_t> &vchunks);
 void upload_job(Job &job) {
+    if (job.laid) {  // (tween.inl: its data are on the card)
+        ensure_skinned(job.skinned, !job.fx.empty());
+        ensure_capacity(job.words, job.params.size());
+        if (job.params.size()) wgpuQueueWriteBuffer(g_queue, g_params, 0, job.params.data(), job.params.size() * kParamStride);
+        return;
+    }
     for (const CacheWrite &w : job.cache_writes)
         wgpuQueueWriteBuffer(g_queue, g_cache, static_cast<std::uint64_t>(w.offset) * 4, job.cache_data.data() + w.at, static_cast<std::uint64_t>(w.words) * 4);
     static std::vector<std::uint32_t> chunk_base, vchunk_base;
@@ -2166,6 +2295,13 @@ void upload_job(Job &job) {
     for (const MeshWrite &w : job.mesh_writes) wgpuQueueWriteBuffer(g_queue, g_mesh, static_cast<std::uint64_t>(w.at) * 4, job.mesh_data.data() + w.from, static_cast<std::uint64_t>(w.words) * 4);
     ensure_skinned(job.skinned, !job.fx.empty());
     ensure_capacity(words, job.params.size());
+    if (job.tween && !job.present) {
+        job.words = words;
+        tween_store(job, chunk_base, vchunk_base);
+        if (job.params.size()) wgpuQueueWriteBuffer(g_queue, g_params, 0, job.params.data(), job.params.size() * kParamStride);
+        job.bins.clear();
+        return;
+    }
     std::uint64_t at = 0;
     static double up_ms[4] = {};
     static std::uint64_t up_jobs = 0;
@@ -2616,6 +2752,11 @@ WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const HwJob &h, int sta
 
 #include "fx.inl"
 
+void execute(Job &job);
+void recycle(Job *job);
+void tween_effects(Job &job);
+void tween_place(WGPUCommandEncoder enc, Job &job);
+
 void profile_job(Job &job) {
     constexpr std::uint32_t kMax = 2048;
     if (!g_profile_queries) {
@@ -2629,6 +2770,7 @@ void profile_job(Job &job) {
     upload_job(job);
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
     if (job.stage) wgpuCommandEncoderCopyBufferToBuffer(enc, job.stage->buffer, 0, g_data, 0, job.stage_bytes);
+    if (job.tween && !job.present) tween_place(enc, job);
     const std::uint32_t n = static_cast<std::uint32_t>(std::min<std::size_t>(job.commands.size(), kMax));
     for (std::uint32_t i = 0; i < job.commands.size(); ++i) {
         const Command &c = job.commands[i];
@@ -2787,12 +2929,13 @@ void dump_picture(const Job &job) {
     static int taken = 0;
     static const int count = [] { const char *e = std::getenv("PS2_BLIT_DUMP_MORE"); return e ? std::max(std::atoi(e), 1) : 1; }();
     static const int apart = [] { const char *e = std::getenv("PS2_BLIT_DUMP_MORE"); const char *c = e ? std::strchr(e, ',') : nullptr; return c ? std::max(std::atoi(c + 1), 1) : 1; }();
+    static const bool each = std::getenv("PS2_BLIT_DUMP_EACH") != nullptr;  // (one after the other: every picture shown, those in between too)
     const bool done = taken >= count;
     static const char *spec = std::getenv("PS2_BLIT_DUMP");
     unsigned long long frame = 0;
     unsigned w = 0, h = 0;
     char path[528] = {};
-    if (done || !spec || std::sscanf(spec, "%llu,%u,%u,%511s", &frame, &w, &h, path) != 4 || job.frame < frame + static_cast<unsigned long long>(taken / burst * apart + taken % burst) || !w || !h || !g_blit) return;
+    if (done || !spec || std::sscanf(spec, "%llu,%u,%u,%511s", &frame, &w, &h, path) != 4 || job.frame < frame + (each ? 0ull : static_cast<unsigned long long>(taken / burst * apart + taken % burst)) || !w || !h || !g_blit) return;
     if (taken) std::snprintf(path + std::strlen(path), 12, ".%d", taken);
     ++taken;
     std::uint32_t blit[8];
@@ -2867,8 +3010,8 @@ void dump_picture(const Job &job) {
             std::fwrite(line.data(), 1, line.size(), out);
         }
         std::fclose(out);
-        std::fprintf(stderr, "[gpu] frame %llu as a %ux%u window shows it (%ux%u picture, FSR %s) written to %s\n", static_cast<unsigned long long>(job.frame), w, h, blit[0], blit[1],
-                     (blit[7] & 2u) && blit[0] <= blit[5] && blit[1] <= blit[6] ? "on" : "off", path);
+        std::fprintf(stderr, "[gpu] frame %llu as a %ux%u window shows it (%ux%u picture, FSR %s) written to %s, moment %.3f\n", static_cast<unsigned long long>(job.frame), w, h, blit[0], blit[1],
+                     (blit[7] & 2u) && blit[0] <= blit[5] && blit[1] <= blit[6] ? "on" : "off", path, g_tween_shown);
     }
     if (pixels) wgpuBufferUnmap(buffer);
     wgpuBufferRelease(buffer);
@@ -2893,6 +3036,7 @@ void execute(Job &job) {
         phase_ms[which] += std::chrono::duration<double, std::milli>(now - phase_at).count();
         phase_at = now;
     };
+    if (job.tween && !job.present) tween_effects(job);
     upload_job(job);
     phase(0);
     if (g_query_ready) {
@@ -2917,6 +3061,7 @@ void execute(Job &job) {
     const bool measure = g_timestamps && !g_query_pending;
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
     if (job.stage) wgpuCommandEncoderCopyBufferToBuffer(enc, job.stage->buffer, 0, g_data, 0, job.stage_bytes);
+    if (job.tween && !job.present) tween_place(enc, job);
     WGPUPassTimestampWrites writes = WGPU_PASS_TIMESTAMP_WRITES_INIT;
     writes.querySet = g_queries;
     writes.beginningOfPassWriteIndex = 0;
@@ -2936,6 +3081,7 @@ void execute(Job &job) {
         ++g_dispatches[c.pipeline];
         if (c.pipeline == kRaster && (skip_raster || c.leave)) continue;
         if (c.pipeline == kLoadClut && skip_clut) continue;
+        if (c.pipeline == kMend && c.leave) continue;
         if (c.pipeline == kRaster && split_raster) {
             wgpuComputePassEncoderEnd(pass);
             wgpuComputePassEncoderRelease(pass);
@@ -3092,6 +3238,7 @@ void execute(Job &job) {
 }
 
 std::vector<Job *> g_free_jobs;
+std::vector<TweenStore *> g_tween_stores;  // (tween.inl) free ones
 
 Job *take_job() {
     {
@@ -3117,11 +3264,16 @@ void recycle(Job *job) {
     job->cache_writes.clear();
     job->cache_data.clear();
     job->present = job->profile = false;
+    job->tween = job->ends = job->whole = job->laid = false;
+    job->from.clear(), job->moves.clear(), job->remakes.clear(), job->spoilt.clear(), job->mends.clear();
+    job->move_count = job->remake_count = 0;
+    TweenStore *const store = std::exchange(job->store, nullptr);
     job->bins.clear();
     job->tail.clear();
     for (PrimChunk *chunk : job->chunks) chunk->used = 0;
     for (PrimChunk *chunk : job->vchunks) chunk->used = 0;
     std::lock_guard<std::mutex> lock(g_pool_mutex);
+    if (store) g_tween_stores.push_back(store);
     g_free_chunks.insert(g_free_chunks.end(), job->chunks.begin(), job->chunks.end());
     g_free_chunks.insert(g_free_chunks.end(), job->vchunks.begin(), job->vchunks.end());
     job->chunks.clear();
@@ -3141,6 +3293,7 @@ struct GpuThread {
     struct Message {
         BinJob bin;
         Job *job = nullptr;  // null: bin
+        bool forget = false;  // no more FRAME RATE: the last picture's memory is let go (tween.inl)
     };
     std::mutex mutex;
     std::condition_variable wake, changed;  // changed: a submit finished, or the queue ran empty
@@ -3154,11 +3307,15 @@ struct GpuThread {
     bool split = true, submitting = false;
     std::deque<Job *> ready;
     std::condition_variable wake_submit;
-    bool idle() const { return queue.empty() && !busy && ready.empty() && !submitting; }
+    std::atomic<bool> settle{false};  // everything is to be done now, pictures kept for later moments too (tween.inl)
+    bool keeping = false;             // there are such
+    bool idle() const { return queue.empty() && !busy && ready.empty() && !submitting && !keeping; }
     std::uint32_t unsignaled = 0;  // GS thread only: primitives posted since the last wake-up
 };
 GpuThread *g_thread = nullptr;  // never freed: the thread is detached and outlives static destruction
 constexpr std::uint32_t kWakePrims = 2048;
+
+#include "tween.inl"
 
 void gpu_thread_main() {
     queue::role() = queue::Role::Worker;  // (its waits are not the emulation thread's)
@@ -3176,6 +3333,8 @@ void gpu_thread_main() {
                 execute(*m.job);
                 recycle(m.job);
             }
+        } else if (m.forget) {
+            tween_forget();
         } else if (m.bin.hw) {
             copy_hw(m.bin);
         } else {
@@ -3184,6 +3343,7 @@ void gpu_thread_main() {
         lock.lock();
         t.busy = false;
         if (m.job && t.split) {
+            if (m.job->tween) m.job->arrived = tween_now();
             t.ready.push_back(m.job);
             t.wake_submit.notify_one();
             continue;
@@ -3198,16 +3358,30 @@ void submit_thread_main() {
     GpuThread &t = *g_thread;
     std::unique_lock<std::mutex> lock(t.mutex);
     for (;;) {
-        t.wake_submit.wait(lock, [&] { return !t.ready.empty(); });
+        t.wake_submit.wait(lock, [&] { return !t.ready.empty() || (t.settle.load() && t.keeping); });
+        t.submitting = true;
+        if (t.ready.empty()) {
+            lock.unlock();
+            tween_settle();
+            lock.lock();
+            t.submitting = t.keeping = false;
+            t.changed.notify_all();
+            continue;
+        }
         Job *job = t.ready.front();
         t.ready.pop_front();
-        t.submitting = true;
+        const bool counts = !job->tween || job->present;
         lock.unlock();
-        execute(*job);
-        recycle(job);
+        if (job->tween) {
+            tween_job(job);
+        } else {
+            execute(*job);
+            recycle(job);
+        }
         lock.lock();
         t.submitting = false;
-        --t.submits;
+        t.keeping = !g_clock.kept.empty();
+        if (counts) --t.submits;
         t.changed.notify_all();
     }
 }
@@ -3258,12 +3432,13 @@ void post_submit(Job *job) {
     GpuThread &t = *g_thread;
     {
         std::unique_lock<std::mutex> lock(t.mutex);
-        if (t.submits >= t.limit) {
+        const bool counts = !job->tween || job->present;  // (a picture's jobs wait for the moment it is shown)
+        if (counts && t.submits >= t.limit) {
             WaitTimer timer(kWaitQueue);
             const TimeInto room{g_room_ns};
             t.changed.wait(lock, [&] { return t.submits < t.limit; });
         }
-        ++t.submits;
+        if (counts) ++t.submits;
         t.queue.push_back({BinJob{}, job});
     }
     t.unsignaled = 0;
@@ -3278,20 +3453,28 @@ void drain(int timeout_ms = -1) {
     std::unique_lock<std::mutex> lock(t.mutex);
     if (t.idle()) return;
     WaitTimer timer(kWaitDrain);
+    t.settle = true;
+    g_tween_whole = false;  // (what is drawn from here on is a part of a picture)
     t.wake.notify_one();
+    t.wake_submit.notify_one();
     const auto idle = [&] { return t.idle(); };
     if (timeout_ms < 0) t.changed.wait(lock, idle);
     else t.changed.wait_for(lock, std::chrono::milliseconds(timeout_ms), idle);
+    t.settle = false;
 }
 
-void submit(const PresentInfo *present) {
-    if (g_commands.empty() && !present && g_cache_writes.empty()) return;
+void submit(const PresentInfo *present, bool ends) {
+    if (g_commands.empty() && !present && g_cache_writes.empty() && !ends) return;
     if (gs_stats_on()) note_submit(reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)));
     if (g_batch.count) emit_all();  // its records live in a chunk that leaves with this job
     Job *job = take_job();
     job->frame = frame_count();
     job->profile = g_profile_out && !present && g_timestamps && job->frame >= g_profile_from && job->frame < g_profile_to;
     job->present = present != nullptr;
+    job->tween = g_tween;
+    if (g_tween) job->picture = g_tween_picture, job->frame_buffer = g_picture, job->whole = g_tween_whole, job->ends = ends, job->uses = 1;
+    if (ends) job->spoilt = g_tween_spoilt;
+    std::swap(job->mends, g_tween_mends);
     if (present) job->shown = *present;
     std::swap(job->commands, g_commands);
     std::swap(job->params, g_param_records);
@@ -3672,6 +3855,7 @@ again:
     if (g_hw_on) {   // what the effects and the upscalers need, used or not: they can be turned on in the menu
         fx_ready();
         fsr2_ready();
+        tween_init();
         if (g_on_direct3d && ps2::settings::dlss()) dlss_pipeline();
     }
     g_shader_batch = false;
@@ -3691,6 +3875,7 @@ namespace {
 struct View {
     int ofx, ofy, scax0, scax1, scay0, scay1;
     float samples;
+    int margin = 0;  // FRAME RATE: what is this near to the picture gets a record that draws nothing, for the moments it is in it
 };
 
 // A vertex's words (the layout is at kVertexWords). Positions are 16-bit, so the difference from
@@ -3722,7 +3907,12 @@ inline bool triangle_prim(const View &p, const std::uint32_t *v, bool iip, std::
     miny = std::max(miny, 0);
     maxx = std::min(maxx, 2047);
     maxy = std::min(maxy, 2047);
-    if (minx > maxx || miny > maxy) return false;
+    if (minx > maxx || miny > maxy) {
+        const float m = static_cast<float>(p.margin);
+        if (!p.margin || std::max({x0, x1, x2}) < static_cast<float>(p.scax0) - m || std::min({x0, x1, x2}) > static_cast<float>(p.scax1) + m ||
+            std::max({y0, y1, y2}) < static_cast<float>(p.scay0) - m || std::min({y0, y1, y2}) > static_cast<float>(p.scay1) + m) return false;
+        minx = miny = 1, maxx = maxy = 0;
+    }
     const float sg = area > 0.0f ? 1.0f : -1.0f;
     const auto inclusive = [&](float ax, float ay, float bx, float by) {
         const float gx = (ay - by) * sg, gy = (bx - ax) * sg;
@@ -3738,6 +3928,13 @@ inline bool triangle_prim(const View &p, const std::uint32_t *v, bool iip, std::
     rec[5] = f2u(static_cast<float>(z(1) - z(0)));
     rec[6] = f2u(static_cast<float>(z(2) - z(0)));
     return true;
+}
+
+// The whole of what may be drawn to.
+void tween_box(const std::uint32_t *setup, int *box) {
+    box[0] = static_cast<int>(setup[10] & 0xFFFFu), box[1] = static_cast<int>(setup[11] & 0xFFFFu);
+    box[2] = std::min({static_cast<int>(setup[10] >> 16), static_cast<int>(setup[2] * 64u) - 1, 2047}), box[3] = std::min(static_cast<int>(setup[11] >> 16), 2047);
+    box[2] = std::max(box[0], box[2]), box[3] = std::max(box[1], box[3]);
 }
 
 // A new batch: its records start where the last chunk ends, with room for a full batch, and its
@@ -3780,6 +3977,9 @@ SetupCache &current_setup(const State &st, std::uint64_t attr) {
             const int tex_w = std::max(1 << tw, static_cast<int>(w[18] >> 16) + 1), tex_h = std::max(1 << th, static_cast<int>(w[19] >> 16) + 1);
             cache.tex = region(w[12], w[13], w[14], 0, 0, tex_w - 1, tex_h - 1);
         }
+        cache.look = cache.flags & 2u ? clut_mix(static_cast<std::uint64_t>(w[12]) | static_cast<std::uint64_t>(w[13]) << 14 | static_cast<std::uint64_t>(w[14]) << 20 | static_cast<std::uint64_t>(w[15]) << 26, attr & 0x7FFu)
+                                      : clut_mix(1, attr & 0x7FFu);
+        if (g_tween && (cache.flags & 2u)) tween_reads(cache.tex);
     }
     return cache;
 }
@@ -3792,7 +3992,12 @@ inline void add_record(SetupCache &cache, std::uint32_t *rec, const std::uint32_
     const std::uint32_t *setup = cache.setup;
     const std::uint32_t flags = cache.flags;
     const bool fst = flags & 16u;
-    const int minx = static_cast<int>(rec[1] & 0xFFFFu), miny = static_cast<int>(rec[1] >> 16), maxx = static_cast<int>(rec[2] & 0xFFFFu), maxy = static_cast<int>(rec[2] >> 16);
+    int minx = static_cast<int>(rec[1] & 0xFFFFu), miny = static_cast<int>(rec[1] >> 16), maxx = static_cast<int>(rec[2] & 0xFFFFu), maxy = static_cast<int>(rec[2] >> 16);
+    if (g_tween) {  // (on its way it may be anywhere)
+        int box[4];
+        tween_box(setup, box);
+        minx = box[0], miny = box[1], maxx = box[2], maxy = box[3];
+    }
     Batch &b = g_batch;
     const bool zte = flags & 512u;
     const std::uint64_t key = cache.key;
@@ -3855,6 +4060,7 @@ inline void add_record(SetupCache &cache, std::uint32_t *rec, const std::uint32_
         b.vcount += nv;
     }
     b.last_verts_here = true;
+    if (g_tween) tween_part(cache, first_vertex, nv, nullptr);
     rec[0] = (rec[0] & ~0xFFFFu) | setup_index;
     rec[4] = first_vertex;
     std::memcpy(b.recs + static_cast<std::size_t>(b.count) * kPrimWords, rec, kPrimWords * 4);
@@ -3868,7 +4074,7 @@ inline void add_record(SetupCache &cache, std::uint32_t *rec, const std::uint32_
 
 View view_of(const std::uint32_t *setup, const Context &c) {
     return {static_cast<int>(c.xyoffset & 0xFFFFu), static_cast<int>((c.xyoffset >> 32) & 0xFFFFu), static_cast<int>(setup[10] & 0xFFFFu), static_cast<int>(setup[10] >> 16),
-            static_cast<int>(setup[11] & 0xFFFFu), static_cast<int>(setup[11] >> 16), static_cast<float>(g_scale)};
+            static_cast<int>(setup[11] & 0xFFFFu), static_cast<int>(setup[11] >> 16), static_cast<float>(g_scale), g_tween ? kTweenMargin : 0};
 }
 
 // One vertex of a PACKED ST / RGBAQ / XYZF2 run, as the GS makes it (gs.cpp vertex()). UV is left
@@ -3893,14 +4099,22 @@ inline Vertex packed_vertex(const std::uint8_t *data) {
     return v;
 }
 
+bool g_baked_fine = false;  // the strip draw_baked() gets next has finer depth
+
 // What workers bake with: written by the render thread, read by the workers.
 std::atomic<std::uint32_t> g_bake_seq{0};
 BakeParams g_bake_published{};
 bool g_bake_known = false;
 
+#include "menu_wide.inl"
+
 }
 
 void draw(const State &st, const Vertex *v, int count) {
+    if (!menu_piece(st, v)) draw_piece(st, v, count);
+}
+namespace {
+void draw_piece(const State &st, const Vertex *v, int count) {
     ++g_usual_calls;
     ++g_usual_ctx[(st.prim >> 9) & 1u];
     if (g_image.active && !g_image.pending.empty()) flush_image();
@@ -3913,6 +4127,7 @@ void draw(const State &st, const Vertex *v, int count) {
     const std::uint32_t flags = cache.flags;
     const bool fst = flags & 16u, iip = flags & 1u;
     const View view = view_of(setup, c);
+    g_tween_offset = static_cast<std::uint32_t>(c.xyoffset & 0xFFFFu) | static_cast<std::uint32_t>((c.xyoffset >> 32) & 0xFFFFu) << 16;
     const int ofx = view.ofx, ofy = view.ofy, scax0 = view.scax0, scax1 = view.scax1, scay0 = view.scay0, scay1 = view.scay1;
     const auto sx = [&](const Vertex &p) { return static_cast<float>(static_cast<int>(p.x) - ofx) * 0.0625f; };
     const auto sy = [&](const Vertex &p) { return static_cast<float>(static_cast<int>(p.y) - ofy) * 0.0625f; };
@@ -3973,11 +4188,15 @@ void draw(const State &st, const Vertex *v, int count) {
     miny = std::max(miny, 0);
     maxx = std::min(maxx, 2047);
     maxy = std::min(maxy, 2047);
-    if (minx > maxx || miny > maxy) return;
+    if (minx > maxx || miny > maxy) {
+        if (!g_tween || prim == 0) return;
+        minx = miny = 1, maxx = maxy = 0;
+    }
     rec[1] = static_cast<std::uint32_t>(minx) | (static_cast<std::uint32_t>(miny) << 16);
     rec[2] = static_cast<std::uint32_t>(maxx) | (static_cast<std::uint32_t>(maxy) << 16);
     for (std::uint32_t i = 0; i < nv; ++i) vertex_words(view, v[i], fst, vw + i * kVertexWords);
     add_record(cache, rec, vw, nv, count, prim, [&] { return v; });
+}
 }
 
 // ---- Triangle strips worked out ahead of time (vu_units.cpp)
@@ -4031,7 +4250,7 @@ std::uint32_t bake_strip(const BakeParams &p, const std::uint8_t *vertices, std:
     box[0] = box[1] = 0x7FFFFFFF;
     box[2] = box[3] = -1;
     const View view{static_cast<int>(p.xyoffset & 0xFFFFu), static_cast<int>((p.xyoffset >> 32) & 0xFFFFu), static_cast<int>(p.scissor & 0x7FFu), static_cast<int>((p.scissor >> 16) & 0x7FFu),
-                    static_cast<int>((p.scissor >> 32) & 0x7FFu), static_cast<int>((p.scissor >> 48) & 0x7FFu), static_cast<float>(p.scale)};
+                    static_cast<int>((p.scissor >> 32) & 0x7FFu), static_cast<int>((p.scissor >> 48) & 0x7FFu), static_cast<float>(p.scale), g_tween_margin.load(std::memory_order_relaxed)};
     const bool iip = p.prim & 8u, list = (p.prim & 7u) == 3u;
     std::uint32_t n = 0;
     tried = held = 0;
@@ -4050,11 +4269,12 @@ std::uint32_t bake_strip(const BakeParams &p, const std::uint8_t *vertices, std:
         std::uint32_t *rec = recs + static_cast<std::size_t>(n) * kPrimWords;
         if (!triangle_prim(view, verts + static_cast<std::size_t>(k - 2) * kVertexWords, iip, rec)) continue;
         rec[4] = k - 2;
+        first[n++] = static_cast<std::uint16_t>(k - 2);
+        if ((rec[1] & 0xFFFFu) > (rec[2] & 0xFFFFu)) continue;
         box[0] = std::min(box[0], static_cast<int>(rec[1] & 0xFFFFu));
         box[1] = std::min(box[1], static_cast<int>(rec[1] >> 16));
         box[2] = std::max(box[2], static_cast<int>(rec[2] & 0xFFFFu));
         box[3] = std::max(box[3], static_cast<int>(rec[2] >> 16));
-        first[n++] = static_cast<std::uint16_t>(k - 2);
     }
     return n;
 }
@@ -4183,15 +4403,16 @@ HwLook cached_look(const SetupCache &cache) {
 }
 
 // A baked strip into a hardware batch; the hold on its memory goes with it. False: not this way.
-bool draw_hw(SetupCache &cache, const std::uint32_t *recs, std::uint32_t n, const std::uint32_t *verts, std::uint32_t vertex_count, const int *box, void *owner,
+bool draw_hw(SetupCache &cache, const std::uint32_t *recs, std::uint32_t n, const std::uint32_t *verts, std::uint32_t vertex_count, const int *box, int area, void *owner,
              void (*release)(void *, std::uint32_t), std::uint32_t holds) {
     const HwLook look = cached_look(cache);
     if (look == kHwNo || !hw_open(cache, box, n, vertex_count, nullptr)) return false;
     Batch &b = g_batch;
     const std::uint32_t row = hw_row(cache);
-    hw_draw(look, owner, hw_alone(look, (box[2] - box[0] + 1) * (box[3] - box[1] + 1)), false, b.words, n);
+    hw_draw(look, owner, hw_alone(look, area), false, b.words, n);
     if (b.lazy.empty() || b.lazy.back().owner != owner) ++b.owners;
     b.lazy.push_back({b.words, n, row, recs, b.vcount, vertex_count, verts, owner, release, holds});
+    if (g_tween) tween_part(cache, b.vcount, vertex_count, owner);
     b.vcount += vertex_count;
     b.words += n;
     hw_added(row, n, box);
@@ -4235,8 +4456,10 @@ Drawn draw_mesh(const State &st, const BakedRun &run) {
     const std::uint32_t *setup = cache.setup;
     const int ox = static_cast<int>(offset[0]), oy = static_cast<int>(offset[1]);
     const int whole[4] = {(run.box[0] - ox) >> 4, (run.box[1] - oy) >> 4, (run.box[2] - ox + 15) >> 4, (run.box[3] - oy + 15) >> 4};
-    const int box[4] = {std::max(whole[0], static_cast<int>(setup[10] & 0xFFFFu)), std::max(whole[1], static_cast<int>(setup[11] & 0xFFFFu)),
+    int box[4] = {std::max(whole[0], static_cast<int>(setup[10] & 0xFFFFu)), std::max(whole[1], static_cast<int>(setup[11] & 0xFFFFu)),
                         std::min({whole[2], static_cast<int>(setup[10] >> 16), static_cast<int>(setup[2] * 64u) - 1}), std::min({whole[3], static_cast<int>(setup[11] >> 16), 2047})};
+    g_tween_offset = offset[0] | offset[1] << 16;
+    if (g_tween && box[0] <= box[2] + 2 * kTweenMargin && box[1] <= box[3] + 2 * kTweenMargin) tween_box(setup, box);
     if (look != kHwNo && (box[0] > box[2] || box[1] > box[3])) return Drawn::yes;  // out of the picture altogether
     if (look == kHwNo) {
         g_mesh_refused.store(frame_count() + 60, std::memory_order_relaxed);
@@ -4252,6 +4475,7 @@ Drawn draw_mesh(const State &st, const BakedRun &run) {
         pose.slot = b.vcount;
         ++b.owners;
         b.lazy.push_back({b.words, 0, 0, nullptr, b.vcount, slots, pose.data, run.owner, run.release, run.runs, true});
+        if (g_tween) tween_pose(reinterpret_cast<std::uintptr_t>(run.mesh) << 8 ^ run.look, pose.slot, pose.words, run.owner);
         b.vcount += slots;
         taken = true;
     }
@@ -4283,10 +4507,19 @@ bool draw_baked(const State &st, const std::uint32_t *recs, const std::uint16_t 
     if (g_image.active && !g_image.pending.empty()) flush_image();
     SetupCache &cache = current_setup(st, st.prim);
     const std::uint32_t *setup = cache.setup;
+    const bool fine = std::exchange(g_baked_fine, false);
+    const int area = (box[2] - box[0] + 1) * (box[3] - box[1] + 1);
+    int all[4];
+    if (g_tween) {
+        const Context &c = st.ctx[(st.prim >> 9) & 1u];
+        g_tween_offset = static_cast<std::uint32_t>(c.xyoffset & 0xFFFFu) | static_cast<std::uint32_t>((c.xyoffset >> 32) & 0xFFFFu) << 16;
+        tween_box(setup, all);
+        box = all;
+    }
     const std::uint32_t flags = cache.flags;
     const bool zte = flags & 512u, zwrites = zte && !(flags & 32u);
     std::uint32_t k = 0;
-    if (g_hw_on && lazy_on && owner && n && draw_hw(cache, recs, n, verts, vertex_count, box, owner, release, holds)) return true;
+    if (g_hw_on && lazy_on && owner && n && draw_hw(cache, recs, n, verts, vertex_count, box, area, owner, release, holds)) return true;
     static const bool look_log = std::getenv("PS2_HW_LOOK") != nullptr;
     if (look_log) {
         static std::unordered_map<std::uint64_t, std::uint64_t> seen;
@@ -4362,10 +4595,12 @@ bool draw_baked(const State &st, const std::uint32_t *recs, const std::uint16_t 
             std::memcpy(b.verts + static_cast<std::size_t>(vat) * kVertexWords, verts, static_cast<std::size_t>(vertex_count) * kVertexWords * 4);
             b.last_verts_here = true;
         }
+        if (g_tween) tween_part(cache, vat, vertex_count, owner);
+        if (fine) b.fine = true;
         b.vcount += vertex_count;
         b.setup_prims[setup_index] += m;
         b.count += m;
-        if (k == 0 && m == n) {
+        if ((k == 0 && m == n) || g_tween) {
             b.minx = std::min(b.minx, box[0]);
             b.miny = std::min(b.miny, box[1]);
             b.maxx = std::max(b.maxx, box[2]);
@@ -4402,13 +4637,62 @@ bool draw_baked(const State &st, const std::uint32_t *recs, const std::uint16_t 
     return false;
 }
 
+// ---- FRAME RATE: where pictures begin and end (tween.inl)
+void tween_close() {
+    if (!g_tween_open) return;
+    g_tween_open = false;
+    submit(nullptr, true);
+    g_tween_whole = false;  // (more to the same frame, before the other's turn, is no picture of its own)
+}
+void tween_open() {
+    ++g_tween_picture;
+    ++g_setup_generation;  // (what is read is noted anew: tween_reads)
+    g_tween_open = g_tween_whole = true;
+    g_tween_cameras = 0, g_tween_view = false;
+    g_tween_new_cameras.clear();
+    if (tween_options().log && g_tween_picture % 120 == 0) {
+        std::uint64_t bytes = 0;
+        for (const Range &r : g_tween_spoilt) bytes += r.hi - r.lo;
+        std::fprintf(stderr, "[tween] textures written after they were read: %llu in 120 pictures, %zu in the last (%llu bytes)\n", static_cast<unsigned long long>(std::exchange(g_tween_spoils, 0)), g_tween_spoilt.size(), static_cast<unsigned long long>(bytes));
+    }
+    g_tween_spoilt.clear();
+    std::memset(g_tween_read, 0, sizeof g_tween_read), std::memset(g_tween_written, 0, sizeof g_tween_written);
+}
+void tween_switch() {
+    const bool want = tween_wanted();
+    if (want == g_tween) return;
+    submit();
+    drain();
+    if (want && g_tween_state != 1) return;
+    g_tween = want;
+    g_tween_margin = want ? kTweenMargin : 0;
+    ++g_setup_generation;  // (the setups' names are made anew)
+    if (!want) {
+        g_tween_open = false;
+        GpuThread &t = *g_thread;
+        const std::lock_guard<std::mutex> lock(t.mutex);
+        t.queue.push_back({BinJob{}, nullptr, true});
+        t.wake.notify_one();
+    }
+    std::fprintf(stderr, "[gpu] FRAME RATE: %s\n", want ? "pictures in between are drawn" : "the game's own pictures");
+}
+
 int dlss_state() { return g_dlss_state.load(std::memory_order_relaxed); }
 bool effects_possible() { return g_mode != Mode::off && g_hw_on && g_fx_state >= 0; }
 bool shadows_cast() { return g_mode == Mode::primary && fx_shadows_on(); }
 
 // A battle's view begins: with the upscaler on it is drawn smaller, and a little aside, up to the mark at its end.
-void view_begins(const State &, const std::uint32_t *) {
+void view_begins(const State &, const std::uint32_t *words) {
     flush_all();
+    if (g_tween) {
+        TweenCamera c;
+        std::memcpy(c.m, words, sizeof c.m);
+        c.view = words[19] & 3u;
+        g_tween_new_cameras.push_back(c);
+        ++g_tween_cameras;
+        g_tween_view = true;
+    }
+    if (words[30]) return;  // (two players' views are drawn as ever)
     g_view_map = {};
     const std::uint32_t mode = ps2::settings::upscaler();
     if (!mode || !g_hw_on || g_mode == Mode::off || g_fx_state != 1 || g_fsr2_state != 1) return;  // (the first end mark makes them ready)
@@ -4503,6 +4787,29 @@ void moved_people(FxJob &f) {
 void effects(const State &s, const std::uint32_t *words) {
     if (!g_hw_on || g_mode == Mode::off) return;  // (getting the picture out and back is the hardware batches' way)
     flush_all();
+    g_tween_view = false;
+    if (g_tween) {  // the end of the view: what a moment on the way shows beyond the picture is made up for there (gs.wgsl mend())
+        std::uint32_t row[kSetupWords] = {};
+        make_setup(s, s.prim, row);
+        const std::uint32_t x0 = row[10] & 0xFFFFu, x1 = std::min(row[10] >> 16, row[2] * 64u - 1), y0 = row[11] & 0xFFFFu, y1 = std::min(row[11] >> 16, 511u);
+        if (row[3] == 0 && row[2] && x1 > x0 && y1 > y0) {
+            const Context &c = s.ctx[(s.prim >> 9) & 1u];
+            TweenMend m;
+            m.samples = g_view_map.on() ? g_view_map.samples : static_cast<float>(g_scale);
+            m.view = words[19] & 3u;
+            std::memcpy(m.m, words, sizeof m.m);
+            m.x = static_cast<float>(c.xyoffset & 0xFFFFu) / 16.0f + static_cast<float>(x0), m.y = static_cast<float>((c.xyoffset >> 32) & 0xFFFFu) / 16.0f + static_cast<float>(y0);
+            m.w = static_cast<float>(x1 + 1 - x0), m.h = static_cast<float>(y1 + 1 - y0);
+            const auto in = [&](std::uint32_t v) { return static_cast<std::uint32_t>(static_cast<float>(v) * m.samples); };
+            const std::uint32_t w = in(x1 + 1) - in(x0), h = in(y1 + 1) - in(y0), setup = arena_append(row, sizeof row);
+            m.param = push_params({0, 0, setup, 0, 0, 0, in(x0) | (in(y0) << 16), w | (h << 16), 0, 0, 0x8C0u - std::min(row[1], 0x8C0u), f2u(m.samples)});
+            m.offset[0] = static_cast<float>(c.xyoffset & 0xFFFFu) / 16.0f, m.offset[1] = static_cast<float>((c.xyoffset >> 32) & 0xFFFFu) / 16.0f;
+            m.command = static_cast<std::uint32_t>(g_commands.size());
+            g_commands.push_back({kMend, (w + 7) / 8, (h + 7) / 8, m.param});
+            g_tween_mends.push_back(m);
+        }
+    }
+    if (ps2::settings::upscaler() == 0 && ps2::settings::no_effects()) return void((g_fx_hw_seen = static_cast<std::uint32_t>(g_hw_jobs.size())));  // (it came for its camera only: FRAME RATE)
     const ViewMap map = std::exchange(g_view_map, {});
     if (left_out_frame((static_cast<std::uint32_t>(s.ctx[(s.prim >> 9) & 1u].frame) & 0x1FFu) * 32u)) return void(g_fx_hw_seen = static_cast<std::uint32_t>(g_hw_jobs.size()));
     const ps2::settings::Values set = ps2::settings::get();
@@ -4528,7 +4835,8 @@ void effects(const State &s, const std::uint32_t *words) {
     f.height = ((y1 + 64u) & ~63u) * g_scale;
     f.x = x0 * g_scale, f.y = y0 * g_scale, f.w = (x1 + 1 - x0) * g_scale, f.h = (y1 + 1 - y0) * g_scale;
     const std::uint32_t steps = row[6] == 0x31u || row[6] == 0x30u ? 1u << 24 : 1u << 16;
-    if (!fx_fill(f, words, set)) {
+    std::memcpy(f.words, words, sizeof f.words);
+    if (!fx_fill(f, words, set, g_fx_memory)) {
         if (say) std::fprintf(stderr, "[fx] no camera to go by\n");
         return;
     }
@@ -5057,10 +5365,35 @@ void set_wait_for_refresh(bool wait) {
 }
 
 void leave_out() { g_leave_next = true; }
+
+bool tweens() { return g_tween; }
+
+// A strip of PACKED ST / RGBAQ / XYZF2 vertices nobody has made ready ahead of time: made ready here, so that all of its
+// corners stay together, which is how FRAME RATE knows it again.
+bool bake_here(const State &s, const std::uint8_t *vertices, std::uint32_t count, BakedRun &run) {
+    BakeParams p;
+    if (!g_tween || count < 3 || count > 30000 || !bake_params(s, p)) return false;
+    static std::vector<std::uint32_t> recs, verts;
+    static std::vector<std::uint16_t> first;
+    if (first.size() < count) recs.resize(static_cast<std::size_t>(count) * kPrimWords), verts.resize(static_cast<std::size_t>(count) * kVertexWords), first.resize(count);
+    run = BakedRun{};
+    run.records = bake_strip(p, vertices, count, recs.data(), verts.data(), first.data(), run.tried, run.held, run.box);
+    if (z_fine()) {
+        for (std::uint32_t k = 0; k < count; ++k) verts[static_cast<std::size_t>(k) * kVertexWords + 7] |= (0x80u | (vertices[static_cast<std::size_t>(k) * 48 + 40] & 15u)) << 8;
+        g_baked_fine = run.tried && run.records;
+    }
+    run.vertices = vertices, run.count = count, run.recs = recs.data(), run.verts = verts.data(), run.first = first.data();
+    run.xyoffset = p.xyoffset, run.scissor = p.scissor, run.scale = p.scale, run.prim = p.prim;
+    return true;
+}
 void draws_on(std::uint32_t block) {
     const int frame = frame_of(block);
     if (frame < 0 || frame == g_picture) return;
+    menu_begins(frame);
     flush_all();   // (what is still to be drawn belongs to the other one)
+    if (g_tween) tween_close();
+    tween_switch();
+    if (g_tween) tween_open();
     g_picture = frame;
     g_left_out[frame] = std::exchange(g_leave_next, false);
 }
@@ -5090,16 +5423,21 @@ bool present(const DisplaySource &src) {
         configure_surface();
     }
     flush_all();
+    // FRAME RATE: the picture that is shown has all its parts by now. What belongs to the next goes on waiting.
+    if (g_tween && (frame_of(src.fbp) < 0 || frame_of(src.fbp) == g_picture)) tween_close();
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     // With the game's own half-line shift between frames switched off (settings::no_interlacing) every frame is a whole
     // picture: averaging it with the one before would only smear movement.
     const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off && !settings::no_interlacing();
+    std::vector<std::array<std::uint32_t, kParamStride / 4>> params;
+    if (g_tween) std::swap(params, g_param_records);  // (this one has a job to itself)
     const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, current});
-    g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+    const Command show{kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param};
+    if (!g_tween) g_commands.push_back(show);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     // 16:9 only while the game draws a wide picture (settings::wide_scene); 4:3 pictures get bars at the sides.
-    const bool widescreen = g_options.widescreen && settings::wide_scene();
+    const bool widescreen = g_options.widescreen && menu_shape(frame_of(src.fbp), settings::wide_scene());
     const float aspect = widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const PresentInfo shown{{src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
@@ -5109,10 +5447,38 @@ bool present(const DisplaySource &src) {
     g_have_previous = true;
     g_last_width = src.width;
     g_last_height = src.height;
+    if (g_tween) {
+        Job *job = take_job();
+        job->frame = frame_count();
+        job->tween = job->present = true;
+        job->shown = shown;
+        job->started = src.started;
+        job->frame_buffer = frame_of(src.fbp);
+        job->commands.push_back(show);
+        std::swap(job->params, g_param_records);
+        std::swap(params, g_param_records);
+        post_submit(job);
+        return true;
+    }
     if (g_profile_out) submit();  // PS2_GPU_PROFILE times plain submits only: keep the frame's work out of the present submit
     submit(&shown);
     return true;
 }
+
+}
+namespace ps2::tween {
+void screen(const Screen &s) {
+    using namespace ps2::gs::gpu;
+    const std::lock_guard<std::mutex> hold(g_screen_mutex);
+    g_screen = s;
+    g_screen_rate = s.hz, g_screen_waits = s.waits;
+}
+void frame_started(std::uint64_t ns) { ps2::gs::gpu::g_frame_started.store(ns, std::memory_order_relaxed); }
+std::uint64_t frame_started() { return ps2::gs::gpu::g_frame_started.load(std::memory_order_relaxed); }
+bool marks() { return ps2::gs::gpu::tween_options().forced || ps2::settings::frame_rate() > 60; }
+double shown() { return static_cast<double>(ps2::gs::gpu::g_shown_pictures.load(std::memory_order_relaxed)); }
+}
+namespace ps2::gs::gpu {
 
 double busy_ms() { return static_cast<double>(g_gpu_ns) / 1e6; }
 double room_wait_ms() { return static_cast<double>(g_room_ns) / 1e6; }
@@ -5163,6 +5529,7 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
             slot->buffer = make_buffer(bytes, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
         }
         flush_all();
+    if (g_tween) tween_close(), drain();  // (runs without a window)
         const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u});
         g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
         submit();
@@ -5192,6 +5559,7 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
 
 bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
     flush_all();
+    if (g_tween) tween_close(), drain();  // (runs without a window)
     const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u});
     g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
     submit();

@@ -29,7 +29,7 @@ inline constexpr std::array<std::uint32_t, 6> kFighters{5, 8, 10, 15, 20, 0};
 
 // Settings with a few named steps, the first of them 0. `usual`: where they start, which is the original game, except for
 // the stick's camera and the screen, which have nothing to do with it. `page`: 0 = GRAPHICS, 1 = BATTLE (dw3_menu.cpp).
-enum Option { kOptScreen, kOptVsync, kOptRenderer, kOptSkip, kOptGround, kOptStick, kOptAttackCamera, kOptNames, kOptAllyBars, kOptBars, kOptMusouPause, kOptReward, kOptVoices, kOptReach, kOptions };
+enum Option { kOptScreen, kOptVsync, kOptRate, kOptRenderer, kOptSkip, kOptGround, kOptStick, kOptAttackCamera, kOptNames, kOptAllyBars, kOptBars, kOptMusouPause, kOptReward, kOptVoices, kOptReach, kOptions };
 struct OptionRow {
     const char *key, *label, *about, *note;
     int page, usual, count;
@@ -38,6 +38,7 @@ struct OptionRow {
 inline constexpr std::array<OptionRow, kOptions> kOptionRows{{
     {"full_screen", "FULL SCREEN", "The game over the whole screen.", "", 0, 0, 3, {"Off", "On", "Exclusive"}},
     {"vsync", "VSYNC", "Pictures wait for your screen.", "", 0, 1, 2, {"Off", "On"}},
+    {"frame_rate", "FRAME RATE", "Pictures a second. The game's own\nspeed stays the same.", "", 0, 0, 5, {"60", "120", "144", "240", "Unlimited"}},
     {"renderer", "RENDERER", "What draws the pictures.", "After restarting the game.", 0, 0, 3, {"Automatic", "DirectX", "Vulkan"}},
     {"frame_skip", "FRAME SKIP", "A slow PC leaves out pictures\nand keeps the game's speed.", "", 0, 0, 2, {"Off", "On"}},
     {"ground_detail", "GROUND DETAIL", "Clear ground in the distance.", "", 0, 0, 5, {"Original", "2x", "4x", "8x", "16x"}},

@@ -371,7 +371,7 @@ constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLD
 // Top to bottom. The page is round: the long names sit where it is widest.
 constexpr Row option(settings::Option o) { return static_cast<Row>(kFirstOption + o); }
 const std::vector<Row> kOrders[2] = {
-    {kResolution, option(settings::kOptScreen), kWide, kSmooth, kFsr, option(settings::kOptGround), kView, kTroops, kSoldiersShown, kModels, kCpu, option(settings::kOptSkip), option(settings::kOptVsync), option(settings::kOptRenderer), kDefault, kBack},
+    {kResolution, option(settings::kOptScreen), kWide, kSmooth, kFsr, option(settings::kOptGround), kView, kTroops, kSoldiersShown, kModels, kCpu, option(settings::kOptRate), option(settings::kOptSkip), option(settings::kOptVsync), option(settings::kOptRenderer), kDefault, kBack},
     {kBattle, kSquad, kFighting, kFov, kAngle, option(settings::kOptStick), kSpeed, option(settings::kOptAttackCamera), kTurn, kCall, option(settings::kOptNames), option(settings::kOptAllyBars), option(settings::kOptBars),
      option(settings::kOptMusouPause), option(settings::kOptReward), kSounds, option(settings::kOptVoices), option(settings::kOptReach), kDefault, kBack}};
 const settings::OptionRow *option_of(Row row) { return row >= kFirstOption ? &settings::kOptionRows[static_cast<std::size_t>(row - kFirstOption)] : nullptr; }
@@ -532,6 +532,7 @@ About about(Row row, const Values &v) {
         const bool one_line = a.text.find('\n') == std::string::npos;
         if (row == option(settings::kOptScreen)) a.text += at == 0 ? "\nIn a window. F11 switches." : at == 1 ? "\nF11 switches." : "\nIt sets the screen itself.";
         else if (row == option(settings::kOptVsync)) a.text += at ? "\nEven, without tearing." : "\nOff: at once, but they may tear.";
+        else if (row == option(settings::kOptRate)) a.note = !at ? "" : v.options[settings::kOptVsync] ? "VSYNC limits it to your screen." : at == 4 ? "As many as your PC can." : "";
         else if (row == option(settings::kOptRenderer)) a.text += v.effects[settings::kFxDlss] ? "\nDLSS always uses DirectX." : "\nTry another if the game runs badly.";
         else if (row == option(settings::kOptStick)) a.text += at == 2 ? "\nUp and down the other way round." : at ? "\nUp and down too." : "\nOff, as in the original game.";
         else if (row == option(settings::kOptBars)) a.text += at == 0 ? "\nAs in the original game." : at == 1 ? "\nOne for a squad, with a block for each." : "\nEach in a metal frame.";

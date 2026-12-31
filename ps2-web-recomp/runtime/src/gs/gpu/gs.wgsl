@@ -1494,6 +1494,48 @@ fn hw_store(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
+// FRAME RATE (gpu.cpp tween_mend): a moment on the way to a picture may show a strip at the picture's end that is beyond it by the
+// time the game drew it, and of which it had nothing. The picture before, in the other frame, still showed that: where nothing was
+// drawn the strip is taken from there.
+// 2: the setup, 6 and 7: the view, 8: the strips to the left and right, 9: above and below, in samples; 10: the other frame,
+// 11: samples a dot, 12 and 13: XYOFFSET, 14 and 15: a depth is the first and the second over w; 16-31: from a place now to the one then.
+@compute @workgroup_size(8, 8)
+fn mend(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let size = vec2<i32>(i32(prm(7u) & 0xFFFFu), i32(prm(7u) >> 16u));
+    let at = vec2<i32>(gid.xy);
+    if (any(at >= size)) {
+        return;
+    }
+    let inner = clamp(at, vec2<i32>(i32(prm(8u) & 0xFFFFu), i32(prm(9u) & 0xFFFFu)), size - 1 - vec2<i32>(i32(prm(8u) >> 16u), i32(prm(9u) >> 16u)));
+    if (all(inner == at)) {
+        return;
+    }
+    let origin = vec2<i32>(i32(prm(6u) & 0xFFFFu), i32(prm(6u) >> 16u));
+    let to = vec2<u32>(at + origin);
+    let s = setup_fields(prm(2u));
+    let zf = fmt_of(s.zpsm, s.zbp, s.fbw);
+    let k = (to.y % SCALE) * SCALE + to.x % SCALE;
+    if (load_at(addr(zf, to.x / SCALE, to.y / SCALE), k) != 0u) {
+        return;
+    }
+    // As far away as what is next to it.
+    let beside = vec2<u32>(inner + origin);
+    let z = max(f32(load_at(addr(zf, beside.x / SCALE, beside.y / SCALE), (beside.y % SCALE) * SCALE + beside.x % SCALE)), bitcast<f32>(prm(14u)) + 0.5);
+    let w = bitcast<f32>(prm(15u)) / (z - bitcast<f32>(prm(14u)));
+    let samples = bitcast<f32>(prm(11u));
+    let offset = vec2<f32>(bitcast<f32>(prm(12u)), bitcast<f32>(prm(13u)));
+    let p = vec4<f32>((vec2<f32>(to) / samples + offset) * w, z * w, w);
+    let q = bitcast<vec4<f32>>(params.v[4]) * p.x + bitcast<vec4<f32>>(params.v[5]) * p.y + bitcast<vec4<f32>>(params.v[6]) * p.z + bitcast<vec4<f32>>(params.v[7]) * p.w;
+    if (q.w <= 0.0) {
+        return;
+    }
+    let low = vec2<f32>(origin) / samples;
+    let then = clamp(q.xy / q.w - offset, low, low + vec2<f32>(size) / samples - 1.0 / f32(SCALE)) * f32(SCALE);
+    let from_ = vec2<u32>(then);
+    let was = load_at(addr(fmt_of(s.fpsm, prm(10u), s.fbw), from_.x / SCALE, from_.y / SCALE), (from_.y % SCALE) * SCALE + from_.x % SCALE);
+    store(addr(fmt_of(s.fpsm, s.fbp, s.fbw), to.x / SCALE, to.y / SCALE), k, was);
+}
+
 // The tile's primitive list is read 256 entries at a time into workgroup memory (one entry per
 // thread, in parallel), so the per-primitive loop below no longer waits on a chain of dependent
 // global loads (list entry -> record -> bounds) for every primitive: in a dense crowd a hot tile has

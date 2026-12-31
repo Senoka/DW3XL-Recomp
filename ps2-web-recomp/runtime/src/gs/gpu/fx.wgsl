@@ -177,7 +177,7 @@ fn vs_moved(@builtin(vertex_index) i: u32) -> Moved {
         }
     }
     let first = data[table + low * 2u];
-    let was = data[table + low * 2u + 1u];
+    let was = select(data[table + low * 2u + 1u], first, f(37u).w > 0.0);  // (w: the last picture was of the same people, a moment ago)
     if (was != 0xFFFFFFFFu && first <= end) {
         let v = (was + k - first) * 8u;
         out.by = vec2<f32>(bitcast<f32>(before[v]), bitcast<f32>(before[v + 1u])) - place;

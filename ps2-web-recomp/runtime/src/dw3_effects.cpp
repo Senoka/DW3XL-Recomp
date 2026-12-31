@@ -10,6 +10,7 @@
 #include "ps2/memory.hpp"
 #include "ps2/settings.hpp"
 #include "ps2/system.hpp"
+#include "ps2/tween.hpp"
 
 #ifdef PS2_GPU
 #include "gs/gpu/gpu.hpp"
@@ -123,9 +124,10 @@ bool on_break(Cpu &c, std::uint32_t pc) {
         }
     }
     if (&c == &g_cpu && pc == kBreak) force_weather(c, c.r[16].w[0] & 1u);
-    if (&c != &g_cpu || !wanted()) return true;
-    const bool begins = pc == kViewBreak;
-    if (begins && (!settings::upscaler() || c.r[17].w[0] != 1)) return true;  // (two players' views are drawn as ever)
+    const bool tweens = tween::marks();
+    if (&c != &g_cpu || (!tweens && !wanted())) return true;
+    const bool begins = pc == kViewBreak, two = c.r[17].w[0] != 1;
+    if (begins && !tweens && (!settings::upscaler() || two)) return true;  // (two players' views are drawn as ever)
     const std::uint32_t view = c.r[16].w[0] & 3u, half = ld32(0x70003FFCu) & 1u;
     const std::uint32_t packet = kPackets + half * 0x20u;
     std::uint32_t words[32] = {};
@@ -144,8 +146,8 @@ bool on_break(Cpu &c, std::uint32_t pc) {
 
     // The marker: a DIRECT of register writes, 32 bits of it in each (gs.cpp write()).
     constexpr std::uint32_t kWords = 32, kMark = 0x4658u;  // "FX"
-    if (begins) std::fill(words, words + 32, 0u), words[24] = static_cast<std::uint32_t>(frame_count()), words[31] = 1;  // (31: begins)
-    std::uint32_t at = kPacket + (half * 4 + (begins ? 2 : view)) * kPacketRoom;
+    if (begins) words[31] = 1, words[30] = two;  // (31: begins)
+    std::uint32_t at = kPacket + (half * 4 + (begins ? 2 + view % 2 : view)) * kPacketRoom;
     const std::uint32_t start = at;
     const auto qw = [&](std::uint64_t lo, std::uint64_t hi) {
         st64(at, lo);

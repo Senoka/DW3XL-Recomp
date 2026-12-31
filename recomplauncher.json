@@ -671,6 +671,20 @@
       "advanced": true
     },
     {
+      "id": "frame_rate",
+      "label": "Frame Rate",
+      "group": "Picture",
+      "help": "Pictures a second. The game's own speed stays the same.",
+      "choices": [
+        {"label": "60", "set": {"frame_rate": "0"}},
+        {"label": "120", "set": {"frame_rate": "1"}},
+        {"label": "144", "set": {"frame_rate": "2"}},
+        {"label": "240", "set": {"frame_rate": "3"}},
+        {"label": "Unlimited", "set": {"frame_rate": "4"}}
+      ],
+      "defaults": {"frame_rate": "0"}
+    },
+    {
       "id": "renderer",
       "label": "Renderer",
       "group": "Troubleshooting",

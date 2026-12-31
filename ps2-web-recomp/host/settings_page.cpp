@@ -202,7 +202,7 @@ void draw() {
     }
     else if (g_row == 16) text(x0 + 28, y1 - 58, "Off: the left stick turns you during attacks.", kGold);
     else if (g_row == 17) text(x0 + 28, y1 - 58, "It brings your horse. Hold it to get on. Keyboard: 3.", kGold);
-    else if (g_row == 12) text(x0 + 28, y1 - 58, "Shadows, light, glow. One by one: Options, GRAPHICS, R1.", kGold);
+    else if (g_row == 12) text(x0 + 28, y1 - 58, "One by one: Options, GRAPHICS, R1.", kGold);
     text(x0 + 28, y1 - 34, "Arrows: select and change     F10: close", kDim);
     ps2::set_overlay(g_px.data());
     // PS2_PAGE_DUMP=<file> (test aid, with PS2_PAGE_KEYS): the page's pixels each time it is drawn,
