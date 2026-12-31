@@ -50,7 +50,7 @@ double tween_rate() {
 // Finding the parts again took too long for some pictures in a row (tween_take): so many go by without pictures in between, and the
 // game keeps its speed.
 std::atomic<int> g_tween_rest{0};
-constexpr double kTweenMost = 9.0;  // ms
+const double kTweenMost = [] { const char *e = std::getenv("PS2_TWEEN_MOST"); return e ? std::atof(e) : 9.0; }();  // ms (test aid: less, and it rests here too)
 
 bool tween_wanted() {
     if (g_tween_rest.load(std::memory_order_relaxed) > 0 && !tween_options().forced) {
@@ -1141,6 +1141,17 @@ void tween_picture(TweenKept &k, Job &shown, float t, bool again) {
     ++g_clock.shown, g_shown_pictures.fetch_add(1);
 }
 
+// The same picture once more: nothing in it moves (a page of a menu, a film), and the rate asked for is kept all the same.
+void tween_same(Job &shown) {
+    g_clock.under_way.fetch_add(1);
+    execute(shown);
+    WGPUQueueWorkDoneCallbackInfo cb = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowProcessEvents;
+    cb.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void *, void *) { g_clock.under_way.fetch_sub(1); };
+    wgpuQueueOnSubmittedWorkDone(g_queue, cb);
+    ++g_clock.shown, g_shown_pictures.fetch_add(1);
+}
+
 // The game shows a picture: all its moments, one after the other.
 void tween_show(Job &shown) {
     TweenClock &c = g_clock;
@@ -1150,13 +1161,22 @@ void tween_show(Job &shown) {
         if (c.kept[i].ended && c.kept[i].frame_buffer == shown.frame_buffer) at = i;
     if (at == c.kept.size()) {
         while (!c.kept.empty() && c.kept.front().ended) tween_once(c.kept.front()), c.kept.pop_front();
-        execute(shown);
-        ++g_clock.shown, g_shown_pictures.fetch_add(1);
-        return;
+        if (tween_options().forced) {
+            execute(shown);
+            ++g_clock.shown, g_shown_pictures.fetch_add(1);
+            return;
+        }
+        at = 0;
     }
-    for (; at; --at) tween_once(c.kept.front()), c.kept.pop_front();
-    TweenKept k = std::move(c.kept.front());
-    c.kept.pop_front();
+    TweenKept k;  // (nothing of it is kept: a film, or a picture shown before)
+    const bool film = c.kept.empty() || !c.kept.front().ended || c.kept[at].frame_buffer != shown.frame_buffer;
+    if (!film) {
+        for (; at; --at) tween_once(c.kept.front()), c.kept.pop_front();
+        k = std::move(c.kept.front());
+        c.kept.pop_front();
+    } else {
+        k.whole = false;
+    }
     ++c.pictures;
     const auto done = [&] {
         for (Job *j : k.jobs) tween_drop(j);
@@ -1206,10 +1226,7 @@ void tween_show(Job &shown) {
     const bool even = !refresh ? rate <= 1000 && std::fabs(rate / 60.0 - times) < 0.01 : std::fabs(screen.hz / 60.0 - std::round(screen.hz / 60.0)) < 0.02;
     const bool free = !refresh && rate > 1000;
     const bool only_one = !k.whole || !moves;
-    if (only_one) {
-        list[n++] = {from + dur - 1e9 / std::min(rate, 240.0), 1.0f};
-        c.next = 0;
-    } else if (even && !free) {
+    if (even && !free) {
         int each = times;
         if (refresh) {  // (a picture stands for whole refreshes)
             const int there = static_cast<int>(std::round(screen.hz / 60.0));
@@ -1242,6 +1259,12 @@ void tween_show(Job &shown) {
     }
 
     bool any = false;
+    const auto show = [&](float t) {
+        if (!only_one) tween_picture(k, shown, t, any);
+        else if (any) tween_same(shown);
+        else tween_picture(k, shown, 1.0f, false);
+        any = true;
+    };
     const auto room = [&](int most) {  // the card has not more than that to do
         wgpuDevicePoll(g_device, false, nullptr);
         return c.under_way.load() <= most;
@@ -1252,10 +1275,10 @@ void tween_show(Job &shown) {
             while (!room(1) && !th.settle.load() && static_cast<double>(tween_now()) < from + dur) std::this_thread::sleep_for(std::chrono::microseconds(100));
             const double here = static_cast<double>(tween_now());
             // (the last one is the game's own; it goes out before the next picture is due)
-            const bool last = th.settle.load() || here + 2 * c.each >= from + dur;
-            tween_picture(k, shown, last ? 1.0f : static_cast<float>(std::clamp((here - from) / dur, 0.02, 1.0)), any);
-            any = true;
+            const bool last = th.settle.load() || here + (only_one ? 1.5e6 : 2 * c.each) >= from + dur;
+            show(last ? 1.0f : static_cast<float>(std::clamp((here - from) / dur, 0.02, 1.0)));
             if (last) break;
+            if (only_one) tween_wait(here + 1e6);  // (a thousand a second of the same are enough)
         }
     } else {
         for (int i = 0; i < n; ++i) {
@@ -1263,15 +1286,13 @@ void tween_show(Job &shown) {
             if (!last && static_cast<double>(tween_now()) > list[i + 1].due) continue;  // its time has passed
             tween_wait(list[i].due);
             if (th.settle.load()) {
-                tween_picture(k, shown, 1.0f, any);
-                any = true;
+                show(1.0f);
                 break;
             }
             if (!(last && !any) && !room(refresh ? 2 : 1)) continue;  // the card has enough to do
             const double off = static_cast<double>(tween_now()) - list[i].due;
             c.worst = std::max(c.worst, off), c.late += off > 1e6;
-            tween_picture(k, shown, list[i].t, any);
-            any = true;
+            show(list[i].t);
         }
     }
     done();

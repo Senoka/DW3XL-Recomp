@@ -702,6 +702,7 @@ struct CacheWrite {
 std::vector<CacheWrite> g_cache_writes;
 std::vector<std::uint32_t> g_cache_data;
 std::uint64_t g_serial = 1;
+std::uint64_t g_picture_serial = 1;  // the first submit of the picture under way: with FRAME RATE it is drawn again from there
 
 std::uint64_t content_key(const std::uint8_t *p, std::size_t n) {
     std::uint64_t h = static_cast<std::uint64_t>(n) * 0x9E3779B97F4A7C15ull;
@@ -733,33 +734,52 @@ bool cache_find(std::uint64_t key, const std::uint8_t *bytes, std::size_t n, std
     return false;
 }
 
+// Room in the ring for a new entry. What this picture has used stays: with FRAME RATE above 60 its uploads are done again for
+// every moment, from here. (Until 1.15 only what the submit under way used was kept: once the ring was full, after some battles,
+// palettes were written over others of the same picture, and in the pictures in between people wore each other's colours.) An
+// entry that must stay is stepped over, and is then one of this lap's.
 bool cache_insert(std::uint64_t key, const std::uint8_t *bytes, std::size_t n, std::uint32_t &offset) {
+    static const std::uint32_t most = [] { const char *e = std::getenv("PS2_CACHE_WORDS"); return e ? std::min(static_cast<std::uint32_t>(std::atoi(e)), kCacheWords) : kCacheWords; }();  // (test aid: a ring that is soon full)
     const auto words = static_cast<std::uint32_t>((n + 3) / 4 + 1);
-    if (words > kCacheWords / 4) return false;
-    const auto evict_front = [] {
-        CacheEntry &front = g_cache_ring.front();
-        if (front.used == g_serial) return false;
-        const auto [first, last] = g_cache_index.equal_range(front.key);
-        for (auto it = first; it != last; ++it)
-            if (it->second == &front) {
-                g_cache_index.erase(it);
-                break;
-            }
+    if (words > most / 4) return false;
+    const auto index_of = [](const CacheEntry &entry) {
+        const auto [first, last] = g_cache_index.equal_range(entry.key);
+        auto it = first;
+        while (it != last && it->second != &entry) ++it;
+        return it == last ? g_cache_index.end() : it;
+    };
+    const auto evict_front = [&] {
+        const CacheEntry &front = g_cache_ring.front();
+        if (front.used >= g_picture_serial) return false;
+        if (const auto it = index_of(front); it != g_cache_index.end()) g_cache_index.erase(it);
         g_cache_ring.pop_front();
         return true;
     };
-    if (g_cache_head + words > kCacheWords) {
-        while (!g_cache_ring.empty() && g_cache_ring.front().offset >= g_cache_head)
-            if (!evict_front()) return false;
-        g_cache_head = 0;
+    const auto step_over = [&] {
+        const auto it = index_of(g_cache_ring.front());
+        g_cache_ring.push_back(g_cache_ring.front());
+        if (it != g_cache_index.end()) it->second = &g_cache_ring.back();
+        g_cache_ring.pop_front();
+    };
+    // The entries in front are those of the lap before that lie at or past the head, in the order they lie there.
+    for (std::size_t left = g_cache_ring.size() + 1;;) {
+        if (g_cache_head + words > most) {
+            while (!g_cache_ring.empty() && g_cache_ring.front().offset >= g_cache_head) {
+                if (!left--) return false;
+                if (!evict_front()) step_over();
+            }
+            g_cache_head = 0;
+        }
+        bool room = true;
+        while (room && !g_cache_ring.empty() && g_cache_ring.front().offset >= g_cache_head && g_cache_ring.front().offset < g_cache_head + words) {
+            if (!left--) return false;  // (all of it is in use: this one goes with the submit's own data)
+            if (evict_front()) continue;
+            g_cache_head = g_cache_ring.front().offset + g_cache_ring.front().words;
+            step_over();
+            room = false;
+        }
+        if (room) break;
     }
-    // Only entries the new one would overwrite go: those of the previous lap (at or past the head)
-    // that start inside its words. Entries behind the head are this lap's and stay. (Without the
-    // first test every insert threw the oldest entry out even with the ring nearly empty; a crowd's
-    // two dozen textures then kept evicting each other, and each re-insert whose victim was in use
-    // forced a submit: about sixteen extra submits a frame in a 300-soldier battle.)
-    while (!g_cache_ring.empty() && g_cache_ring.front().offset >= g_cache_head && g_cache_ring.front().offset < g_cache_head + words)
-        if (!evict_front()) return false;
     offset = g_cache_head;
     std::uint32_t *to = g_cache_copy.data() + offset;
     to[words - 1] = 0;
@@ -1915,14 +1935,6 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
         bool cached = cache_find(key, bytes, n, offset);
         if (!cached && ++g_cache_seen[key] >= 2) {
             cached = cache_insert(key, bytes, n, offset);
-            // The ring cannot evict its oldest entry while the pending submit reads it. A texture drawn every frame
-            // is read again before the next insert, so without a submit here the cache would take nothing new
-            // once it wraps, and every upload from then on goes through the per-submit buffer.
-            if (!cached && !g_cache_ring.empty() && g_cache_ring.front().used == g_serial) {
-                emit_all();
-                submit(nullptr);
-                cached = cache_insert(key, bytes, n, offset);
-            }
         }
         if (cached) source = 0x80000000u;
         if (g_cache_seen.size() > 65536) g_cache_seen.clear();
@@ -3493,6 +3505,7 @@ void submit(const PresentInfo *present, bool ends) {
     std::swap(job->cache_writes, g_cache_writes);
     std::swap(job->cache_data, g_cache_data);
     ++g_serial;
+    if (!g_tween || ends) g_picture_serial = g_serial;
     g_decoded_used = 0;
     g_clut_loads = 0;
     g_clut_floor = g_clut_slot;
@@ -4424,6 +4437,7 @@ std::uint32_t place_mesh(const soldier::Mesh &m) {
     if (m.placed == g_mesh_epoch) return m.at;
     const auto vw = static_cast<std::uint32_t>(m.vertices.size()), iw = static_cast<std::uint32_t>(m.influences.size());
     if (g_mesh_used + vw + iw > kMeshWords) {  // full (many battles' models): once more from the start
+        g_tween_whole = false;  // (what this picture has drawn so far cannot be drawn again: no pictures in between, this once)
         submit();
         ++g_mesh_epoch;
         g_mesh_used = 4;
@@ -4638,10 +4652,16 @@ bool draw_baked(const State &st, const std::uint32_t *recs, const std::uint16_t 
 }
 
 // ---- FRAME RATE: where pictures begin and end (tween.inl)
+// (What is read and written after a picture's last command, and before the next is known to have begun, is the next one's.)
+void tween_clean() {
+    g_tween_spoilt.clear();
+    std::memset(g_tween_read, 0, sizeof g_tween_read), std::memset(g_tween_written, 0, sizeof g_tween_written);
+}
 void tween_close() {
     if (!g_tween_open) return;
     g_tween_open = false;
     submit(nullptr, true);
+    tween_clean();
     g_tween_whole = false;  // (more to the same frame, before the other's turn, is no picture of its own)
 }
 void tween_open() {
@@ -4655,8 +4675,6 @@ void tween_open() {
         for (const Range &r : g_tween_spoilt) bytes += r.hi - r.lo;
         std::fprintf(stderr, "[tween] textures written after they were read: %llu in 120 pictures, %zu in the last (%llu bytes)\n", static_cast<unsigned long long>(std::exchange(g_tween_spoils, 0)), g_tween_spoilt.size(), static_cast<unsigned long long>(bytes));
     }
-    g_tween_spoilt.clear();
-    std::memset(g_tween_read, 0, sizeof g_tween_read), std::memset(g_tween_written, 0, sizeof g_tween_written);
 }
 void tween_switch() {
     const bool want = tween_wanted();
@@ -4665,6 +4683,7 @@ void tween_switch() {
     drain();
     if (want && g_tween_state != 1) return;
     g_tween = want;
+    tween_clean();
     g_tween_margin = want ? kTweenMargin : 0;
     ++g_setup_generation;  // (the setups' names are made anew)
     if (!want) {
@@ -4925,6 +4944,13 @@ void local_copy(const State &s) {
     mark_rendered(pages(static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, static_cast<std::uint32_t>(buf >> 56) & 0x3Fu,
                         static_cast<int>(pos >> 32) & 0x7FF, static_cast<int>(pos >> 48) & 0x7FF, (static_cast<int>(pos >> 32) & 0x7FF) + static_cast<int>(w) - 1,
                         (static_cast<int>(pos >> 48) & 0x7FF) + static_cast<int>(h) - 1));
+    if (g_tween) {
+        const auto place = [&](unsigned at, unsigned from) {
+            const int x = static_cast<int>(pos >> from) & 0x7FF, y = static_cast<int>(pos >> (from + 16)) & 0x7FF;
+            return region(static_cast<std::uint32_t>(buf >> at) & 0x3FFFu, static_cast<std::uint32_t>(buf >> (at + 16)) & 0x3Fu, static_cast<std::uint32_t>(buf >> (at + 24)) & 0x3Fu, x, y, x + static_cast<int>(w) - 1, y + static_cast<int>(h) - 1);
+        };
+        tween_reads(place(0, 0)), tween_writes(place(32, 32));
+    }
     const std::uint32_t read = push_params({static_cast<std::uint32_t>(buf) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 16) & 0x3Fu, static_cast<std::uint32_t>(buf >> 24) & 0x3Fu,
                                             static_cast<std::uint32_t>(pos) & 0x7FFu, static_cast<std::uint32_t>(pos >> 16) & 0x7FFu, w, h});
     const std::uint32_t write = push_params({static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, static_cast<std::uint32_t>(buf >> 56) & 0x3Fu,

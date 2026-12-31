@@ -818,6 +818,14 @@
       "defaults": {"horse_pickup": "0"}
     },
     {
+      "id": "show_fps",
+      "label": "Show Fps",
+      "group": "Picture",
+      "help": "The pictures drawn each second, in the corner of the screen.",
+      "choices": [{"label": "Off", "set": {"show_fps": "0"}}, {"label": "On", "set": {"show_fps": "1"}}],
+      "defaults": {"show_fps": "0"}
+    },
+    {
       "id": "fx_shadows",
       "label": "Shadows",
       "group": "Effects",

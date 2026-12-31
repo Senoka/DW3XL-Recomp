@@ -371,7 +371,7 @@ constexpr const char *kLabels[kRows] = {"VIEW DISTANCE", "TROOP DISTANCE", "SOLD
 // Top to bottom. The page is round: the long names sit where it is widest.
 constexpr Row option(settings::Option o) { return static_cast<Row>(kFirstOption + o); }
 const std::vector<Row> kOrders[2] = {
-    {kResolution, option(settings::kOptScreen), kWide, kSmooth, kFsr, option(settings::kOptGround), kView, kTroops, kSoldiersShown, kModels, kCpu, option(settings::kOptRate), option(settings::kOptSkip), option(settings::kOptVsync), option(settings::kOptRenderer), kDefault, kBack},
+    {kResolution, option(settings::kOptScreen), kWide, kSmooth, kFsr, option(settings::kOptGround), kView, kTroops, kSoldiersShown, kModels, kCpu, option(settings::kOptRate), option(settings::kOptRateShown), option(settings::kOptSkip), option(settings::kOptVsync), option(settings::kOptRenderer), kDefault, kBack},
     {kBattle, kSquad, kFighting, kFov, kAngle, option(settings::kOptStick), kSpeed, option(settings::kOptAttackCamera), kTurn, kCall, option(settings::kOptPickup), option(settings::kOptNames), option(settings::kOptAllyBars), option(settings::kOptBars),
      option(settings::kOptMusouPause), option(settings::kOptReward), kSounds, option(settings::kOptVoices), option(settings::kOptReach), kDefault, kBack}};
 const settings::OptionRow *option_of(Row row) { return row >= kFirstOption ? &settings::kOptionRows[static_cast<std::size_t>(row - kFirstOption)] : nullptr; }

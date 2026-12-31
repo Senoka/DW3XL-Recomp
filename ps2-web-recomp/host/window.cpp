@@ -697,15 +697,20 @@ void show_speed() {
         const std::size_t used = std::strlen(title);
         std::snprintf(title + used, sizeof title - used, "  (emu paced %.0f%%)", (g_paced_ms.load() - paced_start) / (seconds * 10.0));
     }
+    // What is seen each second: with FRAME RATE above 60 every picture, else the game's own.
+    const double made = game != game_start ? static_cast<double>(game - game_start) / seconds : static_cast<double>(frames) / seconds;
+    const double rate = pictures > 1 ? pictures : std::min(made, static_cast<double>(frames) / seconds);
     // PS2_WINDOW_TITLE=<name> (the ready-to-play package): the game's name and its speed; the numbers stay in the log.
     if (const char *name = std::getenv("PS2_WINDOW_TITLE")) {
         char plain[256];
-        const double made = game != game_start ? static_cast<double>(game - game_start) / seconds : static_cast<double>(frames) / seconds;
-        std::snprintf(plain, sizeof plain, "%s   %.0f fps", name, pictures > 61 ? pictures : std::min(made, static_cast<double>(frames) / seconds));
+        std::snprintf(plain, sizeof plain, "%s   %.0f FPS", name, rate);
         SDL_SetWindowTitle(g_window, plain);
     } else {
-        SDL_SetWindowTitle(g_window, title);
+        char first[320];  // (the game's own speed, 60 at best, comes after what is really shown)
+        std::snprintf(first, sizeof first, "%.0f FPS   game speed%s", rate, title + 15);
+        SDL_SetWindowTitle(g_window, first);
     }
+    settings_page::show_rate(rate);
     static int updates = 0;
     static const int every = std::getenv("PS2_SPEED_EVERY") ? std::max(1, std::atoi(std::getenv("PS2_SPEED_EVERY"))) : 10;
     // A slow second is told at once, and the one after it.

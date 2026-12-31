@@ -247,15 +247,72 @@ void change(int dir) {
     ps2::settings::set(v);
 }
 
+// SHOW FPS: the number over every picture, in the game's font, twice as fine as the page. In 16:9 the picture's 640 columns
+// are wider than the letters were made for: they get three quarters of theirs.
+int g_rate = 0;       // the last second's
+int g_rate_up = -1;   // the number that is up; -1: none
+void draw_rate() {
+    const bool on = ps2::settings::get().options[kOptRateShown] && g_rate > 0 && load_font();
+    if (!on) {
+        if (g_rate_up >= 0) ps2::set_overlay(nullptr);
+        g_rate_up = -1;
+        return;
+    }
+    if (g_rate_up == g_rate) return;
+    g_rate_up = g_rate;
+    constexpr int kTimes = 2, kWide = kW * kTimes, kHigh = kH * kTimes;
+    static std::vector<std::uint32_t> px;
+    px.assign(static_cast<std::size_t>(kWide) * kHigh, 0);
+    const std::string s = std::to_string(g_rate) + " FPS";
+    const double across = ps2::g_options.widescreen ? 0.75 : 1.0;
+    const auto letters = [&](double at, double down, bool dark) {
+        for (const char ch : s) {
+            if (ch == ' ') {
+                at += 7 * across;
+                continue;
+            }
+            const int g = ch - 0x20, w = g_font.width[static_cast<std::size_t>(g)], cx = (g % 16) * 16, cy = (g / 16) * 24, left = g_font.left[static_cast<std::size_t>(g)];
+            const auto dot = [&](int x, int y) { return x < 0 || y < 0 || x > 15 || y > 23 ? 0.0 : static_cast<double>(g_font.alpha[static_cast<std::size_t>((cy + y) * 256 + cx + x)]); };
+            for (int y = static_cast<int>(down * kTimes); y < static_cast<int>((down + 24) * kTimes); ++y)
+                for (int x = static_cast<int>(at * kTimes) - 1; x < static_cast<int>((at + (w + 1) * across) * kTimes); ++x) {
+                    const double u = ((x + 0.5) / kTimes - at) / across + left - 0.5, v = (y + 0.5) / kTimes - down - 0.5;
+                    const int iu = static_cast<int>(std::floor(u)), iv = static_cast<int>(std::floor(v));
+                    const double fu = u - iu, fv = v - iv;
+                    const int a = static_cast<int>((dot(iu, iv) * (1 - fu) + dot(iu + 1, iv) * fu) * (1 - fv) + (dot(iu, iv + 1) * (1 - fu) + dot(iu + 1, iv + 1) * fu) * fv);
+                    if (a <= 0 || x < 0 || y < 0 || x >= kWide || y >= kHigh) continue;
+                    std::uint32_t &d = px[static_cast<std::size_t>(y) * kWide + static_cast<std::size_t>(x)];
+                    if (dark) {
+                        d = std::max(d, static_cast<std::uint32_t>(a) << 24);
+                    } else {
+                        const std::uint32_t c = static_cast<std::uint32_t>(kText.r * a / 255);
+                        d = std::max(d >> 24, static_cast<std::uint32_t>(a)) << 24 | c << 16 | c << 8 | c;
+                    }
+                }
+            at += (w + 2) * across;
+        }
+    };
+    constexpr double kLeft = 12, kDown = 8;
+    letters(kLeft + 1, kDown + 1, true);
+    letters(kLeft, kDown, false);
+    ps2::set_overlay(px.data(), kTimes);
+}
+
 void close_page() {
     g_open = false;
     ps2::set_overlay(nullptr);
+    g_rate_up = -1;
+    draw_rate();
     if (!ps2::settings::save()) std::fprintf(stderr, "[settings] not saved (no --settings file)\n");
 }
 
 }
 
 bool open() { return g_open; }
+
+void show_rate(double pictures) {
+    g_rate = static_cast<int>(pictures + 0.5);
+    if (!g_open) draw_rate();
+}
 
 bool key_named(const char *name) {
     static const struct {

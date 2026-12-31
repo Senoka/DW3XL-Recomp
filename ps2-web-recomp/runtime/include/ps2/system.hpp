@@ -123,7 +123,7 @@ bool attach_window(const WindowTarget &target);
 // Opens and, after a moment, closes the disc tray (a disc swap onto the same image).
 void cycle_disc_tray();
 // Host overlay over the game picture: 640x448 RGBA, or nullptr to hide (GPU presentation only).
-void set_overlay(const std::uint32_t *rgba);
+void set_overlay(const std::uint32_t *rgba, std::uint32_t times = 1);  // times: that many times as fine
 void resize_window(std::uint32_t width, std::uint32_t height);
 void set_wait_for_refresh(bool wait);   // whether pictures wait for the screen
 // Waits (at most a couple of seconds) until no frame is on its way to the window any more. Call

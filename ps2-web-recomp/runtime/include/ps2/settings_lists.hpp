@@ -29,7 +29,7 @@ inline constexpr std::array<std::uint32_t, 6> kFighters{5, 8, 10, 15, 20, 0};
 
 // Settings with a few named steps, the first of them 0. `usual`: where they start, which is the original game, except for
 // the stick's camera and the screen, which have nothing to do with it. `page`: 0 = GRAPHICS, 1 = BATTLE (dw3_menu.cpp).
-enum Option { kOptScreen, kOptVsync, kOptRate, kOptRenderer, kOptSkip, kOptGround, kOptStick, kOptAttackCamera, kOptNames, kOptAllyBars, kOptBars, kOptMusouPause, kOptReward, kOptVoices, kOptReach, kOptPickup, kOptions };
+enum Option { kOptScreen, kOptVsync, kOptRate, kOptRenderer, kOptSkip, kOptGround, kOptStick, kOptAttackCamera, kOptNames, kOptAllyBars, kOptBars, kOptMusouPause, kOptReward, kOptVoices, kOptReach, kOptPickup, kOptRateShown, kOptions };
 struct OptionRow {
     const char *key, *label, *about, *note;
     int page, usual, count;
@@ -52,6 +52,7 @@ inline constexpr std::array<OptionRow, kOptions> kOptionRows{{
     {"sounds_at_once", "SOUNDS AT ONCE", "How many sounds play together.", "", 1, 0, 3, {"Original", "2x", "3x"}},
     {"sound_distance", "SOUND DISTANCE", "How far away you hear a battle.", "", 1, 0, 4, {"Original", "2x", "3x", "4x"}},
     {"horse_pickup", "HORSE PICKUP", "Riding over an item picks it up.", "", 1, 0, 2, {"Off", "On"}},
+    {"show_fps", "SHOW FPS", "The pictures drawn each second,\nin the corner of the screen.", "", 0, 0, 2, {"Off", "On"}},
 }};
 using Options = std::array<std::uint8_t, kOptions>;
 inline constexpr Options kUsualOptions = [] { Options o{}; for (std::size_t i = 0; i < o.size(); ++i) o[i] = static_cast<std::uint8_t>(kOptionRows[i].usual); return o; }();

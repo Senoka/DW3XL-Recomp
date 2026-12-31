@@ -646,12 +646,12 @@ int run() {
 
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return gs::display(rgba, width, height); }
 void cycle_disc_tray() { iop::kernel::cycle_tray(); }
-void set_overlay(const std::uint32_t *rgba) {
+void set_overlay(const std::uint32_t *rgba, std::uint32_t times) {
     std::lock_guard<std::mutex> lock(g_overlay_copy_mutex);
-    if (rgba) g_overlay_copy.assign(rgba, rgba + 640 * 448);
+    if (rgba && times == 1) g_overlay_copy.assign(rgba, rgba + 640 * 448);
     else g_overlay_copy.clear();
 #ifdef PS2_GPU
-    gs::gpu::set_overlay(rgba, 1);
+    gs::gpu::set_overlay(rgba, times);
 #endif
 }
 bool attach_window(const WindowTarget &t) { return gs::attach_window(static_cast<int>(t.kind), t.display, t.window, t.surface, t.selector, t.width, t.height, t.wait_for_refresh); }

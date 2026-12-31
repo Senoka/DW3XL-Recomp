@@ -2,6 +2,13 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.16 (2026-12-31)
+
+- **FRAME RATE counts everywhere**: still menu pages, the pause menu and movies stayed at 60 with a higher setting. They follow it now. The game's own speed stays the same.
+- **SHOW FPS**: the pictures drawn each second, in the corner of the screen. On the first GRAPHICS page, off at the start.
+- The window's title shows the same number.
+- **Fixed:** with FRAME RATE above 60, people's clothes could flicker in wrong colors after several battles in one sitting.
+
 ## 1.15 (2026-12-30)
 
 - **All menus fill a 16:9 screen**: the title, stage and officer selection, the briefing, the pause menu, Options, the data base, the results. Nothing is stretched: what is at a page's edges goes on to both sides. Movies are still 4:3.

@@ -38,9 +38,9 @@ preset_names = re.findall(r'"([^"]+)"', re.search(r'kPresetNames\{([^}]+)\}', te
 presets = [[v.strip() for v in row.split(',')] for row in re.findall(r'\{((?:\d+, )+\d+)\}', text[text.index('kPresets{{'):text.index('kPresets{{') + 900])]
 options = [(key, label, about.replace('\\n', ' '), re.findall(r'"([^"]+)"', names)) for key, label, about, names in
            re.findall(r'\{"(\w+)", "([^"]+)", "([^"]+)", "[^"]*", \d+, \d+, \d+, \{([^}]+)\}\}', text)]
-OPTION_GROUPS = {'vsync': 'Picture', 'frame_rate': 'Picture', 'renderer': 'Troubleshooting', 'frame_skip': 'Picture', 'ground_detail': 'Picture', 'stick_camera': 'Picture', 'attack_camera': 'Picture'}
+OPTION_GROUPS = {'vsync': 'Picture', 'frame_rate': 'Picture', 'show_fps': 'Picture', 'renderer': 'Troubleshooting', 'frame_skip': 'Picture', 'ground_detail': 'Picture', 'stick_camera': 'Picture', 'attack_camera': 'Picture'}
 OPTION_LABELS = {'names_and_life': 'Names and Life', 'sounds_at_once': 'Sounds at Once'}
-assert len(effects) == 22 and len(options) == 16 and len(presets) == len(preset_names) == 5 and all(len(p) == 20 for p in presets)
+assert len(effects) == 22 and len(options) == 17 and len(presets) == len(preset_names) == 5 and all(len(p) == 20 for p in presets)
 
 
 def fx(preset):
