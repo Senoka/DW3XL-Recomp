@@ -20,6 +20,13 @@ override RASTER_TEST: u32 = 0u;
 // PS2_LIST_CAP=n (probe, wrong picture): walk at most n primitives of each tile list.
 override LIST_CAP: u32 = 0u;
 
+// The same programs without what a batch has no use for (gpu.cpp lean_of): a program this size keeps so much at hand for
+// each pixel that the card works on few of them at a time. 0: everything. 1: triangles and sprites, a 32-bit frame, decoded
+// textures, the pixel cache, none of the rarer tests. 2: as 1, and the smooth look of letters and menu pictures. 3: one
+// sprite without a texture that fills colour and z outright (the picture's clear). 4: as 1, for many solid triangles over
+// each other (raster's search for the one in front).
+override LEAN: u32 = 0u;
+
 const PSMCT32: u32 = 0x00u;
 const PSMCT24: u32 = 0x01u;
 const PSMCT16: u32 = 0x02u;
@@ -591,7 +598,7 @@ fn load_texel(l: Loc, k: u32) -> u32 {
 fn fetch(s: Setup, xi: i32, yi: i32, k: u32) -> u32 {
     let x = texel_x(s, xi);
     let y = texel_y(s, yi);
-    if (s.dec != 0xFFFFFFFFu) {
+    if (LEAN != 0u || s.dec != 0xFFFFFFFFu) {
         // Bit 31: the decoded texture holds CLUT indices shared by every palette, four to a word
         // (see plan_decodes and decode).
         if ((s.dec & 0x80000000u) != 0u) {
@@ -604,6 +611,14 @@ fn fetch(s: Setup, xi: i32, yi: i32, k: u32) -> u32 {
 }
 
 fn convert(s: Setup, raw: u32) -> u32 {
+    if (LEAN != 0u) {  // (only CLUT indices come here)
+        let eight = s.tpsm == 0x13u || s.tpsm == 0x1Bu;
+        let e = clut[s.clut * CLUT_ENTRIES + select(((s.csa & 15u) * 16u + (raw & 15u)) & 511u, raw & 255u, eight)];
+        if (s.cpsm == PSMCT32 || s.cpsm == PSMCT24) {
+            return e;
+        }
+        return expand16(e, s);
+    }
     switch s.tpsm {
         case 0x00u, 0x30u {
             return raw;
@@ -713,7 +728,7 @@ fn sample_smooth(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
 }
 
 fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
-    if (has(s, F_SMOOTH) && smooth_box.z >= smooth_box.x) {
+    if (LEAN != 1u && LEAN != 4u && has(s, F_SMOOTH) && smooth_box.z >= smooth_box.x) {
         return sample_smooth(s, uin, vin, k);
     }
     if (!has(s, F_BILINEAR)) {
@@ -791,14 +806,14 @@ var<private> zf_dirty: bool = false;
 var<private> zf_new: u32 = 0u;
 
 fn fb_load(l: Loc, k: u32) -> u32 {
-    if (pc_on) {
+    if (LEAN != 0u || pc_on) {
         return pc_fb;
     }
     return load_at(l, k);
 }
 
 fn fb_store(l: Loc, k: u32, value: u32) {
-    if (pc_on) {
+    if (LEAN != 0u || pc_on) {
         pc_fb = value & l.mask;
         pc_fb_dirty = true;
         return;
@@ -807,14 +822,14 @@ fn fb_store(l: Loc, k: u32, value: u32) {
 }
 
 fn z_load(l: Loc, k: u32) -> u32 {
-    if (pc_on) {
+    if (LEAN != 0u || pc_on) {
         return pc_z;
     }
     return load_at(l, k);
 }
 
 fn z_store(l: Loc, k: u32, value: u32) {
-    if (pc_on) {
+    if (LEAN != 0u || pc_on) {
         pc_z = value & l.mask;
         pc_z_dirty = true;
         return;
@@ -824,6 +839,9 @@ fn z_store(l: Loc, k: u32, value: u32) {
 
 fn read_frame(s: Setup, l: Loc, k: u32) -> u32 {
     let raw = fb_load(l, k);
+    if (LEAN != 0u) {
+        return raw;
+    }
     switch s.fpsm {
         case 0x01u {
             return raw | 0x80000000u;
@@ -850,6 +868,10 @@ fn pack16(v: u32) -> u32 {
 }
 
 fn write_frame(s: Setup, l: Loc, k: u32, c: u32, mask: u32) {
+    if (LEAN != 0u) {
+        fb_store(l, k, (c & ~mask) | (pc_fb & mask));
+        return;
+    }
     switch s.fpsm {
         case 0x02u, 0x0Au {
             let old = fb_load(l, k);
@@ -927,15 +949,19 @@ fn sample_wide(s: Setup, u: f32, v: f32, q: f32, k: u32) -> u32 {
     return mean.x | (mean.y << 8u) | (mean.z << 16u) | (select(mean.w, t >> 24u, has(s, F_ATE)) << 24u);  // (what has holes keeps their edges)
 }
 
+// The pixel the sample is kept at. Under the upscaler it is drawn for another, and a sample or two to the right of the picture or
+// below it would count as inside: what is kept there is the other frame, or the z buffer.
+var<private> kept: vec2<i32>;
+
 fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
-    if (x < s.scax0 || x > s.scax1 || y < s.scay0 || y > s.scay1) {
+    if (x < s.scax0 || x > s.scax1 || y < s.scay0 || y > s.scay1 || kept.x > s.scax1 || kept.y > s.scay1) {
         return;
     }
     let scanmsk = mode(s, 28u, 2u);
-    if (scanmsk == 2u && (y & 1) == 0) {
+    if (LEAN == 0u && scanmsk == 2u && (y & 1) == 0) {
         return;
     }
-    if (scanmsk == 3u && (y & 1) != 0) {
+    if (LEAN == 0u && scanmsk == 3u && (y & 1) != 0) {
         return;
     }
     let z = min(at.z, s.zmax);
@@ -944,7 +970,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
 
     var dst = 0u;
     var have_dst = false;
-    if (has(s, F_DATE)) {
+    if (LEAN == 0u && has(s, F_DATE)) {
         dst = read_frame(s, fl, k);
         have_dst = true;
         if (((dst & 0x80000000u) != 0u) != has(s, F_DATM)) {
@@ -993,7 +1019,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
         }
         var t = 0x80808080u;
         if (RASTER_TEST != 3u) {
-            if (tex_places > 1.0 && !has(s, F_FST) && has(s, F_BILINEAR) && at.q != 0.0) {
+            if (LEAN == 0u && tex_places > 1.0 && !has(s, F_FST) && has(s, F_BILINEAR) && at.q != 0.0) {
                 t = sample_wide(s, u, v, at.q, k);
             } else {
                 t = sample(s, u, v, k);
@@ -1100,13 +1126,14 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
         }
     }
 
-    if (smooth_cover < 100.0 && has(s, F_ABE)) {
+    if (LEAN != 1u && LEAN != 4u && smooth_cover < 100.0 && has(s, F_ABE)) {
         write_z = false;
     }
 
+    var alone = true;  // nothing of what was there shows through
     if (write_fb) {
         let colclamp = has(s, F_COLCLAMP);
-        if (has(s, F_ABE) && (!has(s, F_PABE) || (a & 0x80) != 0)) {
+        if (has(s, F_ABE) && (LEAN != 0u || !has(s, F_PABE) || (a & 0x80) != 0)) {
             if (!have_dst) {
                 dst = read_frame(s, fl, k);
             }
@@ -1141,6 +1168,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
             } else if (bd == 1u) {
                 dv = cd;
             }
+            alone = (ba != 1u && bb != 1u && bc != 1u && bd != 1u) || (ba == 0u && bb == 1u && bd == 1u && cc == 128);
             var o = (((av - bv) * cc) >> vec3<u32>(7u)) + dv;
             if (colclamp) {
                 o = clamp(o, vec3<i32>(0), vec3<i32>(255));
@@ -1156,13 +1184,14 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
             b = b & 0xFF;
         }
         var out_a = u32(a & 0xFF);
-        if (has(s, F_FBA)) {
+        if (LEAN == 0u && has(s, F_FBA)) {
             out_a = out_a | 0x80u;
         }
         var mask = s.fbmsk;
         if (!write_alpha) {
             mask = mask | 0xFF000000u;
         }
+        covers_all = alone && mask == 0u && write_z && zte;
         if (RASTER_TEST != 4u) {
             write_frame(s, fl, k, u32(r) | (u32(g) << 8u) | (u32(b) << 16u) | (out_a << 24u), mask);
         }
@@ -1237,6 +1266,40 @@ fn edge_in(w: f32, inclusive: u32) -> bool {
     return w > 0.0 || (w == 0.0 && inclusive != 0u);
 }
 
+// plot() gave the pixel its colour and z outright: whatever was drawn before it there does not matter.
+var<private> covers_all: bool;
+
+// The z a triangle has at a pixel, as shade_at() works it out, or NO_Z where the pixel is not in it.
+const NO_Z: u32 = 0xFFFFFFFFu;
+fn triangle_z(p: u32, head: u32, v0: u32, px: f32, py: f32) -> u32 {
+    let v1 = v0 + VERTEX_WORDS;
+    let v2 = v1 + VERTEX_WORDS;
+    let x0 = fat(v0);
+    let y0 = fat(v0 + 1u);
+    let x1 = fat(v1);
+    let y1 = fat(v1 + 1u);
+    let x2 = fat(v2);
+    let y2 = fat(v2 + 1u);
+    let inv = fat(p + 3u);
+    let w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) * inv;
+    let w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) * inv;
+    let c2 = ((x0 - px) * (y1 - py) - (x1 - px) * (y0 - py)) * inv;
+    let inclusive = head >> 18u;
+    if (!edge_in(w0, inclusive & 1u) || !edge_in(w1, inclusive & 2u) || !edge_in(c2, inclusive & 4u)) {
+        return NO_Z;
+    }
+    let w2 = 1.0 - w0 - w1;
+    let e0 = data[v0 + 7u] >> 8u;
+    if (zf_at != 0u && (e0 & 0x80u) != 0u) {
+        let f0 = f32(e0 & 0xFu);
+        let f1 = f32((data[v1 + 7u] >> 8u) & 0xFu);
+        let f2 = f32((data[v2 + 7u] >> 8u) & 0xFu);
+        let fine = f32(data[v0 + 2u]) * 16.0 + f0 + (fat(p + 5u) * 16.0 + f1 - f0) * w1 + (fat(p + 6u) * 16.0 + f2 - f0) * w2;
+        return min(u32(max(fine, 0.0)), 0xFFFFFu) >> 4u;
+    }
+    return z_at(data[v0 + 2u], fat(p + 5u) * w1 + fat(p + 6u) * w2);
+}
+
 // p: the record's first word, head: its word 0, v0: its first vertex's first word.
 fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     let kind = (head >> 16u) & 3u;
@@ -1249,7 +1312,7 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
     switch kind {
         case 0u {
             let v2 = v1 + VERTEX_WORDS;
-            if (SCALE > 1u && has(s, F_SMOOTH) && !has(s, F_BILINEAR)) {
+            if (LEAN != 1u && LEAN != 4u && SCALE > 1u && has(s, F_SMOOTH) && !has(s, F_BILINEAR)) {
                 smooth_box = box_of(s, v0, v1, v2);
             }
             let x0 = fat(v0);
@@ -1269,7 +1332,7 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
             let w2 = 1.0 - w0 - w1;
             let c = vertex_attr(select(v0, v2, flat)) * w0 + vertex_attr(select(v1, v2, flat)) * w1 + vertex_attr(v2) * w2;
             let t = vertex_tex(v0) * w0 + vertex_tex(v1) * w1 + vertex_tex(v2) * w2;
-            if (prm(15u) > 1u) {
+            if (LEAN == 0u && prm(15u) > 1u) {
                 let step = inv / select(f32(SCALE), bitcast<f32>(prm(12u)), prm(12u) != 0u);
                 let t0 = vertex_tex(v0).xyz;
                 let t1 = vertex_tex(v1).xyz;
@@ -1325,7 +1388,7 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
                 dv = dv / q * f32(1u << s.th);
             }
             // Only where a texel is wider than a pixel: smaller, it would lose what little there is.
-            let smooth_it = SCALE > 1u && has(s, F_SMOOTH) && abs(du) <= abs(dx) * 0.95 * f32(SCALE) && abs(dv) <= abs(dy) * 0.95 * f32(SCALE);
+            let smooth_it = LEAN != 1u && LEAN != 4u && SCALE > 1u && has(s, F_SMOOTH) && abs(du) <= abs(dx) * 0.95 * f32(SCALE) && abs(dv) <= abs(dy) * 0.95 * f32(SCALE);
             if (smooth_it) {
                 var start = vec2<f32>(a.x, a.y);
                 if (has(s, F_FST)) {
@@ -1364,6 +1427,9 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
             at = Attr(c.x, c.y, c.z, c.w, a.x + (b.x - a.x) * tx, a.y + (b.y - a.y) * ty, b.z, b.w, data[v1 + 2u]);
         }
         case 2u {
+            if (LEAN != 0u) {
+                return;
+            }
             zf_new = 0u;
             let x0 = fat(v0);
             let y0 = fat(v0 + 1u);
@@ -1404,6 +1470,9 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
             at = Attr(c.x, c.y, c.z, c.w, tex.x, tex.y, tex.z, tex.w, z_at(data[v0 + 2u], fat(p + 6u) * t));
         }
         default {
+            if (LEAN != 0u) {
+                return;
+            }
             zf_new = 0u;
             if (x != i32(data[p + 5u]) || y != i32(data[p + 6u])) {
                 return;
@@ -1572,6 +1641,7 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
         vx = i32(px);
         vy = i32(py);
     }
+    kept = vec2<i32>(x, y);
     let first = data[tile + 1u];
     var count = data[tile + 3u] - first;
     if (LIST_CAP != 0u) {
@@ -1598,13 +1668,38 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
     th_zl = addr(batch_zf, u32(x), u32(y));
     let pc_fl = th_fl;
     let pc_zl = th_zl;
-    if (prm(9u) != 0u) {
+    if (prm(11u) != 0u && x < 640 && y < 256) {
+        zf_at = prm(11u) + (u32(y) * 640u + u32(x)) * SCALE * SCALE + k + 1u;
+    }
+    if (LEAN == 3u) {
+        let h = data[lists + (first >> 1u)] >> ((first & 1u) * 16u);
+        let p = prims + (h & 0xFFFFu) * PRIM_WORDS;
+        let v0 = verts + data[p + 4u] * VERTEX_WORDS;
+        let x0 = fat(v0);
+        let y0 = fat(v0 + 1u);
+        let x1 = x0 + fat(p + 5u);
+        let y1 = y0 + fat(p + 6u);
+        let lo = data[p + 1u];
+        let hi = data[p + 2u];
+        if (count == 0u || vx < i32(lo & 0xFFFFu) || vy < i32(lo >> 16u) || vx > i32(hi & 0xFFFFu) || vy > i32(hi >> 16u)
+            || vx < s0.scax0 || vx > s0.scax1 || vy < s0.scay0 || vy > s0.scay1 || x > s0.scax1 || y > s0.scay1
+            || (SCALE > 1u && (f32(vx) < min(x0, x1) || f32(vx) >= max(x0, x1) || f32(vy) < min(y0, y1) || f32(vy) >= max(y0, y1)))) {
+            return;
+        }
+        let z = min(data[v0 + VERTEX_WORDS + 2u], s0.zmax);
+        store(pc_fl, k, data[v0 + VERTEX_WORDS + 3u]);
+        store(pc_zl, k, z & pc_zl.mask);
+        if (zf_at != 0u) {
+            scratch[zf_at - 1u] = z << 4u;
+        }
+        return;
+    }
+    if (LEAN != 0u || prm(9u) != 0u) {
         pc_fb = load_at(pc_fl, k);
         pc_z = load_at(pc_zl, k);
         pc_on = true;
     }
-    if (prm(11u) != 0u && x < 640 && y < 256) {
-        zf_at = prm(11u) + (u32(y) * 640u + u32(x)) * SCALE * SCALE + k + 1u;
+    if (zf_at != 0u) {
         zf_old = scratch[zf_at - 1u];
     }
     for (var base = 0u; base < count; base = base + 256u) {
@@ -1619,7 +1714,82 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
             wg_vertex[flat] = verts + data[p + 4u] * VERTEX_WORDS;
         }
         workgroupBarrier();
-        for (var j = 0u; j < n; j = j + 1u) {
+        // A field is painted from the back: the sky, what is far off, the ground, the walls, three or four times over, and a
+        // texture's texels are what a pixel costs. So first, without them, the last triangle that is in front of everything
+        // before it, whatever that may turn out to be. If it fills the pixel outright, the walk begins with it. If not (a hole
+        // in it, or glass), all is put back and the walk begins at the beginning.
+        var begin = 0u;
+        if (LEAN == 4u) {
+            var bound = pc_z & s0.zmax;
+            var front = 0u;
+            var row = NO_Z;
+            var whole = false;
+            var writes_z = false;
+            for (var j = 0u; j < n; j = j + 1u) {
+                let lo = wg_lo[j];
+                let hi = wg_hi[j];
+                if (vx < i32(lo & 0xFFFFu) || vy < i32(lo >> 16u) || vx > i32(hi & 0xFFFFu) || vy > i32(hi >> 16u)) {
+                    continue;
+                }
+                let head = wg_head[j];
+                if ((head & 0xFFFFu) != row) {
+                    row = head & 0xFFFFu;
+                    let at = setups + row * SETUP_WORDS;
+                    let flags = data[at];
+                    let modes = data[at + 7u];
+                    let never = (flags & F_ATE) != 0u && (modes & 7u) == 0u;
+                    let across = data[at + 10u];
+                    let down = data[at + 11u];
+                    let within = vx >= i32(across & 0xFFFFu) && vx <= i32(across >> 16u) && vy >= i32(down & 0xFFFFu) && vy <= i32(down >> 16u) && x <= i32(across >> 16u) && y <= i32(down >> 16u);
+                    writes_z = within && (flags & (F_ZTE | F_ZMSK)) == F_ZTE && ((modes >> 8u) & 3u) != 0u && !(never && ((modes >> 4u) & 3u) != 2u);
+                    whole = writes_z && !never && (flags & F_DATE) == 0u && ((modes >> 28u) & 3u) == 0u && data[at + 4u] == 0u;
+                }
+                if (!writes_z) {
+                    continue;
+                }
+                if (((head >> 16u) & 3u) != 0u) {
+                    bound = NO_Z;  // (not a triangle: nothing after it is in front for certain)
+                    continue;
+                }
+                let found = triangle_z(wg_prim[j], head, wg_vertex[j], px, py);
+                if (found != NO_Z) {
+                    let z = min(found, s0.zmax);
+                    if (z > bound) {
+                        bound = z;
+                        front = select(front, j, whole);
+                    }
+                }
+            }
+            if (front > 0u) {
+                let was_fb = pc_fb;
+                let was_z = pc_z;
+                let was_fb_dirty = pc_fb_dirty;
+                let was_z_dirty = pc_z_dirty;
+                let was_fine = zf_old;
+                let was_fine_dirty = zf_dirty;
+                let head = wg_head[front];
+                last_setup = head & 0xFFFFu;
+                s = setup_fields(setups + last_setup * SETUP_WORDS);
+                s.ff = batch_ff;
+                s.zf = batch_zf;
+                if (LEAN == 0u && has(s, F_TME) && s.dec == 0xFFFFFFFFu) {
+                    s.tf = fmt_of(s.tpsm, s.tbp, s.tbw);
+                }
+                covers_all = false;
+                shade_at(wg_prim[front], head, wg_vertex[front], s, vx, vy, k, px, py);
+                if (covers_all) {
+                    begin = front + 1u;
+                } else {
+                    pc_fb = was_fb;
+                    pc_z = was_z;
+                    pc_fb_dirty = was_fb_dirty;
+                    pc_z_dirty = was_z_dirty;
+                    zf_old = was_fine;
+                    zf_dirty = was_fine_dirty;
+                }
+            }
+        }
+        for (var j = begin; j < n; j = j + 1u) {
             let lo = wg_lo[j];
             let hi = wg_hi[j];
             if (vx < i32(lo & 0xFFFFu) || vy < i32(lo >> 16u) || vx > i32(hi & 0xFFFFu) || vy > i32(hi >> 16u)) {
@@ -1632,7 +1802,7 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
                 s.ff = batch_ff;
                 s.zf = batch_zf;
                 // The texture's format: only the direct read uses it (fetch), not a decoded texture.
-                if (has(s, F_TME) && s.dec == 0xFFFFFFFFu) {
+                if (LEAN == 0u && has(s, F_TME) && s.dec == 0xFFFFFFFFu) {
                     s.tf = fmt_of(s.tpsm, s.tbp, s.tbw);
                 }
                 last_setup = si;

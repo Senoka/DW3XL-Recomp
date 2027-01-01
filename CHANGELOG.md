@@ -2,6 +2,12 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.20 (2027-01-01)
+
+- **Less work for the graphics card**: about 40 % less in a battle with 900 people at the highest resolution, effects on. With FRAME RATE above 60 that means more pictures a second.
+- **Less graphics memory**: 200 to 280 MB less at low and default settings (640 x 224 without effects: 207 MB instead of 488), for cards with little of it.
+- **Fixed:** with ANTI-ALIASING on High, a few rows of the picture could have tiny marks on people.
+
 ## 1.19 (2026-12-31)
 
 - **RESOLUTION** shows the real size of the picture the game draws, such as 1920 x 672, everywhere it can be set.

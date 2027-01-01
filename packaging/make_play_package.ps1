@@ -54,7 +54,7 @@ Copy-File (Join-Path $Proj 'recomplauncher.json') (Join-Path $Stage 'recomplaunc
 # 2. What makes the game on the player's PC, and the libraries it loads.
 Run-Python @((Join-Path $Pack 'make_engine.py'), (Join-Path $Stage 'game\make'), '--llvm', $Llvm)
 Copy-File (Join-Path $Proj 'tools\SDL2-2.32.10\lib\x64\SDL2.dll') (Join-Path $Stage 'game\SDL2.dll')
-Copy-File (Join-Path $Proj 'tools\wgpu\lib\wgpu_native.dll') (Join-Path $Stage 'game\wgpu_native.dll')
+Copy-File (Join-Path $Proj 'wgpu\wgpu_native.dll') (Join-Path $Stage 'game\wgpu_native.dll')
 Copy-File (Join-Path $Llvm 'bin\libunwind.dll') (Join-Path $Stage 'game\libunwind.dll')   # (wgpu_native.dll needs it)
 foreach ($file in 'dw3_dlss.dll', 'nvngx_dlss.dll', 'dxcompiler.dll', 'dxil.dll') { Copy-File (Join-Path $Proj "tools\upscaler\$file") (Join-Path $Stage "game\$file") }   # DLSS (dlss\README.md)
 

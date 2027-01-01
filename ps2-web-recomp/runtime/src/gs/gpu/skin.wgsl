@@ -14,6 +14,7 @@ struct Params {
 @group(0) @binding(2) var<storage, read> mesh: array<u32>;
 @group(0) @binding(3) var<storage, read_write> skinned: array<u32>;
 @group(0) @binding(4) var<storage, read_write> normals: array<u32>;
+@group(0) @binding(5) var<storage, read_write> corners: array<u32>;  // three a vertex: the triangle that ends on it
 
 // Parameters: 0 where the items are in data, 1 how many, 2 where the batch's vertices are (a pose is
 // among them, at a vertex's place), 3 XYOFFSET's x, 4 its y (1/16 pixels), 5 whether the effects want
@@ -23,6 +24,7 @@ fn prm(i: u32) -> u32 {
 }
 
 const ITEM_WORDS: u32 = 4u;
+const SKIN_BASE: u32 = 805306368u;  // (as in fx.wgsl)
 const VERTEX_WORDS: u32 = 8u;
 const HEADER_WORDS: u32 = 32u;
 
@@ -123,6 +125,14 @@ fn skin(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) 
     skinned[out + 3u] = rgb.x | (rgb.y << 8u) | (rgb.z << 16u) | ((data[pose + 26u] & 0xFFu) << 24u);
     if (prm(5u) != 0u) {
         normals[data[item + 1u] + k] = pack4x8snorm(vec4<f32>(facing(m, places), 0.0));
+        // The effects draw everybody again, several times over. By these numbers the card works a vertex out once for the
+        // three triangles of a strip it is in. (none ends here: a triangle of one point, which is nothing)
+        let ends_here = (flags & 0x80000u) != 0u && (word & 0x8000u) == 0u;
+        let own_number = data[item + 1u] + k;
+        let c0 = own_number * 3u;
+        corners[c0] = SKIN_BASE + select(own_number, own_number - 2u, ends_here);
+        corners[c0 + 1u] = SKIN_BASE + select(own_number, own_number - 1u, ends_here);
+        corners[c0 + 2u] = SKIN_BASE + own_number;
     }
     skinned[out + 4u] = mesh[m];
     skinned[out + 5u] = mesh[m + 1u];

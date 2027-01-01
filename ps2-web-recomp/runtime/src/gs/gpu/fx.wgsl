@@ -80,7 +80,8 @@ struct Words {
 
 const SKIN_BASE: u32 = 805306368u;
 
-// Vertices as hw.wgsl's vs_tri takes them; instance: the cascade. A vertex's place in the world comes
+// Here and below: a number from SKIN_BASE on is a vertex the card worked out, drawn by skin.wgsl's corners; the others are corners
+// of the triangles of packets, as hw.wgsl's vs_tri takes them. Instance: the cascade. A vertex's place in the world comes
 // back from its place on the screen, which holds it to a tenth of a unit across and a unit or two along.
 @vertex
 fn vs_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) cascade: u32) -> @builtin(position) vec4<f32> {
@@ -88,11 +89,7 @@ fn vs_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) cascade: u3
     var y: f32;
     var z: f32;
     if (i >= SKIN_BASE) {
-        let last = (i - SKIN_BASE) / 3u * 8u;
-        if ((skinned[last + 7u] >> 31u) == 0u) {
-            return vec4<f32>(0.0, 0.0, 0.0, 1.0);
-        }
-        let v = last - (2u - i % 3u) * 8u;
+        let v = (i - SKIN_BASE) * 8u;
         x = bitcast<f32>(skinned[v]);
         y = bitcast<f32>(skinned[v + 1u]);
         z = f32(skinned[v + 2u]);
@@ -121,11 +118,10 @@ struct Facing {
 fn vs_facing(@builtin(vertex_index) i: u32) -> Facing {
     var out: Facing;
     out.at = vec4<f32>(0.0, 0.0, 0.5, 1.0);
-    let end = (i - SKIN_BASE) / 3u;
-    if (i < SKIN_BASE || (skinned[end * 8u + 7u] >> 31u) == 0u) {
+    if (i < SKIN_BASE) {
         return out;
     }
-    let k = end - (2u - i % 3u);
+    let k = i - SKIN_BASE;
     let at = (vec2<f32>(bitcast<f32>(skinned[k * 8u]), bitcast<f32>(skinned[k * 8u + 1u])) - f(35u).xy) * f(9u).x + 0.5;
     out.at = vec4<f32>(at.x / f32(batch.v[0].w) * 2.0 - 1.0, 1.0 - at.y / f32(batch.v[1].x) * 2.0, 0.5, 1.0);
     out.normal = unpack4x8snorm(normals[k]).xyz;
@@ -146,6 +142,10 @@ struct Moved {
 
 @vertex
 fn vs_moved(@builtin(vertex_index) i: u32) -> Moved {
+    return moved_corner(i);
+}
+
+fn moved_corner(i: u32) -> Moved {
     var out: Moved;
     out.at = vec4<f32>(0.0, 0.0, 0.5, 1.0);
     if (i < SKIN_BASE) {  // from a packet: nothing is known of its past
@@ -155,11 +155,7 @@ fn vs_moved(@builtin(vertex_index) i: u32) -> Moved {
         out.z = f32(data[v + 2u]);
         return out;
     }
-    let end = (i - SKIN_BASE) / 3u;
-    if ((skinned[end * 8u + 7u] >> 31u) == 0u) {
-        return out;
-    }
-    let k = end - (2u - i % 3u);
+    let k = i - SKIN_BASE;
     let place = vec2<f32>(bitcast<f32>(skinned[k * 8u]), bitcast<f32>(skinned[k * 8u + 1u]));
     let at = (place - f(35u).xy) * f(9u).x + 0.5;
     out.at = vec4<f32>(at.x / f32(batch.v[0].w) * 2.0 - 1.0, 1.0 - at.y / f32(batch.v[1].x) * 2.0, 0.5, 1.0);
@@ -170,7 +166,7 @@ fn vs_moved(@builtin(vertex_index) i: u32) -> Moved {
     var high = u32(f(37u).y);
     while (high - low > 1u) {
         let middle = (low + high) / 2u;
-        if (data[table + middle * 2u] <= end) {
+        if (data[table + middle * 2u] <= k) {
             low = middle;
         } else {
             high = middle;
@@ -178,7 +174,7 @@ fn vs_moved(@builtin(vertex_index) i: u32) -> Moved {
     }
     let first = data[table + low * 2u];
     let was = select(data[table + low * 2u + 1u], first, f(37u).w > 0.0);  // (w: the last picture was of the same people, a moment ago)
-    if (was != 0xFFFFFFFFu && first <= end) {
+    if (was != 0xFFFFFFFFu && first <= k) {
         let v = (was + k - first) * 8u;
         out.by = vec2<f32>(bitcast<f32>(before[v]), bitcast<f32>(before[v + 1u])) - place;
         out.known = 1u;
@@ -188,6 +184,10 @@ fn vs_moved(@builtin(vertex_index) i: u32) -> Moved {
 
 @fragment
 fn fs_moved(in: Moved) -> @location(0) vec4<f32> {
+    return moved_pixel(in);
+}
+
+fn moved_pixel(in: Moved) -> vec4<f32> {
     let seen = textureLoad(depth_t, vec2<i32>(in.at.xy), 0) * f(10u).w;
     if (abs(seen - floor(max(in.z + 0.002, 0.0))) > 1.5) {
         discard;
@@ -202,11 +202,48 @@ fn fs_moved(in: Moved) -> @location(0) vec4<f32> {
 // Only where this is what is seen: the depth is the picture's.
 @fragment
 fn fs_facing(in: Facing) -> @location(0) vec4<f32> {
+    return facing_pixel(in);
+}
+
+fn facing_pixel(in: Facing) -> vec4<f32> {
     let seen = textureLoad(depth_t, vec2<i32>(in.at.xy), 0) * f(10u).w;
     if (abs(seen - floor(max(in.z + 0.002, 0.0))) > 1.5) {
         discard;
     }
     return vec4<f32>(normalize(in.normal + vec3<f32>(0.0, -1e-4, 0.0)) * 0.5 + 0.5, 1.0);
+}
+
+// Both at once, where both are wanted: everybody is gone through once less.
+struct FacingMoved {
+    @builtin(position) at: vec4<f32>,
+    @location(0) @interpolate(linear) normal: vec3<f32>,
+    @location(1) @interpolate(linear) z: f32,
+    @location(2) @interpolate(linear) by: vec2<f32>,
+    @location(3) @interpolate(flat) known: u32,
+}
+struct Both {
+    @location(0) facing: vec4<f32>,
+    @location(1) moved: vec4<f32>,
+}
+
+@vertex
+fn vs_both(@builtin(vertex_index) i: u32) -> FacingMoved {
+    let m = moved_corner(i);
+    var n = vec3<f32>(0.0);
+    if (i >= SKIN_BASE) {
+        n = unpack4x8snorm(normals[i - SKIN_BASE]).xyz;
+    }
+    return FacingMoved(m.at, n, m.z, m.by, m.known);
+}
+
+@fragment
+fn fs_both(in: FacingMoved) -> Both {
+    return Both(facing_pixel(Facing(in.at, in.normal, in.z)), moved_pixel(Moved(in.at, in.by, in.z, in.known)));
+}
+
+@fragment
+fn fs_weapon_both(in: FacingMoved) -> Both {
+    return Both(weapon_pixel(Facing(in.at, in.normal, in.z)), moved_pixel(Moved(in.at, in.by, in.z, in.known)));
 }
 
 // Weapons come from packets, which do not say which way they face: that is worked out from their triangles. Flat
@@ -224,6 +261,10 @@ fn vs_weapon(@builtin(vertex_index) i: u32) -> Facing {
 
 @fragment
 fn fs_weapon(in: Facing) -> @location(0) vec4<f32> {
+    return weapon_pixel(in);
+}
+
+fn weapon_pixel(in: Facing) -> vec4<f32> {
     let place = world_at(in.at.xy - 0.5, f(10u).y / (in.z + 0.5 - f(10u).x));
     var n = cross(dpdy(place), dpdx(place));
     let seen = textureLoad(depth_t, vec2<i32>(in.at.xy), 0) * f(10u).w;

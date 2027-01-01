@@ -13,7 +13,7 @@
 - **Claude** (Anthropic) and **Codex** (OpenAI) wrote much of the code and the patches, directed and tested by the project's owner.
 
 In the download, each under its own licence: [SDL2](https://www.libsdl.org), [wgpu-native](https://github.com/gfx-rs/wgpu-native) (with three
-functions added, `dlss/native-access.rs`), Microsoft's [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) and
+functions added, `dlss/native-access.rs`, and smaller memory blocks, `dlss/memory-blocks.patch`), Microsoft's [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) and
 parts of [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) with [LLVM](https://llvm.org) and [mingw-w64](https://www.mingw-w64.org).
 
 The setup window takes its pictures and letters from the player's own disc. None of them are in this repository or the download.

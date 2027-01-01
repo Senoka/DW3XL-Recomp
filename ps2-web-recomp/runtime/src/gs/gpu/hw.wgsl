@@ -76,16 +76,20 @@ struct Corner {
 // Vertex numbers from here on are of vertices the graphics card worked out itself (skin.wgsl): three
 // corners for each of them, the triangle that ends on it, if one does.
 const SKIN_BASE: u32 = 805306368u;
+const NEARER: f32 = 4.0;  // steps of z: more than the hardware's own rounding
 
-fn corner(x: f32, y: f32, z: u32, c: u32, tex: vec3<f32>, tail: u32) -> Corner {
+// highest: the highest z of the triangle's three. A z that does not fit the buffer is cut off at the pixel, not at the
+// corner, so such a triangle counts as nearer than everything.
+fn corner(x: f32, y: f32, z: u32, highest: u32, c: u32, tex: vec3<f32>, tail: u32) -> Corner {
     var px = x * f32(SCALE) + 0.5;
     var py = y * f32(SCALE) + 0.5;
     if (prm(12u) != 0u) {  // under the upscaler: gs.wgsl raster has the same
         px = (x - bitcast<f32>(prm(13u))) * bitcast<f32>(prm(12u)) + 0.5;
         py = (y - bitcast<f32>(prm(14u))) * bitcast<f32>(prm(12u)) + 0.5;
     }
+    let nearest = select((f32(z) + NEARER) / f32(prm(5u)), 1.0, highest + 8u > prm(5u));  // (for @early_depth_test)
     var out: Corner;
-    out.at = vec4<f32>(px / f32(prm(3u)) * 2.0 - 1.0, 1.0 - py / f32(prm(4u)) * 2.0, 0.5, 1.0);
+    out.at = vec4<f32>(px / f32(prm(3u)) * 2.0 - 1.0, 1.0 - py / f32(prm(4u)) * 2.0, nearest, 1.0);
     out.color = vec4<f32>(f32(c & 0xFFu), f32((c >> 8u) & 0xFFu), f32((c >> 16u) & 0xFFu), f32(c >> 24u));
     out.tex = vec4<f32>(tex, f32(tail & 0xFFu));
     out.z = f32(z);
@@ -108,7 +112,8 @@ fn vs_tri(@builtin(vertex_index) i: u32) -> Corner {
         let v = last - (2u - i % 3u) * VERTEX_WORDS;
         let row = prm(2u) + ((tail >> 8u) & 0x7FFFFFu) * SETUP_WORDS;
         let c = skinned[select(last, v, (data[row] & F_IIP) != 0u) + 3u];
-        return corner(bitcast<f32>(skinned[v]), bitcast<f32>(skinned[v + 1u]), skinned[v + 2u], c,
+        let highest = max(skinned[last + 2u], max(skinned[last + 2u - VERTEX_WORDS], skinned[last + 2u - 2u * VERTEX_WORDS]));
+        return corner(bitcast<f32>(skinned[v]), bitcast<f32>(skinned[v + 1u]), skinned[v + 2u], highest, c,
                       vec3<f32>(bitcast<f32>(skinned[v + 4u]), bitcast<f32>(skinned[v + 5u]), bitcast<f32>(skinned[v + 6u])), skinned[v + 7u]);
     }
     let first = data[prm(1u) + i / 3u];
@@ -116,7 +121,8 @@ fn vs_tri(@builtin(vertex_index) i: u32) -> Corner {
     let last = prm(0u) + (first + 2u) * VERTEX_WORDS;
     let row = prm(2u) + (data[v + 7u] >> 8u) * SETUP_WORDS;
     let c = data[select(last, v, (data[row] & F_IIP) != 0u) + 3u];
-    return corner(fat(v), fat(v + 1u), data[v + 2u], c, vec3<f32>(fat(v + 4u), fat(v + 5u), fat(v + 6u)), data[v + 7u]);
+    let highest = max(data[last + 2u], max(data[last + 2u - VERTEX_WORDS], data[last + 2u - 2u * VERTEX_WORDS]));
+    return corner(fat(v), fat(v + 1u), data[v + 2u], highest, c, vec3<f32>(fat(v + 4u), fat(v + 5u), fat(v + 6u)), data[v + 7u]);
 }
 
 struct Pixel {
@@ -126,6 +132,9 @@ struct Pixel {
 }
 
 // gs.wgsl plot() for what gpu.cpp lets through, up to the blending.
+// gpu.cpp puts @early_depth_test(less_equal) in the next line where the card can: the z written is never above the one
+// corner() gave the triangle, so a pixel that is behind what is there already is dropped before any of this is worked out.
+//@early@
 @fragment
 fn fs_tri(in: Corner) -> Pixel {
     let depth_q = select(in.tex.z, 1.0, in.tex.z == 0.0);
@@ -163,12 +172,12 @@ fn fs_tri(in: Corner) -> Pixel {
             u = in.tex.x / q * f32(1u << s.tw);
             v = in.tex.y / q * f32(1u << s.th);
         }
-        if (s.dec == 0xFFFFFFFFu) {
+        if (LEAN == 0u && s.dec == 0xFFFFFFFFu) {
             s.tf = fmt_of(s.tpsm, s.tbp, s.tbw);
         }
         var t = sample(s, u, v, k);
         let places = f32(prm(11u));
-        if (places > 1.0 && !has(s, F_FST) && has(s, F_BILINEAR)) {
+        if (LEAN == 0u && places > 1.0 && !has(s, F_FST) && has(s, F_BILINEAR)) {
             // GROUND DETAIL: a pixel far off covers many texels, and the console takes one place of them. Here places all over
             // what the pixel covers, along its longer side first, are taken together.
             let size = vec2<f32>(f32(1u << s.tw), f32(1u << s.th));

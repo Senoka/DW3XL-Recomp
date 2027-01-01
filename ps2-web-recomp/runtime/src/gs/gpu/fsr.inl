@@ -81,7 +81,7 @@ void fsr_begin(WGPUCommandEncoder enc, const FxJob &f) {
 struct FsrBind {
     WGPUTextureView color, near_, ready, mask, before, lock, lumas, shade, a, b, c, d;
 };
-void fsr_run(WGPUComputePassEncoder pass, std::uint32_t slot, FsrPass p, const FsrBind &b, std::uint32_t w, std::uint32_t h, WGPUTextureView object, std::vector<WGPUBindGroup> &groups) {
+void fsr_run(WGPUComputePassEncoder &pass, std::uint32_t slot, FsrPass p, const FsrBind &b, std::uint32_t w, std::uint32_t h, WGPUTextureView object, std::vector<WGPUBindGroup> &groups) {
     const WGPUTextureView none = g_fx_tex[kTexDummy].view;
     const auto or_other = [](WGPUTextureView v, WGPUTextureView other) { return v ? v : other; };
     WGPUBindGroupEntry e[17] = {};
@@ -105,13 +105,14 @@ void fsr_run(WGPUComputePassEncoder pass, std::uint32_t slot, FsrPass p, const F
     d.entryCount = 17;
     d.entries = e;
     groups.push_back(wgpuDeviceCreateBindGroup(g_device, &d));
+    step_pass(pass, kFsrEntries[p]);
     wgpuComputePassEncoderSetPipeline(pass, g_fsr2_pipelines[p]);
     wgpuComputePassEncoderSetBindGroup(pass, 0, groups.back(), 0, nullptr);
     wgpuComputePassEncoderDispatchWorkgroups(pass, (w + 7) / 8, (h + 7) / 8, 1);
 }
 
 // `color`: the small picture; returns the large one. In a compute pass that is under way.
-WGPUTextureView encode_fsr(WGPUComputePassEncoder pass, const FxJob &f, std::uint32_t slot, WGPUTextureView color, WGPUTextureView object, std::vector<WGPUBindGroup> &groups) {
+WGPUTextureView encode_fsr(WGPUComputePassEncoder &pass, const FxJob &f, std::uint32_t slot, WGPUTextureView color, WGPUTextureView object, std::vector<WGPUBindGroup> &groups) {
     const std::uint32_t W = g_hw_width, H = g_hw_height;
     const std::uint32_t was = g_fsr2_turn, is = g_fsr2_turn ^= 1u;
     const WGPUTextureView nearest = fsr_wide(kTexFsrNear, f.w, f.h), ready = fx_float(kTexFsrReady, f.w, f.h), mask = fx_float(kTexFsrMask, f.w, f.h), shade = fx_float(kTexFsrShade, f.w / 16 + 1, f.h / 16 + 1);
@@ -135,7 +136,7 @@ float halton(std::uint32_t i, std::uint32_t base) {
 }
 
 // The last step alone, for a large picture made by somebody else.
-WGPUTextureView fsr_sharpened(WGPUComputePassEncoder pass, const FxJob &f, std::uint32_t slot, WGPUTextureView whole, WGPUTextureView small, std::vector<WGPUBindGroup> &groups) {
+WGPUTextureView fsr_sharpened(WGPUComputePassEncoder &pass, const FxJob &f, std::uint32_t slot, WGPUTextureView whole, WGPUTextureView small, std::vector<WGPUBindGroup> &groups) {
     const WGPUTextureView result = fx_float(kTexFsrResult, g_hw_width, g_hw_height);
     fsr_run(pass, slot, kFsrSharpen, {.color = whole, .before = small, .a = result}, f.large_w, f.large_h, nullptr, groups);
     return result;

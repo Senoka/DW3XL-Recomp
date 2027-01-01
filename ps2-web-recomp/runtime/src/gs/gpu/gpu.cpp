@@ -23,6 +23,8 @@
 #include <mutex>
 #include <webgpu/webgpu.h>
 #ifndef __EMSCRIPTEN__
+#include <map>
+#include <array>
 #include <webgpu/wgpu.h>
 #endif
 
@@ -167,6 +169,7 @@ WGPUBindGroupLayout g_layout = nullptr;
 WGPUPipelineLayout g_pipeline_layout = nullptr;
 WGPUBindGroup g_group = nullptr;
 WGPUComputePipeline g_pipelines[kPipelines] = {};
+WGPUComputePipeline g_lean[5] = {};  // raster without what a batch has no use for (gs.wgsl LEAN); 0: g_pipelines[kRaster]
 
 #include "shader_cache.inl"
 
@@ -175,6 +178,7 @@ struct Command {
     std::uint32_t x, y;
     std::uint32_t param;
     bool leave = false;   // of a picture that is left out (FRAME SKIP)
+    std::uint8_t lean = 0;  // a raster dispatch: which of g_lean
 };
 
 struct CommandInfo {
@@ -369,9 +373,14 @@ struct HwJob {
     std::uint32_t width = 0, height = 0;          // the target, in samples
     std::uint32_t x = 0, y = 0, w = 0, h = 0;     // the batch's box in it
     std::uint32_t ztst = 0;
-    bool zwrite = false;
+    bool zwrite = false, lean = false;
     std::uint32_t items = 0, skin_param = 0;      // meshes to work out first (skin.wgsl)
     bool leave = false;                           // of a picture that is left out (FRAME SKIP)
+    // Batches that follow each other with nothing but uploads, palettes, textures and poses between them stay in the textures:
+    // the first takes out of the emulated memory what all of them lie on, and the last puts it back.
+    bool joins = false, joined = false;           // the one before; by the next
+    std::uint32_t first = 0;                      // of those it joins: its number in the job
+    std::uint32_t whole[4] = {}, whole_height = 0;  // the first's: the box of all of them, and the height for it
     std::vector<HwDraw> draws;
 };
 // FRAME SKIP. The game draws one of its two frames while the other is shown, and its pictures begin and end at no fixed
@@ -390,7 +399,7 @@ constexpr std::uint32_t kSkinnedMost = 3u << 20;              // vertices a subm
 struct MeshWrite {
     std::uint32_t at, from, words;
 };
-WGPUBuffer g_mesh = nullptr, g_skinned = nullptr, g_normals = nullptr;  // (g_normals: a word a vertex, for the effects, fx.inl)
+WGPUBuffer g_mesh = nullptr, g_skinned = nullptr, g_normals = nullptr, g_corners = nullptr;  // (g_normals: a word a vertex, g_corners: three, for the effects, fx.inl)
 void ensure_skinned(std::uint32_t vertices, bool facing = false);
 std::vector<MeshWrite> g_mesh_writes;      // of the submit being built
 std::vector<std::uint32_t> g_mesh_data;
@@ -512,6 +521,7 @@ struct Batch {
     bool zte = false, zwrite = false;
     std::uint32_t texflushes = 0;
     bool fine = false;  // triangles with finer depth among them
+    bool sprites = false, odd = false;  // sprites; lines or points
     int rx0 = 0, ry0 = 0, rx1 = -2, ry1 = -2;
     Range fb_range, z_range;
     // Serial of the setup cache entry the last setups row came from: equal serial, equal row.
@@ -1151,6 +1161,16 @@ std::uint32_t note_raster(std::uint32_t prims, std::uint32_t snapshot) {
     const std::uint32_t *first = b.setups.data();
     std::uint32_t textured = 0;
     for (std::uint32_t i = 0; i < prims; ++i) textured += (b.setups[prim_setup(b.recs + static_cast<std::size_t>(i) * kPrimWords) * kSetupWords] & 2u) ? 1u : 0u;
+    if (std::getenv("PS2_RASTER_MIX")) {   // (with PS2_GPU_PROFILE: what kinds of surfaces each batch is made of, and how large)
+        std::map<std::array<std::uint32_t, 8>, std::pair<int, double>> mix;
+        for (std::uint32_t i = 0; i < prims; ++i) {
+            const std::uint32_t *r = b.recs + static_cast<std::size_t>(i) * kPrimWords, *s = b.setups.data() + prim_setup(r) * kSetupWords;
+            auto &m = mix[{s[0], s[7], s[8], s[4], s[1], s[5], prim_kind(r), s[14]}];
+            ++m.first, m.second += double((r[2] & 0xFFFF) - (r[1] & 0xFFFF) + 1) * ((r[2] >> 16) - (r[1] >> 16) + 1);
+        }
+        std::fprintf(stderr, "[mix] batch of %u\n", prims);
+        for (const auto &[k, m] : mix) std::fprintf(stderr, "[mix] flags %05X modes %08X aref %u fbmsk %X fb %X z %X kind %u tpsm %X: %d, boxes %.0f\n", k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7], m.first, m.second);
+    }
     g_command_info.push_back({g_commands.size(), {prims, 0, 0, snapshot, prim_kind(b.recs), first[3] | (first[14] << 8) | (first[6] << 16), first[0], textured}});
     return static_cast<std::uint32_t>(g_command_info.size() - 1);
 }
@@ -1635,6 +1655,26 @@ std::uint32_t ground_places() {
     return kPlaces[ps2::settings::get().options[ps2::settings::kOptGround]];
 }
 std::uint32_t view_word(int i) { return !g_view_map.on() ? 0u : f2u(i == 0 ? g_view_map.samples : i == 1 ? g_view_map.x : g_view_map.y); }
+// The leanest raster (gs.wgsl LEAN) that does all that the batch asks for.
+std::uint8_t lean_of(const Batch &b) {
+    static const int most = [] { const char *e = std::getenv("PS2_RASTER_LEAN"); return e ? std::atoi(e) : 4; }();  // (=0: always the whole program, to compare)
+    if (!most || b.odd || b.fpsm != 0 || ground_places() > 1) return 0;
+    bool smooth = false;
+    std::uint32_t solid = 0;
+    for (std::size_t at = 0; at < b.setups.size(); at += kSetupWords) {
+        const std::uint32_t *s = b.setups.data() + at, flags = s[0];
+        if ((flags & (128u | 1024u | 4096u)) || ((s[7] >> 28) & 3u)) return 0;          // DATE, PABE, FBA, SCANMSK
+        if ((flags & 2u) && s[24] == 0xFFFFFFFFu) return 0;                              // a texture read as it lies in memory
+        smooth = smooth || ((flags & 65536u) && (b.sprites || !(flags & 16384u)));
+        // ZTE without ZMSK, every channel, and no alpha test but those that what is solid passes (not NEVER, not "all of it only").
+        const std::uint32_t test = s[7] & 7u;
+        if ((flags & (512u | 32u)) == 512u && s[4] == 0 && (!(flags & 64u) || (test != 0 && test != 4)) && at / kSetupWords < b.setup_prims.size()) solid += b.setup_prims[at / kSetupWords];
+    }
+    const std::uint32_t *s = b.setups.data();
+    if (b.count == 1 && b.sprites && most >= 3 && !(s[0] & (2u | 4u | 8u | 32u | 64u)) && (s[0] & 512u) && ((s[7] >> 8) & 3u) == 1u && s[4] == 0) return 3;
+    return smooth ? 2 : most >= 4 && solid >= 64 && solid * 2 >= b.count ? 4 : 1;
+}
+
 void flush_batch_body() {
     Batch &b = g_batch;
     if (!b.count) {
@@ -1702,10 +1742,12 @@ void flush_batch_body() {
         bin.tween = std::exchange(b.tween, nullptr);
     }
     b.fine = false;
+    const std::uint8_t lean = cache_pixels ? lean_of(b) : 0;
+    b.sprites = b.odd = false;
     bin.param = param;
     bin.info = note_raster(prims, snapshot);
     bin.command = static_cast<std::uint32_t>(g_commands.size());
-    g_commands.push_back({kRaster, 0, 0, param, left_out_frame(b.fbp)});
+    g_commands.push_back({kRaster, 0, 0, param, left_out_frame(b.fbp), lean});
     if (!b.lazy.empty()) {
         {
             const std::lock_guard<std::mutex> lock(g_lazy_mutex);
@@ -1765,6 +1807,33 @@ void post_hw_copy() {
     post_bin(bin);
 }
 
+// Whether the batch can go on in the textures the last one was drawn in (HwJob::joins).
+Range g_hw_pages[2];            // the pages of the last hardware batch's frame and z buffer
+int g_hw_rows = 0;           // how far down that is
+bool g_hw_touched = true;    // something has gone there, or come from there, since
+bool g_hw_z_back = false;    // one of those that are joined so far has written z
+bool hw_joins(const Batch &b, const HwJob &h) {
+    static const bool off = [] { const char *e = std::getenv("PS2_HW_JOIN"); return e && e[0] == '0'; }();   // (each on its own, to compare)
+    bool fits = !off && !g_hw_touched && !g_hw_jobs.empty() && b.maxy <= g_hw_rows && g_hw_jobs.back().leave == h.leave && g_hw_jobs.back().width == h.width;
+    static std::uint32_t last[5] = {};
+    const std::uint32_t now[5] = {b.fbp, b.fbw, b.fpsm, b.zbp, b.zpsm};
+    fits = fits && !std::memcmp(last, now, sizeof now);
+    std::size_t at = g_commands.size();
+    while (fits && at && (g_commands[at - 1].pipeline == kUpload || g_commands[at - 1].pipeline == kLoadClut || g_commands[at - 1].pipeline == kDecode)) --at;
+    fits = fits && at && g_commands[at - 1].pipeline == kHwBatch && g_commands[at - 1].x + 1 == g_hw_jobs.size();
+    if (!fits) {
+        std::memcpy(last, now, sizeof now);
+        g_hw_rows = std::max(b.maxy, 223);
+        const int right = static_cast<int>(b.fbw) * 64 - 1;
+        g_hw_pages[0] = pages(b.fbp, b.fbw, b.fpsm, 0, 0, right, g_hw_rows);
+        g_hw_pages[1] = pages(b.zbp, b.fbw, b.zpsm, 0, 0, right, g_hw_rows);
+    }
+    for (const Range &r : g_batch_reads)
+        for (const Range &on : g_hw_pages) fits = fits && !r.overlaps(on.lo, on.hi);
+    g_hw_touched = false;
+    return fits;
+}
+
 // The GS thread's share of a hardware batch: as flush_batch_body(), with nothing to bin.
 void flush_hw() {
     Batch &b = g_batch;
@@ -1789,13 +1858,34 @@ void flush_hw() {
         const auto first = [&](int v) { return static_cast<std::uint32_t>(std::max(0, static_cast<int>(static_cast<float>(v) * g_view_map.samples) - 1)); };
         h.x = first(b.minx), h.y = first(b.miny);
         h.w = std::min(static_cast<std::uint32_t>(static_cast<float>(b.maxx + 1) * g_view_map.samples) + 2, h.width) - h.x;
-        h.h = std::min(static_cast<std::uint32_t>(static_cast<float>(b.maxy + 1) * g_view_map.samples) + 2, h.height) - h.y;
+        // (not below the picture: the rows after its last are the other frame's or the z buffer's)
+        const int last = std::max(b.maxy, static_cast<int>(b.setups[11] >> 16));
+        const auto end = static_cast<std::uint32_t>(std::ceil(static_cast<float>(last + 1) * g_view_map.samples));
+        h.h = std::min({static_cast<std::uint32_t>(static_cast<float>(b.maxy + 1) * g_view_map.samples) + 2, h.height, end}) - h.y;
     }
     h.ztst = b.ztst;
     h.zwrite = b.zwrite;
-    // Words 0 and 1 (vertices, triangles) are filled in by upload_job.
-    h.param = push_params({0, 0, h.setup_offset, h.width, h.height, b.zpsm == 0x31u ? 1u << 24 : 1u << 16, h.x | (h.y << 16), h.w | (h.h << 16), b.zwrite ? 1u : 0u, 0u, 0u, ground_places(), view_word(0), view_word(1), view_word(2)});
     h.leave = left_out_frame(b.setups[1]);
+    h.joins = hw_joins(b, h);
+    std::uint32_t box[4] = {h.x, h.y, h.w, h.h};
+    if (h.joins) {
+        HwJob &before = g_hw_jobs.back();
+        before.joined = true;
+        h.first = before.joins ? before.first : static_cast<std::uint32_t>(g_hw_jobs.size() - 1);
+        HwJob &first = g_hw_jobs[h.first];
+        const std::uint32_t right = std::max(first.whole[0] + first.whole[2], h.x + h.w), bottom = std::max(first.whole[1] + first.whole[3], h.y + h.h);
+        box[0] = std::min(first.whole[0], h.x), box[1] = std::min(first.whole[1], h.y);
+        box[2] = right - box[0], box[3] = bottom - box[1];
+        std::memcpy(first.whole, box, sizeof box);
+        first.whole_height = std::max(first.whole_height, h.height);
+    } else {
+        std::memcpy(h.whole, box, sizeof box);
+        h.whole_height = h.height;
+    }
+    g_hw_z_back = b.zwrite || (h.joins && g_hw_z_back);
+    h.lean = lean_of(b) != 0;
+    // Words 0 and 1 (vertices, triangles) are filled in by upload_job.
+    h.param = push_params({0, 0, h.setup_offset, h.width, h.height, b.zpsm == 0x31u ? 1u << 24 : 1u << 16, box[0] | (box[1] << 16), box[2] | (box[3] << 16), g_hw_z_back ? 1u : 0u, 0u, 0u, ground_places(), view_word(0), view_word(1), view_word(2)});
     if (!b.items.empty()) {
         h.items = static_cast<std::uint32_t>(b.items.size() / 4);
         h.skin_param = push_params({arena_append(b.items.data(), b.items.size() * 4), h.items, 0, b.offset[0], b.offset[1]});
@@ -1914,6 +2004,7 @@ void emit_all() {
 }
 
 void queue_pre(const PreOp &op) {
+    if (op.range.overlaps(g_hw_pages[0].lo, g_hw_pages[0].hi) || op.range.overlaps(g_hw_pages[1].lo, g_hw_pages[1].hi)) g_hw_touched = true;
     if (batch_conflict(op.range, op.clut)) {
         if (g_batch.hw) ++g_hw_ends[op.clut ? 1 : 0];
         emit_all();
@@ -2409,12 +2500,13 @@ WGPUBindGroupLayout g_hw_layout = nullptr, g_hw_store_layout = nullptr;
 WGPUPipelineLayout g_hw_pipeline_layout = nullptr;
 WGPUShaderModule g_hw_module = nullptr;
 WGPUBindGroup g_hw_group = nullptr, g_hw_store_group = nullptr;
-WGPURenderPipeline g_hw_load = nullptr, g_hw_tri[4][2][2] = {};  // by z test, z write, soft edge
+WGPURenderPipeline g_hw_load = nullptr, g_hw_tri[4][2][2][2] = {};  // by z test, z write, soft edge, lean (gs.wgsl LEAN)
 WGPUComputePipeline g_hw_store = nullptr, g_skin_pipeline = nullptr;
 WGPUTexture g_hw_color = nullptr, g_hw_depth = nullptr;
 WGPUTextureView g_hw_color_view = nullptr, g_hw_depth_view = nullptr;
 std::uint32_t g_hw_width = 0, g_hw_height = 0;
 
+bool g_early_depth = false;  // the card can drop hidden pixels of hardware batches before working them out (not with Direct3D)
 // The parts of gs.wgsl between its [hw ... hw] marks, put where hw.wgsl asks for them.
 std::string hw_source() {
     std::string shared;
@@ -2429,15 +2521,21 @@ std::string hw_source() {
     std::string source = kHwShader;
     const std::string mark = "//@shared@";
     source.replace(source.find(mark), mark.size(), shared);
+    if (g_early_depth) {
+        const std::string early = "//@early@";
+        source.replace(source.find(early), early.size(), "@early_depth_test(less_equal)");
+    }
     return source;
 }
 
-WGPURenderPipeline make_hw_pipeline(bool load, std::uint32_t ztst, bool zwrite, bool soft) {
-    WGPUConstantEntry scale = WGPU_CONSTANT_ENTRY_INIT, constants[2] = {WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT};
+WGPURenderPipeline make_hw_pipeline(bool load, std::uint32_t ztst, bool zwrite, bool soft, bool lean = false) {
+    WGPUConstantEntry scale = WGPU_CONSTANT_ENTRY_INIT, constants[3] = {WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT};
     scale.key = constants[0].key = view("SCALE");
     scale.value = constants[0].value = static_cast<double>(g_scale);
     constants[1].key = view("SOFT");
     constants[1].value = soft ? 1.0 : 0.0;
+    constants[2].key = view("LEAN");
+    constants[2].value = lean ? 1.0 : 0.0;
     WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
     blend.color.operation = WGPUBlendOperation_Add;
     blend.color.srcFactor = WGPUBlendFactor_Src1;
@@ -2455,7 +2553,7 @@ WGPURenderPipeline make_hw_pipeline(bool load, std::uint32_t ztst, bool zwrite, 
     WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
     fragment.module = g_hw_module;
     fragment.entryPoint = view(load ? "fs_load" : "fs_tri");
-    fragment.constantCount = load ? 1 : 2;
+    fragment.constantCount = load ? 1 : 3;
     fragment.constants = constants;
     fragment.targetCount = 1;
     fragment.targets = &color;
@@ -2470,9 +2568,9 @@ WGPURenderPipeline make_hw_pipeline(bool load, std::uint32_t ztst, bool zwrite, 
     return new_render(rd);
 }
 
-WGPURenderPipeline hw_pipeline(std::uint32_t ztst, bool zwrite, bool soft) {
-    WGPURenderPipeline &p = g_hw_tri[ztst & 3u][zwrite][soft];
-    if (!p) p = make_hw_pipeline(false, ztst, zwrite, soft);
+WGPURenderPipeline hw_pipeline(std::uint32_t ztst, bool zwrite, bool soft, bool lean) {
+    WGPURenderPipeline &p = g_hw_tri[ztst & 3u][zwrite][soft][lean];
+    if (!p) p = make_hw_pipeline(false, ztst, zwrite, soft, lean);
     return p;
 }
 
@@ -2527,11 +2625,11 @@ bool init_hw(WGPUShaderModule gs_module) {
     init_skin();
     shader_later(g_hw_load, [] { return make_hw_pipeline(true, 1, true, false); });
     for (std::uint32_t ztst = 1; ztst < 4; ++ztst)
-        for (int k = 0; k < 4; ++k) shader_later(g_hw_tri[ztst][k & 1][k >> 1], [ztst, k] { return make_hw_pipeline(false, ztst, k & 1, k >> 1); });
+        for (int k = 0; k < 8; ++k) shader_later(g_hw_tri[ztst][k & 1][k >> 1 & 1][k >> 2], [ztst, k] { return make_hw_pipeline(false, ztst, k & 1, k >> 1 & 1, k >> 2); });
     shaders_after([] {
         g_hw_on = g_hw_store && g_hw_load;
         for (std::uint32_t ztst = 1; ztst < 4; ++ztst)
-            for (int k = 0; k < 4; ++k) g_hw_on = g_hw_on && g_hw_tri[ztst][k & 1][k >> 1];
+            for (int k = 0; k < 8; ++k) g_hw_on = g_hw_on && g_hw_tri[ztst][k & 1][k >> 1 & 1][k >> 2];
         g_skin_on = g_hw_on && g_skin_pipeline && g_mesh;
         std::fprintf(stderr, "[gpu] soldiers drawn by the triangle hardware: %s\n", !g_hw_on ? "not possible" : g_skin_on ? "on, their vertices worked out by it too" : "on");
     });
@@ -2580,9 +2678,11 @@ void ensure_skinned(std::uint32_t vertices, bool facing) {
             if (g_skin_group) wgpuBindGroupRelease(g_skin_group);
             g_skin_group = nullptr;
             wgpuBufferRelease(g_normals);
+            wgpuBufferRelease(g_corners);
         }
         g_normals_size = facing ? (static_cast<std::uint64_t>(vertices) * 6 + 0xFFFFu) & ~0xFFFFull : 16;
         g_normals = make_buffer(g_normals_size, WGPUBufferUsage_Storage);
+        g_corners = make_buffer(g_normals_size * 3, WGPUBufferUsage_Storage | WGPUBufferUsage_Index);
         g_hw_group_old = true;
     }
     const std::uint64_t bytes = static_cast<std::uint64_t>(vertices) * kVertexWords * 4;
@@ -2603,9 +2703,9 @@ void ensure_skinned(std::uint32_t vertices, bool facing) {
 void skin_group() {
     if (!g_skin_on) return;
     if (g_skin_group) wgpuBindGroupRelease(g_skin_group);
-    WGPUBuffer buffers[5] = {g_params, g_data, g_mesh, g_skinned, g_normals};
-    WGPUBindGroupEntry e[5] = {};
-    for (int i = 0; i < 5; ++i) {
+    WGPUBuffer buffers[6] = {g_params, g_data, g_mesh, g_skinned, g_normals, g_corners};
+    WGPUBindGroupEntry e[6] = {};
+    for (int i = 0; i < 6; ++i) {
         e[i] = WGPU_BIND_GROUP_ENTRY_INIT;
         e[i].binding = static_cast<std::uint32_t>(i);
         e[i].buffer = buffers[i];
@@ -2613,7 +2713,7 @@ void skin_group() {
     }
     WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     d.layout = g_skin_layout;
-    d.entryCount = 5;
+    d.entryCount = 6;
     d.entries = e;
     g_skin_group = wgpuDeviceCreateBindGroup(g_device, &d);
 }
@@ -2622,9 +2722,9 @@ void init_skin() {
     ensure_skinned(1);  // (the drawing's bind group has it, used or not)
     const char *e = std::getenv("PS2_HW_SKIN");
     if (e ? std::atoi(e) == 0 : ps2::settings::soldier_drawing() == 2) return;
-    WGPUBindGroupLayoutEntry le[5] = {};
-    const WGPUBufferBindingType types[5] = {WGPUBufferBindingType_Uniform, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage};
-    for (int i = 0; i < 5; ++i) {
+    WGPUBindGroupLayoutEntry le[6] = {};
+    const WGPUBufferBindingType types[6] = {WGPUBufferBindingType_Uniform, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage};
+    for (int i = 0; i < 6; ++i) {
         le[i] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
         le[i].binding = static_cast<std::uint32_t>(i);
         le[i].visibility = WGPUShaderStage_Compute;
@@ -2633,7 +2733,7 @@ void init_skin() {
         le[i].buffer.minBindingSize = i == 0 ? kParamStride : 0;
     }
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    ld.entryCount = 5;
+    ld.entryCount = 6;
     ld.entries = le;
     g_skin_layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
     WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
@@ -2705,19 +2805,46 @@ void hw_spans(const std::vector<HwDraw> &draws, bool soft, std::vector<HwSpan> &
     }
 }
 
+// PS2_GPU_PROFILE: the steps inside a command, each with a pair of times of its own behind those of the commands.
+constexpr std::uint32_t kStepFirst = 1792 * 2, kStepMost = 256;  // (a set holds 4,096)
+std::vector<std::pair<const char *, std::uint32_t>> g_steps;
+bool g_step_on = false;
+const WGPUPassTimestampWrites *step_times(const char *name) {
+    static WGPUPassTimestampWrites writes[kStepMost];
+    if (!g_step_on || g_steps.size() >= kStepMost) return nullptr;
+    const auto n = static_cast<std::uint32_t>(g_steps.size());
+    writes[n] = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+    writes[n].querySet = g_profile_queries;
+    writes[n].beginningOfPassWriteIndex = kStepFirst + n * 2;
+    writes[n].endOfPassWriteIndex = kStepFirst + n * 2 + 1;
+    g_steps.push_back({name, n});
+    return &writes[n];
+}
+
+// A compute pass for the next step alone, to time it (only while timing).
+WGPUCommandEncoder g_step_enc = nullptr;
+void step_pass(WGPUComputePassEncoder &pass, const char *name) {
+    if (!g_step_on || !g_step_enc) return;
+    wgpuComputePassEncoderEnd(pass);
+    wgpuComputePassEncoderRelease(pass);
+    WGPUComputePassDescriptor one = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+    one.timestampWrites = step_times(name);
+    pass = wgpuCommandEncoderBeginComputePass(g_step_enc, &one);
+}
+
 // A hardware batch: the memory under it into the textures, the triangles over them, the textures
 // back into memory. Returns the compute pass the last of that is in, for what follows. stamp: where
 // its two times go in the profile's query set (-1: nowhere).
-WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const HwJob &h, int stamp = -1) {
-    hw_targets(h.width, h.height);
+WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const std::vector<HwJob> &all, const HwJob &h, int stamp = -1) {
+    if (!h.joins) hw_targets(h.width, h.whole_height);
     hw_group();
     WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     color.view = g_hw_color_view;
-    color.loadOp = WGPULoadOp_Clear;
+    color.loadOp = h.joins ? WGPULoadOp_Load : WGPULoadOp_Clear;
     color.storeOp = WGPUStoreOp_Store;
     WGPURenderPassDepthStencilAttachment depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
     depth.view = g_hw_depth_view;
-    depth.depthLoadOp = WGPULoadOp_Clear;
+    depth.depthLoadOp = h.joins ? WGPULoadOp_Load : WGPULoadOp_Clear;
     depth.depthStoreOp = WGPUStoreOp_Store;
     depth.depthClearValue = 0.0f;
     WGPUPassTimestampWrites begin = WGPU_PASS_TIMESTAMP_WRITES_INIT, end = WGPU_PASS_TIMESTAMP_WRITES_INIT;
@@ -2728,13 +2855,19 @@ WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const HwJob &h, int sta
     rd.colorAttachments = &color;
     rd.depthStencilAttachment = &depth;
     if (stamp >= 0) rd.timestampWrites = &begin;
+    static const bool parts = std::getenv("PS2_GPU_STEPS") != nullptr;  // (the people's own drawing, without carrying the picture back)
+    if (parts && stamp >= 0) begin.endOfPassWriteIndex = end.endOfPassWriteIndex, stamp = -1;
     WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(enc, &rd);
-    wgpuRenderPassEncoderSetViewport(pass, 0.0f, 0.0f, static_cast<float>(h.width), static_cast<float>(h.height), 0.0f, 1.0f);
-    wgpuRenderPassEncoderSetScissorRect(pass, h.x, h.y, h.w, h.h);
     const std::uint32_t offset = h.param * kParamStride;
     wgpuRenderPassEncoderSetBindGroup(pass, 0, g_hw_group, 1, &offset);
-    wgpuRenderPassEncoderSetPipeline(pass, g_hw_load);
-    wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+    if (!h.joins) {
+        wgpuRenderPassEncoderSetViewport(pass, 0.0f, 0.0f, static_cast<float>(h.width), static_cast<float>(h.whole_height), 0.0f, 1.0f);
+        wgpuRenderPassEncoderSetScissorRect(pass, h.whole[0], h.whole[1], h.whole[2], h.whole[3]);
+        wgpuRenderPassEncoderSetPipeline(pass, g_hw_load);
+        wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+    }
+    wgpuRenderPassEncoderSetViewport(pass, 0.0f, 0.0f, static_cast<float>(h.width), static_cast<float>(h.height), 0.0f, 1.0f);
+    wgpuRenderPassEncoderSetScissorRect(pass, h.x, h.y, h.w, h.h);
     WGPURenderPipeline current = nullptr;
     const auto draw = [&](WGPURenderPipeline p, const HwDraw &d) {
         if (p != current) wgpuRenderPassEncoderSetPipeline(pass, current = p);
@@ -2743,15 +2876,15 @@ WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const HwJob &h, int sta
     static const bool in_order = std::getenv("PS2_HW_IN_ORDER") != nullptr;  // (person by person, as it was: to compare)
     if (in_order) {
         for (const HwDraw &d : h.draws) {
-            draw(hw_pipeline(h.ztst, h.zwrite, false), d);
-            if (d.look == kHwSoftEdge) draw(hw_pipeline(h.ztst, false, true), d);
+            draw(hw_pipeline(h.ztst, h.zwrite, false, h.lean), d);
+            if (d.look == kHwSoftEdge) draw(hw_pipeline(h.ztst, false, true, h.lean), d);
         }
     } else {
         static std::vector<HwSpan> spans;  // (one thread carries jobs out)
         for (const bool soft : {false, true}) {
             hw_spans(h.draws, soft, spans);
             if (spans.empty()) continue;
-            wgpuRenderPassEncoderSetPipeline(pass, hw_pipeline(h.ztst, !soft && h.zwrite, soft));
+            wgpuRenderPassEncoderSetPipeline(pass, hw_pipeline(h.ztst, !soft && h.zwrite, soft, h.lean));
             for (const HwSpan &s : spans) wgpuRenderPassEncoderDraw(pass, (s.end - s.first) * 3, 1, s.first * 3 + (s.skinned ? kSkinBase : 0), 0);
             g_hw_calls += spans.size();
         }
@@ -2761,10 +2894,12 @@ WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const HwJob &h, int sta
     WGPUComputePassDescriptor cd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
     if (stamp >= 0) cd.timestampWrites = &end;
     WGPUComputePassEncoder store = wgpuCommandEncoderBeginComputePass(enc, &cd);
+    if (h.joined) return store;
+    const std::uint32_t *box = h.joins ? all[h.first].whole : h.whole;
     wgpuComputePassEncoderSetPipeline(store, g_hw_store);
     wgpuComputePassEncoderSetBindGroup(store, 0, g_group, 1, &offset);
     wgpuComputePassEncoderSetBindGroup(store, 1, g_hw_store_group, 0, nullptr);
-    wgpuComputePassEncoderDispatchWorkgroups(store, (h.w + 7) / 8, (h.h + 7) / 8, 1);
+    wgpuComputePassEncoderDispatchWorkgroups(store, (box[2] + 7) / 8, (box[3] + 7) / 8, 1);
     return store;
 }
 
@@ -2776,15 +2911,17 @@ void tween_effects(Job &job);
 void tween_place(WGPUCommandEncoder enc, Job &job);
 
 void profile_job(Job &job) {
-    constexpr std::uint32_t kMax = 2048;
+    constexpr std::uint32_t kMax = kStepFirst / 2;
     if (!g_profile_queries) {
         WGPUQuerySetDescriptor qd = WGPU_QUERY_SET_DESCRIPTOR_INIT;
         qd.type = WGPUQueryType_Timestamp;
-        qd.count = kMax * 2;
+        qd.count = kMax * 2 + kStepMost * 2;
         g_profile_queries = wgpuDeviceCreateQuerySet(g_device, &qd);
-        g_profile_resolve = make_buffer(kMax * 16, WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc);
-        g_profile_read = make_buffer(kMax * 16, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
+        g_profile_resolve = make_buffer((kMax + kStepMost) * 16, WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc);
+        g_profile_read = make_buffer((kMax + kStepMost) * 16, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
     }
+    g_steps.clear();
+    g_step_on = true;
     upload_job(job);
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
     if (job.stage) wgpuCommandEncoderCopyBufferToBuffer(enc, job.stage->buffer, 0, g_data, 0, job.stage_bytes);
@@ -2793,7 +2930,7 @@ void profile_job(Job &job) {
     for (std::uint32_t i = 0; i < job.commands.size(); ++i) {
         const Command &c = job.commands[i];
         if (c.pipeline == kHwBatch) {
-            WGPUComputePassEncoder after = encode_hw(enc, job.hw[c.x], i < n ? static_cast<int>(i * 2) : -1);
+            WGPUComputePassEncoder after = encode_hw(enc, job.hw, job.hw[c.x], i < n ? static_cast<int>(i * 2) : -1);
             wgpuComputePassEncoderEnd(after);
             wgpuComputePassEncoderRelease(after);
             continue;
@@ -2815,7 +2952,7 @@ void profile_job(Job &job) {
         if (c.pipeline == kHwSkin) {
             encode_skin(pass, job.hw[c.x]);
         } else {
-            wgpuComputePassEncoderSetPipeline(pass, g_pipelines[c.pipeline]);
+            wgpuComputePassEncoderSetPipeline(pass, c.lean ? g_lean[c.lean] : g_pipelines[c.pipeline]);
             const std::uint32_t offset = c.param * kParamStride;
             wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &offset);
             wgpuComputePassEncoderDispatchWorkgroups(pass, c.x, c.y, 1);
@@ -2826,7 +2963,12 @@ void profile_job(Job &job) {
     if (n) {
         wgpuCommandEncoderResolveQuerySet(enc, g_profile_queries, 0, n * 2, g_profile_resolve, 0);
         wgpuCommandEncoderCopyBufferToBuffer(enc, g_profile_resolve, 0, g_profile_read, 0, n * 16);
+        if (const auto steps = static_cast<std::uint32_t>(g_steps.size())) {
+            wgpuCommandEncoderResolveQuerySet(enc, g_profile_queries, kStepFirst, steps * 2, g_profile_resolve, kMax * 16);
+            wgpuCommandEncoderCopyBufferToBuffer(enc, g_profile_resolve, kMax * 16, g_profile_read, kMax * 16, steps * 16);
+        }
     }
+    g_step_on = false;
     WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuQueueSubmit(g_queue, 1, &cmd);
     if (job.stage) {
@@ -2841,9 +2983,10 @@ void profile_job(Job &job) {
         cb.mode = WGPUCallbackMode_AllowProcessEvents;
         cb.callback = [](WGPUMapAsyncStatus, WGPUStringView, void *flag, void *) { *static_cast<std::atomic<bool> *>(flag) = true; };
         cb.userdata1 = &done;
-        wgpuBufferMapAsync(g_profile_read, WGPUMapMode_Read, 0, n * 16, cb);
+        wgpuBufferMapAsync(g_profile_read, WGPUMapMode_Read, 0, (kMax + kStepMost) * 16, cb);
         wait_until(done);
-        const auto *t = static_cast<const std::uint64_t *>(wgpuBufferGetConstMappedRange(g_profile_read, 0, n * 16));
+        const auto *t = static_cast<const std::uint64_t *>(wgpuBufferGetConstMappedRange(g_profile_read, 0, (kMax + kStepMost) * 16));
+        for (const auto &[name, at] : g_steps) std::fprintf(g_profile_out, "%llu - .%s %llu\n", static_cast<unsigned long long>(job.frame), name, static_cast<unsigned long long>(t[kMax * 2 + at * 2 + 1] - t[kMax * 2 + at * 2]));
         std::size_t info = 0;
         for (std::uint32_t i = 0; t && i < n; ++i) {
             while (info < job.info.size() && job.info[info].index < i) ++info;
@@ -3116,7 +3259,7 @@ void execute(Job &job) {
             if (skip_raster || job.hw[c.x].leave) continue;
             wgpuComputePassEncoderEnd(pass);
             wgpuComputePassEncoderRelease(pass);
-            pass = encode_hw(enc, job.hw[c.x]);
+            pass = encode_hw(enc, job.hw, job.hw[c.x]);
             current = kPipelines;
             continue;
         }
@@ -3128,8 +3271,8 @@ void execute(Job &job) {
             current = kPipelines;
             continue;
         }
-        if (c.pipeline != current) {
-            wgpuComputePassEncoderSetPipeline(pass, g_pipelines[c.pipeline]);
+        if (c.pipeline != current || c.pipeline == kRaster) {
+            wgpuComputePassEncoderSetPipeline(pass, c.lean ? g_lean[c.lean] : g_pipelines[c.pipeline]);
             current = c.pipeline;
         }
         const std::uint32_t offset = c.param * kParamStride;
@@ -3771,12 +3914,16 @@ again:
     limits.maxBufferSize = supported.maxBufferSize;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
     dd.requiredLimits = &limits;
-    WGPUFeatureName features[2];
+    WGPUFeatureName features[4];
     g_timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery);
     if (g_timestamps) features[dd.requiredFeatureCount++] = WGPUFeatureName_TimestampQuery;
     const char *hw = std::getenv("PS2_HW");
     g_hw_on = (hw ? std::atoi(hw) != 0 : ps2::settings::soldier_drawing() != 1) && wgpuAdapterHasFeature(adapter, WGPUFeatureName_DualSourceBlending);
     if (g_hw_on) features[dd.requiredFeatureCount++] = WGPUFeatureName_DualSourceBlending;
+    const auto early = static_cast<WGPUFeatureName>(WGPUNativeFeature_ShaderEarlyDepthTest);
+    const char *early_off = std::getenv("PS2_HW_EARLY");  // (=0: as before, to compare)
+    g_early_depth = g_hw_on && !(early_off && early_off[0] == '0') && wgpuAdapterHasFeature(adapter, early);
+    if (g_early_depth) features[dd.requiredFeatureCount++] = early;
     dd.requiredFeatures = features;
     dd.uncapturedErrorCallbackInfo.callback = on_error;
     bool device_done = false;
@@ -3861,7 +4008,7 @@ again:
     WGPUShaderModule module = new_module(md);
     g_shader_batch = true;   // everything there is, in one go (shader_cache.inl)
     for (int i = 0; i < kPipelines; ++i) {
-        WGPUConstantEntry constants[3] = {WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT};
+        WGPUConstantEntry constants[4] = {WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT};
         constants[0].key = view("SCALE");
         constants[0].value = static_cast<double>(g_scale);
         constants[1].key = view("RASTER_TEST");
@@ -3869,6 +4016,11 @@ again:
         constants[2].key = view("LIST_CAP");
         constants[2].value = std::getenv("PS2_LIST_CAP") ? std::atof(std::getenv("PS2_LIST_CAP")) : 0.0;
         compute_later(g_pipelines[i], g_pipeline_layout, module, kEntryPoints[i], {constants[0], constants[1], constants[2]});
+        for (int lean = 1; i == kRaster && lean < 5; ++lean) {
+            constants[3].key = view("LEAN");
+            constants[3].value = lean;
+            compute_later(g_lean[lean], g_pipeline_layout, module, kEntryPoints[i], {constants[0], constants[1], constants[2], constants[3]});
+        }
     }
     if (g_hw_on && !init_hw(module)) g_hw_on = false;
     if (g_hw_on) {   // what the effects and the upscalers need, used or not: they can be turned on in the menu
@@ -3882,6 +4034,8 @@ again:
     wgpuShaderModuleRelease(module);
     for (const WGPUComputePipeline p : g_pipelines)
         if (!p) return false;
+    for (int lean = 1; lean < 5; ++lean)
+        if (!g_lean[lean]) return false;
     ensure_capacity(0, 0);
     g_mode = m;
     start_gpu_thread();
@@ -4172,6 +4326,7 @@ void draw_piece(const State &st, const Vertex *v, int count) {
         miny = std::max(scay0, iceil(std::min(y0, y1)));
         maxy = std::min(scay1, iceil(std::max(y0, y1)) - 1);
         rec[0] = 1u << 16;
+        g_batch.sprites = true;
         rec[5] = f2u(x1 - x0);
         rec[6] = f2u(y1 - y0);
         nv = 2;  // (the sprite's colour, fog and z are its second vertex's)
@@ -4185,6 +4340,7 @@ void draw_piece(const State &st, const Vertex *v, int count) {
         miny = std::max(scay0, ifloor(std::min(y0, y1)) - 1);
         maxy = std::min(scay1, iceil(std::max(y0, y1)) + 1);
         rec[0] = (2u << 16) | (iip ? 0u : kPrimFlat);
+        g_batch.odd = true;
         rec[5] = static_cast<std::uint32_t>(steps);
         rec[6] = f2u(static_cast<float>(static_cast<std::int64_t>(v[1].z) - static_cast<std::int64_t>(v[0].z)));
         nv = 2;
@@ -4196,6 +4352,7 @@ void draw_piece(const State &st, const Vertex *v, int count) {
         miny = maxy = y;
         if (x < scax0 || x > scax1 || y < scay0 || y > scay1) return;
         rec[0] = 3u << 16;
+        g_batch.odd = true;
         rec[5] = static_cast<std::uint32_t>(x);
         rec[6] = static_cast<std::uint32_t>(y);
         nv = 1;

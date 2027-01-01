@@ -8,3 +8,7 @@ In `tools/upscaler`, not in this repository: `dw3_dlss.dll`; `nvngx_dlss.dll` of
 
 `native-access.rs` is added at the end of `src/lib.rs` of [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29.0.1.1: three functions that
 give the Direct3D 12 objects behind the library's own. Without them the game runs as ever, without DLSS.
+
+`memory-blocks.patch` is for the same library (`src/conv.rs`, and `wgpu-hal` 29.0.3 under it): the card's memory in small blocks instead of
+128 and 256 MB ones. The library made that way is `wgpu/wgpu_native.dll`, not in this repository; the build takes it when it is there.
+Without it the game runs as ever, with 200 to 280 MB more graphics memory.
