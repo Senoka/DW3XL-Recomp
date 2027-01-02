@@ -579,6 +579,25 @@ for _i, (_site, _after) in enumerate(((0x0017DF68, 0x0017DF90), (0x0017E3E0, 0x0
                         0x08000000 | ((_site + 8) >> 2),   # j back
                         0x00000000]   # nop
 
+# EARN CHARACTERS: who is there (0x240700, asked with an officer's number) is answered by the runtime (dw3_unlock.cpp), and the
+# selection of officers (0x1E4960) asks it whether there is anybody to show. DW3_NO_EARN=1 leaves it out.
+EARN_ASK_CAVE, EARN_PAGE_CAVE = 0x0606C0C0, 0x0606C0E0
+EARN_HOOK = {0x00240700: (0x3C03002B, 0x08000000 | (EARN_ASK_CAVE >> 2)),    # lui v1,0x2b -> j the cave
+             0x00240704: (0x24631855, 0x00000000),                           # addiu v1,v1,0x1855 -> nop
+             0x001E4960: (0x27BDFF50, 0x08000000 | (EARN_PAGE_CAVE >> 2)),   # addiu sp,sp,-0xB0 -> j the cave
+             0x001E4964: (0xFFBF0090, 0x00000000)}                           # sd ra,0x90(sp) -> nop
+EARN_CODE = {EARN_ASK_CAVE: [0x0000000D,   # break: v0 = the answer
+                             0x03E00008,   # jr ra
+                             0x00000000],  # nop
+             EARN_PAGE_CAVE: [0x0000000D,   # break: at = 1, v0 = 0: nobody
+                              0x10200003,   # beqz at,+3
+                              0x00000000,   # nop
+                              0x03E00008,   # jr ra
+                              0x00000000,   # nop
+                              0x27BDFF50,   # addiu sp,sp,-0xB0
+                              0x08000000 | (0x001E4968 >> 2),   # j 0x1E4968
+                              0xFFBF0090]}  # sd ra,0x90(sp)
+
 # The drawing list on several cores. 0x15C7E0 builds what is sent to draw the people: it sorts the
 # draw slots by model (comparing every slot with every other: 250,000 comparisons with 700 people),
 # writes each one's lights, matrices and calls of its model (0x15DF20, 0x15DB70), the trails of
@@ -1432,7 +1451,7 @@ ENGAGE_CODE = {
 # Dynasty Warriors 3 disc and waits for it (0x23F770, a0 = 0: tray, then \SLUS_202.77), sets the
 # disc word gp-0x7CF8 to 0 and finds DW3's \LINKDATA.BNS (0x105E40), reads what it needs from it
 # (0x110D60: one entry of LINKDATA.BNS at a time, 1 KB of each into the tables at 0x2D6470 and
-# 0x2E4470; it sets the word gp-0x7B44, "ORIGINAL loaded"), unlocks the DW3 officers (0x212E60), then
+# 0x2E4470; it sets the word gp-0x7B44, "ORIGINAL loaded"), opens the music and films of DW3 for listening and watching (0x212E60: not its officers, as was written here), then
 # asks for the Xtreme Legends disc back, sets the disc word to 1 and finds XL's own files again
 # (0x23F770 with a0 = 1, which ends in 0x105E40). The runtime shows the game both discs as one
 # (disc.cpp), so the asking can go: the main loop's call of the main menu (0x15759C, jal 0x1D7260)
@@ -1466,7 +1485,7 @@ def auto_original_code():
               0xAF808308,            # sw zero,-0x7CF8(gp)   the DW3 disc is in
               jal(0x00105E40), 0,    #   its \LINKDATA.BNS
               jal(0x00110D60), 0,    #   what ORIGINAL reads from it
-              jal(0x00212E60), 0,    #   the DW3 officers
+              jal(0x00212E60), 0,    #   its music and films
               0x24080001,            # li t0,1
               0xAF888308,            # sw t0,-0x7CF8(gp)     the XL disc is back
               jal(0x00105E40), 0]    #   its own files
@@ -1989,6 +2008,13 @@ def main():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))
         for base, words in LAND_CODE.items():
+            assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
+            patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
+    if not os.environ.get('DW3_NO_EARN'):
+        for address, (was, now) in EARN_HOOK.items():
+            assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
+            patches.append((2, address, 4, now))
+        for base, words in EARN_CODE.items():
             assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
             patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
     patches += kinds_patches(original_word, patches)

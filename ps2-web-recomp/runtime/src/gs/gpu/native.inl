@@ -17,6 +17,7 @@ struct NatClass {
 };
 constexpr NatClass kNatClasses[] = {{64, 64}, {128, 128}, {256, 128}, {256, 256}, {256, 512}, {512, 512}, {1024, 256}, {1024, 1024}};  // (native.wgsl page_size)
 constexpr std::uint32_t kNatPages = static_cast<std::uint32_t>(std::size(kNatClasses));
+constexpr std::size_t kNatLayersMost = 256;  // what every graphics card has
 constexpr std::uint32_t kNatRest = 8;  // a texture not used for so many jobs may make room for another
 
 struct NatLayer {
@@ -328,16 +329,18 @@ std::uint32_t nat_page(std::uint32_t w, std::uint32_t h, bool repeats_x, bool re
 std::uint32_t nat_put(std::uint64_t name, std::uint32_t page, std::uint32_t w, std::uint32_t h, const std::uint32_t *pixels) {
     std::vector<NatLayer> &layers = g_nat_layers[page];
     std::size_t at = layers.size();
-    // (A page's layers may take 24 MB before what has only just been put away makes room.)
-    const bool full = layers.size() * kNatClasses[page].width * kNatClasses[page].height >= (6u << 20);
+    // (A page's layers may take 24 MB before what has only just been put away makes room; and there are no more than 256.)
+    const bool full = layers.size() >= kNatLayersMost || layers.size() * kNatClasses[page].width * kNatClasses[page].height >= (6u << 20);
     const std::uint64_t rest = full ? kNatRest : 600;
     std::uint64_t oldest = g_nat_serial > rest ? g_nat_serial - rest : 0;
     for (std::size_t i = 0; i < layers.size(); ++i)
         if (layers[i].used < oldest) oldest = layers[i].used, at = i;
     if (at == layers.size()) {
-        if (layers.size() >= 256) {
+        if (layers.size() >= kNatLayersMost) {
             nat_strange("more textures of one size than there is room for, page", page);
-            at = 0;
+            at = 0;  // (the one that was needed longest ago)
+            for (std::size_t i = 1; i < layers.size(); ++i)
+                if (layers[i].used < layers[at].used) at = i;
         } else {
             layers.push_back({});
         }

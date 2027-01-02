@@ -2,6 +2,13 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.23 (2027-01-02)
+
+- **EARN CHARACTERS**, in the launcher's Options and in RecompLauncher (off at first): you begin with the nine officers of Dynasty Warriors 3 (Zhao Yun, Guan Yu, Zhang Fei, Xiahou Dun, Dian Wei, Zhang He, Zhou Yu, Sun Shang Xiang, Huang Gai) and earn the others by its own rules, in Musou Mode under ORIGINAL. It needs the Dynasty Warriors 3 disc.
+  - It works with the save you have: Musou stories you finished before count. Switched off, everybody is there again, and nothing is lost.
+  - The stories of Xtreme Legends open when one of their seven officers is earned.
+- **Fixed:** choosing an officer with everybody there could run out of room for pictures.
+
 ## 1.22 (2027-01-02), experimental
 
 - **The graphics card draws the game itself.** Until now it imitated the PlayStation 2's graphics chip. The picture stays the same, for far less work: about a third of it or less.

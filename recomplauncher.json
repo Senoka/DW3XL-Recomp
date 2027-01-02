@@ -217,6 +217,14 @@
       }
     },
     {
+      "id": "earn_characters",
+      "label": "Earn Characters",
+      "group": "Start Here",
+      "help": "Begin with the nine officers of Dynasty Warriors 3 and earn the others in its Musou Mode. Your save keeps them.",
+      "choices": [{"label": "Off, Everybody Is There", "set": {"earn_characters": "0"}}, {"label": "On", "set": {"earn_characters": "1"}}],
+      "defaults": {"earn_characters": "0"}
+    },
+    {
       "id": "fov",
       "label": "Field of View",
       "group": "Camera",

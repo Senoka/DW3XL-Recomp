@@ -77,7 +77,8 @@ public:
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0);
         moving_ = moves;
         choices_ = setup::load_choices(places_);
-        options_ = options::rows(setup::load_values(places_.game / L"settings.default.ini"));
+        defaults_ = setup::load_values(places_.game / L"settings.default.ini");
+        options_ = options::rows(defaults_);
         broken_ = setup::package_problem(places_);
         wanted_ = setup::wanted_program(places_);
         made_ = broken_.empty() && setup::ready(places_);
@@ -204,6 +205,7 @@ private:
     setup::Choices choices_;
     setup::Values values_;
     std::vector<options::Row> options_;
+    setup::Values defaults_;   // settings.default.ini
     std::string broken_, wanted_, stopped_, notice_, install_problem_;
     std::vector<std::string> log_;
     Slot slots_[2];                 // Xtreme Legends, Dynasty Warriors 3
@@ -631,6 +633,7 @@ private:
         const options::Row &r = options_[row];
         setup::Values now = values_;
         if (!now.contains("full_screen")) now["full_screen"] = choices_.fullscreen ? "1" : "0";   // (settings from 1.12 or older)
+        now.insert(defaults_.begin(), defaults_.end());   // (settings that are newer than the file)
         const int n = static_cast<int>(r.choices.size()), at = options::current(r, now);
         const int next = at < 0 ? (by > 0 ? 0 : n - 1) : (at + by + n) % n;
         setup::Values changed = r.choices[next].values;
@@ -1486,7 +1489,8 @@ private:
         back_heading(L"Options", L"The rest is in the game: OPTIONS, then GRAPHICS.");
         setup::Values now = values_;
         if (!now.contains("full_screen")) now["full_screen"] = choices_.fullscreen ? "1" : "0";   // (settings from 1.12 or older)
-        const float top = 104, high = 46, right = kLeft + 660;
+        now.insert(defaults_.begin(), defaults_.end());   // (settings that are newer than the file)
+        const float top = 104, high = std::min(46.0f, 460.0f / static_cast<float>(options_.size())), right = kLeft + 660;
         panel(RectF(kLeft - 14, top - 10, right + 14, top + high * options_.size() + 10));
         int shown = 0;
         for (int i = 0; i < static_cast<int>(options_.size()); ++i) {

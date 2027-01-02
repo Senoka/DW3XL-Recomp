@@ -143,6 +143,7 @@ Values clamped(Values v) {
     v.camera_speed = std::clamp(v.camera_speed, 1u, 10u);
     v.turn_lock = std::min(v.turn_lock, 1u);
     v.horse_call = std::min(v.horse_call, 2u);
+    v.earn_characters = std::min(v.earn_characters, 1u);
     for (std::size_t i = 0; i < kOptions; ++i) v.options[i] = static_cast<std::uint8_t>(std::min<int>(v.options[i], kOptionRows[i].count - 1));
     v.battle_sounds = std::min(v.battle_sounds, 2u);
     for (int i = 0; i < kEffects; ++i) v.effects[i] = static_cast<std::uint8_t>(std::min<int>(v.effects[i], kEffectRows[i].count - 1));
@@ -192,6 +193,7 @@ void load(const std::string &path) {
             else if (key == "camera_angle") v.camera_angle = static_cast<std::uint32_t>(std::max(std::atoi(value.c_str()), 0));
             else if (key == "camera_speed") v.camera_speed = static_cast<std::uint32_t>(std::max(std::atoi(value.c_str()), 0));
             else if (key == "turn_lock") v.turn_lock = static_cast<std::uint32_t>(std::atoi(value.c_str()));
+            else if (key == "earn_characters") v.earn_characters = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else if (key == "horse_call") v.horse_call = static_cast<std::uint32_t>(std::atoi(value.c_str()));
             else {
                 for (std::size_t i = 0; i < kOptions; ++i)
@@ -278,6 +280,9 @@ bool save() {
         << "# turn_lock: 1 = as in the original game: you turn only as an attack begins, and to an enemy close by; 0 = the stick turns you\n"
         << "# all through an attack.\n"
         << "turn_lock=" << g_values.turn_lock << "\n"
+        << "# earn_characters: 1 = you begin with the nine officers of Dynasty Warriors 3 and earn the others in its Musou Mode\n"
+        << "# (ORIGINAL), 0 = everybody from the start, as in Xtreme Legends. Applies after restarting.\n"
+        << "earn_characters=" << g_values.earn_characters << "\n"
         << "# horse_call: 1 = L3 (3 on the keyboard) brings your horse, 2 = up on the D-pad does, 0 = off, as in the original game.\n"
         << "# Hold the button and you get on as well.\n"
         << "horse_call=" << g_values.horse_call << "\n"

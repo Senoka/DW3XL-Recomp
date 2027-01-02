@@ -94,6 +94,9 @@ void st_f32(std::uint32_t a, float f) {
 bool win_aid(std::uint32_t pool, std::uint32_t player) {
     static const bool on = std::getenv("PS2_DW3_WIN") != nullptr;
     if (!on) return false;
+    // PS2_DW3_WIN_KO=<n>: the first player has beaten n people, as the results and the rules for new officers read it.
+    static const char *const beaten = std::getenv("PS2_DW3_WIN_KO");
+    if (beaten) st32(0x00334944u, static_cast<std::uint32_t>(std::atoi(beaten)));
     static bool seen_battle = std::atoi(std::getenv("PS2_DW3_WIN")) >= 2;  // 2: started from a state saved after a battle
     static std::uint64_t ticks = 0, absent = 0, battles = 0;
     ++ticks;

@@ -15,6 +15,8 @@
 The PlayStation 2 game's program, translated to C++ and compiled on your PC, from your own disc. No emulator. It adds sharper resolutions, 16:9, more than 60 frames a second, longer
 view distances, shadows and lighting, anti-aliasing and upscaling (NVIDIA DLSS 4.5 on GeForce RTX cards, FSR 2 on any), squads of up to 25 and battles with up to 1,000 people.
 
+**Earn Characters** (launcher, Options): begin with the nine officers of Dynasty Warriors 3 and earn the others, as in the original.
+
 **You need your own copy.** Nothing of the game is in the download, no code and no data. The setup makes it from your disc images:
 
 - **Dynasty Warriors 3: Xtreme Legends**, USA, SLUS-20617, as an `.iso` or `.chd`

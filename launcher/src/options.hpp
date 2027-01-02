@@ -3,6 +3,7 @@
 #include "ps2/settings_lists.hpp"
 #include "setup.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -61,6 +62,9 @@ inline std::vector<Row> rows(const setup::Values &defaults) {
         for (const auto &[value, name] : choices) row.choices.push_back({name, {{key, value}}});
         all.push_back(row);
     };
+    list("earn_characters", "Earn characters", "On: begin with the nine of Dynasty Warriors 3 and earn the others in its Musou Mode.",
+         {{"0", "Off, everybody"}, {"1", "On"}});
+    std::rotate(all.begin(), all.end() - 1, all.end());   // (above the preset, which does not set it)
     list("scale", "Resolution", "How sharp the picture is. Lower it first if the game runs slowly.",
          {{"1", "640 x 224"}, {"2", "1280 x 448"}, {"3", "1920 x 672"}, {"4", "2560 x 896"}, {"5", "3200 x 1120"}, {"6", "3840 x 1344"}});
     all.push_back({"Screen", "F11 switches while you play.", {{"Window", {{"full_screen", "0"}}}, {"Full screen", {{"full_screen", "1"}}}, {"Exclusive", {{"full_screen", "2"}}}}});

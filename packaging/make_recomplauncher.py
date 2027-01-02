@@ -90,6 +90,7 @@ settings = [
     setting('camera_angle', 'Camera Angle', 'Camera', 'Raises the battle camera, a little more with each step.', named(steps('kCameraAngles'), {'0': 'Original'})),
     setting('camera_speed', 'Camera Speed', 'Camera', 'How fast the right stick turns the battle camera.', named(steps('kCameraSpeeds'), {})),
     setting('turn_lock', 'Turn Lock', 'Battle', 'Off lets the left stick turn you during attacks.', [('On, Original', '1'), ('Off', '0')]),
+    setting('earn_characters', 'Earn Characters', 'Start Here', 'Begin with the nine officers of Dynasty Warriors 3 and earn the others in its Musou Mode. Your save keeps them.', [('Off, Everybody Is There', '0'), ('On', '1')]),
     setting('horse_call', 'Summon Horse', 'Battle', 'Your horse comes when you press the button. Hold it to get on as well.', [('Off', '0'), ('L3, or 3 on the Keyboard', '1'), ('D-Pad Up', '2')]),
     setting('view_distance', 'View Distance', 'Detail', 'How far you can see.', named(steps('kViews'), {'1': 'Original'}, '%sx')),
     setting('soldier_distance', 'Soldier Distance', 'Detail', 'How far away soldiers appear.', named(steps('kSoldiers'), {'1': 'Original', '0': 'Same as the View'}, '%sx'), advanced=True),

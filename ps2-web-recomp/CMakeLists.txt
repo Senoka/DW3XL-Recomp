@@ -56,6 +56,7 @@ add_library(ps2runtime STATIC
     runtime/src/dw3_parallel.cpp
     runtime/src/dw3_drawlist.cpp
     runtime/src/dw3_land.cpp
+    runtime/src/dw3_unlock.cpp
     runtime/src/dw3_effects.cpp
     runtime/src/dw3_localmap.cpp
     runtime/src/dw3_sound.cpp

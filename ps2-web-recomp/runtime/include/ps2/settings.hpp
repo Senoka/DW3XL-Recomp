@@ -93,6 +93,7 @@ struct Values {
     std::uint32_t camera_angle = 0;      // the battle camera raised, 0 (the game's own) to 5: 6 degrees more with each (dw3_camera.cpp)
     std::uint32_t camera_speed = 5;      // how fast the right stick turns it, 1-10
     std::uint32_t turn_lock = 1;         // 1 = attacks go where the game turns them, 0 = the stick turns you all through an attack (dw3_controls.cpp)
+    std::uint32_t earn_characters = 0;   // 1 = only the officers Dynasty Warriors 3 starts with, the others are earned
     std::uint32_t horse_call = 0;        // 1 = L3 brings your horse, 2 = up on the D-pad does
     Options options = kUsualOptions;     // the ones with a few named steps (settings_lists.hpp)
     Effects effects{};                   // the effects on the battle's picture (settings_lists.hpp), all off
