@@ -16,6 +16,7 @@
 // PS2_DW3_DRAWLIST=0: the game's own loops.
 #include "dw3_parallel.hpp"
 #include "gs/gpu/gpu.hpp"
+#include "vif.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
 
@@ -26,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <emmintrin.h>
+#include <utility>
 #include <vector>
 
 namespace ps2::drawlist {
@@ -45,11 +47,17 @@ constexpr std::uint32_t kUntouched = 0xFFFFFFFFu;
 
 struct Piece {
     std::uint32_t thread = 0, offset = 0, size = 0;
+    bool known = false;  // it can go to the VIF1 thread as it is (vif.hpp)
+    std::uint32_t last_tag = 0;
+    vif::Effect effect;
     std::uint32_t open_code = kUntouched, unpack = kUntouched;  // the structure's words at +0x0C and +0x10, when written
 };
 
 std::vector<Piece> g_pieces;
 std::vector<std::uint8_t> g_out[parallel::kMaxThreads + 1];
+vif::PeopleList *g_list = nullptr;  // where the pieces go instead, when they are people's
+static_assert(vif::PeopleList::kThreads >= parallel::kMaxThreads + 1);
+std::vector<std::uint8_t> &out_of(unsigned thread) { return g_list ? g_list->own[thread].out : g_out[thread]; }
 std::uint8_t g_light_after[kLightOutSize];
 std::uint32_t g_frame_half = 0, g_view = 0, g_last_person = 0, g_people = 0;
 std::atomic<bool> g_bad{false};
@@ -103,8 +111,12 @@ void keep_piece(Cpu &, const parallel::Item &item, unsigned thread) {
         g_bad = true;
         return;
     }
-    std::vector<std::uint8_t> &out = g_out[thread];
-    g_pieces[item.index] = {thread, static_cast<std::uint32_t>(out.size()), size, word(packet + 0x0C), word(packet + 0x10)};
+    std::vector<std::uint8_t> &out = out_of(thread);
+    Piece &p = g_pieces[item.index];
+    p = Piece{};
+    p.thread = thread, p.offset = static_cast<std::uint32_t>(out.size()), p.size = size;
+    p.open_code = word(packet + 0x0C), p.unpack = word(packet + 0x10);
+    if (g_list && size) p.known = vif::look_through(*g_list, thread, g_ram + area, size, p.effect, p.last_tag);
     out.insert(out.end(), g_ram + area, g_ram + area + size);
     if (item.index == g_last_person) std::memcpy(g_light_after, g_ram + area + kK1 - (0x00330000u - kLightOut), kLightOutSize);
 }
@@ -130,7 +142,16 @@ void put_together(std::uint32_t packet) {
     std::uint8_t *out = g_ram + to;
     for (const Piece &p : g_pieces) {
         if (!p.size) continue;
-        std::memcpy(out, g_out[p.thread].data() + p.offset, p.size);
+        const std::uint8_t *from = out_of(p.thread).data() + p.offset;
+        std::memcpy(out, from, p.size);
+        if (g_list && p.known) {
+            const auto at_now = static_cast<std::uint32_t>(out - g_ram);
+            std::vector<vif::PeopleList::Segment> &s = g_list->segments;
+            if (s.empty() || s.back().from + s.back().size != at_now) s.push_back({at_now, 0, static_cast<std::uint32_t>(g_list->pieces.size()), 0});
+            s.back().size += p.size;
+            ++s.back().count;
+            g_list->pieces.push_back({from, p.size, p.last_tag, p.effect});
+        }
         out += p.size;
     }
     st32(packet, at + total);
@@ -233,6 +254,7 @@ bool people(Cpu &c) {
         for (std::uint32_t k = 0; k < 2; ++k) items.push_back({base + i * kSlot, n + i * 2 + k});
     g_pieces.assign(n + slots * 2, Piece{});
     clear_out();
+    g_list = vif::people_on() ? vif::people_list() : nullptr;
 
     static parallel::Batch b;
     std::int64_t spent = 0;
@@ -251,6 +273,7 @@ bool people(Cpu &c) {
         if (b.failed.load() || g_bad) halt("a helper could not write its piece of the drawing list");
     }
     put_together(kPackets + g_frame_half * 0x20u);
+    if (g_list) vif::people_ready(std::exchange(g_list, nullptr));
     if (n) std::memcpy(g_ram + kLightOut, g_light_after, kLightOutSize);
     c.budget -= static_cast<std::int32_t>(std::min<std::int64_t>(spent, 0x20000000));
     set32(c.r[2], 1);

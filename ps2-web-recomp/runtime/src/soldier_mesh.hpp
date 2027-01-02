@@ -34,6 +34,15 @@ struct Mesh {
         std::uint32_t prim = 0, reg_count = 0, regs[4] = {};
         std::uint64_t values[4] = {};
         std::uint32_t first_bone = 0, bones = 0;
+        // The drawing thread's: where the settings of this look already are in the batch it was last drawn in, so that the next
+        // person who wears it needs none of the registers again (gs/gpu/gpu.cpp draw_look).
+        struct Seen {
+            std::uint32_t others = 0;                           // the memory the textures come from
+            std::uint64_t batch = ~0ull, base = 0, order = 0;   // the batch; what the look does not set itself; native.inl NatNow::key
+            std::uint32_t row = 0, state = 0, kind = 0;
+            bool people = false;
+        };
+        mutable Seen seen;
     };
     struct Bone {  // everything of a look that hangs on one bone: a box in the bone's space, its middle and half its sides
         std::uint32_t row;

@@ -9,6 +9,7 @@ namespace watchdog {
 void start(const std::string &log_dir);
 // Asks the system to run this process as a game: full speed whether or not its window is in front,
 // above-normal priority, fine timers, performance cores first. PS2_SCHED=0 leaves everything alone.
+void asking(bool on);  // a question is on the screen: that no picture comes is no freeze
 void prefer_performance();
 void stop();
 

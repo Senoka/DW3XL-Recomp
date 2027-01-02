@@ -51,6 +51,7 @@ struct State {
 
 extern State g_state;
 extern std::uint32_t g_setup_generation;
+extern std::uint32_t g_register_changes;  // of those, the ones made by a register: the rest are the memory's
 std::uint8_t *memory();
 
 void init();
@@ -111,6 +112,8 @@ bool draw_strip(const BakedRun &run, bool only_ask = false);
 // Strips the graphics card makes itself (BakedRun::mesh): 0 not in this state (draw them from packets), 1 drawn,
 // 2 drawn, and the run's holds have gone with it.
 int draw_mesh(const BakedRun &run);
+void people_begin(const BakedRun &first);  // around the looks of one mesh in one pose, one after another
+void people_end();
 void set_baked(const BakedRun *run);
 // After drawing the packet: the run's hold was passed on with its records (gpu::draw_baked), so
 // the packet's memory may be gone already.

@@ -241,6 +241,18 @@ void run_chain(int ch) {
             g_mfifo_waiting = true;
             return;
         }
+        if (vif::g_people_waiting && ch == 1 && !mfifo && tte) {
+            std::uint32_t size = 0, last = 0;
+            if (vif::send_people(c.tadr, size, last)) {
+                std::uint64_t t;
+                std::memcpy(&t, source(c.tadr + last), 8);
+                const std::uint32_t n = static_cast<std::uint32_t>(t) & 0xFFFFu;
+                c.chcr = (c.chcr & 0xFFFFu) | (static_cast<std::uint32_t>(t >> 16) << 16);
+                c.madr = (((t >> 28) & 7u) == 1u ? c.tadr + last + 16 : static_cast<std::uint32_t>(t >> 32) & 0x7FFFFFF0u) + n * 16;
+                c.tadr += size;
+                continue;
+            }
+        }
         const std::uint8_t *tagp = source(c.tadr);
         std::uint64_t tag;
         std::memcpy(&tag, tagp, 8);
@@ -250,11 +262,26 @@ void run_chain(int ch) {
         const bool irq = (tag >> 31) & 1u;
         const std::uint32_t addr = static_cast<std::uint32_t>(tag >> 32) & 0x7FFFFFF0u;
         const std::uint32_t addr_full = addr | (static_cast<std::uint32_t>(tag >> 63) << 31);
+        // VIF1 from main memory: the tag's own two commands and the data behind it go in one message.
+        static const bool apart = std::getenv("PS2_DMA_STATS") != nullptr || (std::getenv("PS2_DMA_JOIN") && std::getenv("PS2_DMA_JOIN")[0] == '0');
+        bool sent = false;
         if (tte && (ch == 0 || ch == 1)) {
-            std::uint8_t q[16];
+            constexpr std::uint32_t kJoined = 64;
+            alignas(16) std::uint8_t q[16 * (kJoined + 1)];
             std::memcpy(q, tagp, 16);
             std::memset(q, 0, 8);
-            vif::transfer(ch, q, 1);
+            if (ch == 1 && !mfifo && !apart && qwc && (id == 1 || id == 3 || id == 4)) {
+                const std::uint32_t from = id == 1 ? c.tadr + 16 : addr_full, flat = from & 0x0FFFFFFFu;
+                if (!(from & 0x80000000u) && flat < kRamSize && flat + static_cast<std::uint64_t>(qwc) * 16 <= kRamSize) {
+                    sent = qwc >= 8 && from < kRamSize && vif::transfer_tag_ref(q, from, qwc);
+                    if (!sent && qwc <= kJoined) {
+                        std::memcpy(q + 16, source(from), static_cast<std::size_t>(qwc) * 16);
+                        vif::transfer(1, q, 1 + qwc);
+                        sent = true;
+                    }
+                }
+            }
+            if (!sent) vif::transfer(ch, q, 1);
         }
         bool end = false;
         const std::uint32_t tag_at = c.tadr;
@@ -321,7 +348,7 @@ void run_chain(int ch) {
                     (void)refs_seen;
                 }
             }
-            deliver(ch, data, qwc);
+            if (!sent) deliver(ch, data, qwc);
             c.madr = data + qwc * 16;
         }
         if (vif_stalled(ch)) {

@@ -165,6 +165,7 @@ struct Guest {
         w.f[13] = f13;
         set32(w.r[31], kSentinel);
         w.pc = fn;
+        const parallel::GameRounding rounding;
         while (w.pc != kSentinel) {
             if (w.pc & kUnwind) {
                 failed = true;
@@ -380,6 +381,13 @@ bool gather(const Layout &l, std::uint32_t base) {
 // at the others; `per_body` is called there.
 template <typename F>
 void movers(const Layout &l, Guest &g, Stats &s, F &&per_body) {
+    // The special body (0x2300A0): the point at 0x2904A0 turned about the one at 0x58A650. Whoever is further from that one than
+    // the turned point can be, its radius of 170, his own and some to spare is not asked about; the answer is no.
+    static const bool check = std::getenv("PS2_DW3_PUSH_CHECK") != nullptr;
+    static std::int64_t usual = 900;  // (what the last question took, for the clock)
+    const float ox = as_float(ld32(0x002904A0u)), oy = as_float(ld32(0x002904A4u)), oz = as_float(ld32(0x002904A8u));
+    const float cx = as_float(ld32(0x0058A650u)), cz = as_float(ld32(0x0058A658u));
+    const float around = std::sqrt(ox * ox + oy * oy + oz * oz) * 1.001f + 170.0f + 20.0f;
     for (Body &b : g_bodies) {
         b.reach = 0;
         if (!b.pusher) continue;
@@ -391,7 +399,23 @@ void movers(const Layout &l, Guest &g, Stats &s, F &&per_body) {
             if (knocked_about(b.action)) continue;
             reach = l.reach;
         }
-        if (g.call(kObjectPush, b.slot)) {
+        const float dx = as_float(ld32(b.ch + 0x150)) - cx, dz = as_float(ld32(b.ch + 0x158)) - cz, far = around + std::max(b.bound, 50.0f);
+        const bool away = dx * dx + dz * dz > far * far;  // (false as well for what is no number)
+        if (away && check) {
+            static std::uint64_t asked = 0, wrong = 0;
+            const float x = as_float(ld32(b.ch + 0x150)), z = as_float(ld32(b.ch + 0x158));
+            if (g.call(kObjectPush, b.slot) || x != as_float(ld32(b.ch + 0x150)) || z != as_float(ld32(b.ch + 0x158))) ++wrong;
+            if (++asked % 20000 == 0) std::fprintf(stderr, "[push-check] %llu left out, %llu wrongly\n", static_cast<unsigned long long>(asked), static_cast<unsigned long long>(wrong));
+        }
+        bool pushed = false;
+        if (away) {
+            g.spent += usual;
+        } else {
+            const std::int64_t before = g.spent;
+            pushed = g.call(kObjectPush, b.slot) != 0;
+            usual = g.spent - before;
+        }
+        if (pushed) {
             per_body(b, true);
             continue;
         }

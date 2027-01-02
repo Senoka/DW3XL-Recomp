@@ -55,6 +55,7 @@ add_library(ps2runtime STATIC
     runtime/src/dw3_testbot.cpp
     runtime/src/dw3_parallel.cpp
     runtime/src/dw3_drawlist.cpp
+    runtime/src/dw3_land.cpp
     runtime/src/dw3_effects.cpp
     runtime/src/dw3_localmap.cpp
     runtime/src/dw3_sound.cpp
@@ -131,7 +132,11 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a" OR (WIN32 AND (EX
     add_custom_command(OUTPUT "${PS2_HW_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/hw.wgsl -DOUT=${PS2_HW_WGSL} -DNAME=kHwShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
         DEPENDS runtime/src/gs/gpu/hw.wgsl cmake/embed.cmake)
-    target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_HW_WGSL}" "${PS2_SKIN_WGSL}" "${PS2_FX_WGSL}" "${PS2_FSR_WGSL}")
+    set(PS2_NATIVE_WGSL "${CMAKE_BINARY_DIR}/native_wgsl.cpp")
+    add_custom_command(OUTPUT "${PS2_NATIVE_WGSL}"
+        COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/native.wgsl -DOUT=${PS2_NATIVE_WGSL} -DNAME=kNativeShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+        DEPENDS runtime/src/gs/gpu/native.wgsl cmake/embed.cmake)
+    target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_HW_WGSL}" "${PS2_NATIVE_WGSL}" "${PS2_SKIN_WGSL}" "${PS2_FX_WGSL}" "${PS2_FSR_WGSL}")
     target_compile_definitions(ps2runtime PUBLIC PS2_GPU)
     if(EMSCRIPTEN)
         target_compile_options(ps2runtime PUBLIC --use-port=emdawnwebgpu)

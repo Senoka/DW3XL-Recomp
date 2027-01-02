@@ -545,6 +545,40 @@ SKIP_CODE = {
                     0x00000000],  # nop
 }
 
+# The land: which squares of the grid are in view (0x17F140) is worked out by the runtime (dw3_land.cpp).
+# DW3_NO_LAND=1 leaves it out. The runtime sets v0 to 1 when it has done it; else the game's own code goes on.
+LAND_CAVE = 0x0606C000
+LAND_HOOK = {0x0017F140: (0x27BDFF60, 0x08000000 | (LAND_CAVE >> 2)),   # addiu sp,sp,-0xA0 -> j the cave
+             0x0017F144: (0x3C080037, 0x00000000)}                      # lui t0,0x37 -> nop
+LAND_CODE = {LAND_CAVE: [0x0000000D,   # break: the runtime's cue
+                         0x10400003,   # beqz v0,+3: not done
+                         0x00000000,   # nop
+                         0x03E00008,   # jr ra
+                         0x00000000,   # nop
+                         0x27BDFF60,   # addiu sp,sp,-0xA0
+                         0x08000000 | (0x0017F148 >> 2),   # j 0x17F148
+                         0x3C080037]}  # lui t0,0x37
+
+# ... its packets (0x179100), the same way; and whether one of the land's things is in view: three loops ask with four
+# calls each (0x17F100, 0x17EE20, 0x17ED40, 0x17EF00), which the runtime answers at once, at set to 1 (else they are made).
+LAND_PACK_CAVE, LAND_BOX_CAVE = 0x0606C020, 0x0606C040
+LAND_HOOK |= {0x00179100: (0x27BDFEA0, 0x08000000 | (LAND_PACK_CAVE >> 2)),   # addiu sp,sp,-0x160 -> j the cave
+              0x00179104: (0x3C010036, 0x00000000)}                           # lui at,0x36 -> nop
+LAND_CODE[LAND_PACK_CAVE] = [0x0000000D, 0x10400003, 0x00000000, 0x03E00008, 0x00000000,
+                             0x27BDFEA0, 0x08000000 | (0x00179108 >> 2), 0x3C010036]
+for _i, (_site, _after) in enumerate(((0x0017DF68, 0x0017DF90), (0x0017E3E0, 0x0017E408), (0x0017E65C, 0x0017E684))):
+    _cave = LAND_BOX_CAVE + 0x24 * _i
+    LAND_HOOK[_site] = (0x0C05FC40, 0x08000000 | (_cave >> 2))   # jal 0x17F100 -> j the cave (its delay slot sets a1)
+    LAND_CODE[_cave] = [0x0000000D,   # break
+                        0x10200003,   # beqz at,+3
+                        0x00000000,   # nop
+                        0x08000000 | (_after >> 2),   # j behind the four calls, v0 = the answer
+                        0x00000000,   # nop
+                        0x0C05FC40,   # jal 0x17F100
+                        0x00000000,   # nop
+                        0x08000000 | ((_site + 8) >> 2),   # j back
+                        0x00000000]   # nop
+
 # The drawing list on several cores. 0x15C7E0 builds what is sent to draw the people: it sorts the
 # draw slots by model (comparing every slot with every other: 250,000 comparisons with 700 people),
 # writes each one's lights, matrices and calls of its model (0x15DF20, 0x15DB70), the trails of
@@ -1948,6 +1982,13 @@ def main():
             assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
             patches.append((2, address, 4, now))
         for base, words in SKIP_CODE.items():
+            assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
+            patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
+    if not os.environ.get('DW3_NO_LAND'):
+        for address, (was, now) in LAND_HOOK.items():
+            assert original_word(address) == was and not any(q[1] == address for q in patches), 'unexpected instruction at %08X: %08X' % (address, original_word(address) or 0)
+            patches.append((2, address, 4, now))
+        for base, words in LAND_CODE.items():
             assert not any(base <= q[1] < base + 4 * len(words) for q in patches), 'a section already patches %08X' % base
             patches += [(2, base + 4 * i, 4, w) for i, w in enumerate(words)]
     patches += kinds_patches(original_word, patches)

@@ -1,12 +1,29 @@
 #pragma once
 // The helper threads that run the game's own per-soldier code (dw3_parallel.cpp), for the other
 // parts that hand work to them (dw3_drawlist.cpp). Emulation thread only, one batch at a time.
+#include "ps2/fpu.hpp"
+#include "ps2/fpu4.hpp"
 #include "ps2/generated.hpp"
 
 #include <atomic>
 #include <cstdint>
 
 namespace ps2::parallel {
+
+// The rounding the four-lane arithmetic is quickest with (fpu.hpp t_chop), around game code that is called from code of ours
+// with float arithmetic of its own (fp::HostFloat). The results are the same without it, at three times the work.
+struct GameRounding {
+    const bool was = fp::t_chop;  // (then it is set already: reading and setting it costs more than a small piece of work)
+    unsigned csr = 0;
+    GameRounding() {
+        if (!was) csr = _mm_getcsr(), _mm_setcsr(fp4::kCsr), fp::t_chop = true;
+    }
+    ~GameRounding() {
+        if (!was) _mm_setcsr(csr), fp::t_chop = false;
+    }
+    GameRounding(const GameRounding &) = delete;
+    GameRounding &operator=(const GameRounding &) = delete;
+};
 
 struct Item {
     std::uint32_t slot, index;

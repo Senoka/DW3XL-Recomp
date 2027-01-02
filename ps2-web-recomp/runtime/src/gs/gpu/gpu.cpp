@@ -52,6 +52,7 @@
 extern const char kGsShader[];
 extern const char kBlitShader[];
 extern const char kHwShader[];
+extern const char kNativeShader[];
 extern const char kSkinShader[];
 extern const char kFxShader[];
 extern const char kFsrShader[];
@@ -69,7 +70,7 @@ namespace ps2::gs::gpu {
 
 namespace {
 
-enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kMend, kPipelines, kHwBatch, kHwSkin, kFx, kCommands };  // kHwBatch: no compute pipeline (x: which of the job's hw)
+enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kMend, kPipelines, kHwBatch, kHwSkin, kFx, kNatCopy, kCommands };  // kHwBatch: no compute pipeline (x: which of the job's hw)
 const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode", "mend"};
 
 constexpr std::uint32_t kParamStride = 256;
@@ -302,6 +303,8 @@ struct TweenPart {
     const void *owner = nullptr;         // of people: the unit it came in (vu_units.cpp)
     std::int16_t camera = -1;            // which of the picture's cameras saw it, -1: none (texts, gauges)
     bool people = false, pose = false, textured = false, depth = false;  // depth: Q is one over the distance
+    std::uint32_t tri = 0, tris = 0;     // (native.inl) its triangles in the batch
+    bool hem = false;                    // (native.inl) it may be cut off at the picture's end (tween_hem)
 };
 struct TweenCamera {
     float m[16] = {};
@@ -361,17 +364,33 @@ constexpr std::uint32_t kHwOwners = 48;
 constexpr std::uint32_t kHwTriangleRoom = 1u << 20, kHwVertexRoom = 1u << 18;  // what a batch opens with at least
 enum HwLook : std::uint32_t { kHwNo, kHwPlain, kHwSoftEdge };  // soft edge: pixels that fail the alpha test are drawn without z
 
+// The native way to draw (native.inl, PS2_NATIVE=1): none of the console's graphics memory on the card.
+bool g_native = false;
+struct NatPut {  // a texture's pixels for a layer of a page
+    std::uint32_t page, layer;
+    std::size_t from;
+};
+std::vector<NatPut> g_nat_puts;  // of the job being built
+std::vector<std::uint32_t> g_nat_pixels;
+std::uint64_t g_nat_strange_serial = 0;
+bool g_nat_people = false;       // what is being drawn is people (nat_begin)
+bool g_nat_sent_any = false;     // pixels for a picture wait (nat_sent)
+
 struct HwDraw {  // triangles in a row that belong to one person and one look
     std::uint32_t first, count;
     HwLook look;
     const void *owner;
     bool alone;  // big enough to look at closely: not drawn together with others
     bool skinned;  // `first` and `count` are triangles in g_corners (skin.wgsl)
+    std::uint32_t state = 0, group = 0, scissor[2] = {};  // (native.inl)
+    bool people = false;                                   // (native.inl) what the old way would have given to the triangle hardware: the effects look at these
 };
 constexpr std::size_t kItemWords = 5;  // (skin.wgsl ITEM_WORDS)
 struct HwJob {
     std::uint32_t param = 0, chunk = 0, chunk_offset = 0, vchunk = 0, vchunk_offset = 0, setup_offset = 0;
     std::uint32_t width = 0, height = 0;          // the target, in samples
+    std::uint32_t fbp = 0, zbp = 0;               // (native.inl) which
+    float samples = 0;                            // (native.inl) under the upscaler: how many a dot
     std::uint32_t x = 0, y = 0, w = 0, h = 0;     // the batch's box in it
     std::uint32_t ztst = 0;
     bool zwrite = false, lean = false;
@@ -580,6 +599,7 @@ struct SetupCache {
     Range tex;
     std::uint64_t serial = 0;  // bumped whenever setup[] is rebuilt
     std::uint64_t look = 0;    // TweenPart::key
+    bool people = false;       // HwDraw::people
 } g_setup_cache;
 
 struct PreOp {
@@ -1878,7 +1898,7 @@ void post_bin(const BinJob &bin);
 // Hands the strips noted so far to the binning thread to be copied to their places in the batch.
 void post_hw_copy() {
     Batch &b = g_batch;
-    if (b.lazy.empty()) return;
+    if (b.lazy.empty() && !(g_native && b.tween)) return;
     BinJob bin;
     bin.hw = true;
     bin.recs = b.recs;
@@ -1933,7 +1953,7 @@ bool hw_joins(const Batch &b, const HwJob &h) {
 // The GS thread's share of a hardware batch: as flush_batch_body(), with nothing to bin.
 void flush_hw() {
     Batch &b = g_batch;
-    plan_decodes(b.count);
+    if (!g_native) plan_decodes(b.count);
     HwJob h;
     h.chunk = static_cast<std::uint32_t>(g_chunks.size() - 1);
     h.chunk_offset = static_cast<std::uint32_t>(g_chunks.back()->used);
@@ -1942,7 +1962,7 @@ void flush_hw() {
     h.vchunk_offset = static_cast<std::uint32_t>(g_vchunks.back()->used);
     g_vchunks.back()->used += static_cast<std::size_t>(b.vcount) * kVertexWords;
     h.setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
-    dispatch_decodes(h.setup_offset);
+    if (!g_native) dispatch_decodes(h.setup_offset);
     // The strips' boxes are inside their scissor already.
     h.width = b.fbw * 64u * g_scale;
     h.height = ((static_cast<std::uint32_t>(b.maxy) + 64u) & ~63u) * g_scale;
@@ -1962,7 +1982,8 @@ void flush_hw() {
     h.ztst = b.ztst;
     h.zwrite = b.zwrite;
     h.leave = left_out_frame(b.setups[1]);
-    h.joins = hw_joins(b, h);
+    h.joins = !g_native && hw_joins(b, h);
+    if (g_native) h.samples = g_view_map.on() ? g_view_map.samples : 0.0f, h.fbp = b.fbp, h.zbp = b.zbp, h.height = (b.maxy >= 256 ? 512 : 256) * g_scale;
     std::uint32_t box[4] = {h.x, h.y, h.w, h.h};
     if (h.joins) {
         HwJob &before = g_hw_jobs.back();
@@ -1984,7 +2005,7 @@ void flush_hw() {
     h.param = push_params({0, 0, h.setup_offset, h.width, h.height, b.zpsm == 0x31u ? 1u << 24 : 1u << 16, box[0] | (box[1] << 16), box[2] | (box[3] << 16), g_hw_z_back ? 1u : 0u, 0u, 0u, ground_places(), view_word(0), view_word(1), view_word(2)});
     if (!b.items.empty()) {
         h.items = static_cast<std::uint32_t>(b.items.size() / kItemWords);
-        h.skin_param = push_params({arena_append(b.items.data(), b.items.size() * 4), h.items, 0, b.offset[0], b.offset[1], 0, 0, b.zpsm == 0x31u ? 1u << 24 : 1u << 16});
+        h.skin_param = push_params({arena_append(b.items.data(), b.items.size() * 4), h.items, 0, b.offset[0], b.offset[1], 0, g_native ? 1u : 0u, b.zpsm == 0x31u ? 1u << 24 : 1u << 16});
         g_commands.push_back({kHwSkin, static_cast<std::uint32_t>(g_hw_jobs.size()), 0, h.skin_param});
         b.items.clear();
     }
@@ -2200,7 +2221,9 @@ void queue_pre(const PreOp &op) {
 struct PresentInfo;
 void submit(const PresentInfo *present = nullptr, bool ends = false);  // ends: a picture of FRAME RATE's
 
+std::uint64_t nat_upload(const std::uint8_t *bytes, std::size_t size, std::uint32_t lead_bits);
 std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uint32_t lead_bits) {
+    if (g_native) return nat_upload(bytes, size, lead_bits);
     Image &im = g_image;
     ++g_vram_writes;
     const std::uint64_t bits = static_cast<std::uint64_t>(size) * 8;
@@ -2278,8 +2301,10 @@ void flush_image() {
     finish_image_if_done();
 }
 
+void nat_sent();
 void flush_all() {
     flush_image();
+    if (g_nat_sent_any) nat_sent();
     emit_all();
 }
 
@@ -2385,6 +2410,7 @@ struct FxJob {
     std::uint32_t hw_from = 0, hw_to = 0;  // the hardware batches of this view
     std::uint32_t width = 0, height = 0, x = 0, y = 0, w = 0, h = 0;  // the frame and the view's box, in samples
     std::uint32_t shadow_size = 0;       // a cascade's side
+    std::uint32_t fbp = 0, zbp = 0;      // (native.inl) which picture
     std::uint32_t large_w = 0, large_h = 0;  // under the upscaler: the whole picture's size (w, h: that of what was drawn)
     bool moved_on = false;               // the last picture was of the same place
     bool dlss = false;                   // DLSS instead of FSR 2
@@ -2409,6 +2435,9 @@ struct Job {
     std::vector<HwJob> hw;
     std::vector<MeshWrite> mesh_writes;
     std::vector<std::uint32_t> mesh_data;
+    std::vector<NatPut> nat_puts;  // textures to put on the card first (native.inl)
+    std::vector<std::uint32_t> nat_pixels;
+    std::uint32_t nat_shown = 0;   // of a present: which picture
     std::uint32_t skinned = 0;  // vertices the graphics card works out
     std::vector<FxJob> fx;      // effects on the picture (fx.inl)
     std::vector<CacheWrite> cache_writes;
@@ -2950,7 +2979,9 @@ void encode_skin(WGPUComputePassEncoder pass, const HwJob &h) {
     wgpuComputePassEncoderDispatchWorkgroups(pass, std::min(h.items, 1024u), (h.items + 1023) / 1024, 1);
 }
 
+void nat_group();
 void hw_group() {
+    if (g_native) return nat_group();
     if (!g_hw_group_old && g_hw_group) return;
     if (g_hw_group) wgpuBindGroupRelease(g_hw_group);
     WGPUBuffer buffers[7] = {g_vram, g_tables, g_params, g_data, g_clut, g_decoded, g_skinned};
@@ -3373,6 +3404,12 @@ void dump_picture(const Job &job) {
     wgpuTextureRelease(texture);
 }
 
+void nat_send(Job &job);
+void nat_encode(WGPUCommandEncoder enc, const HwJob &h);
+void nat_encode_copy(WGPUCommandEncoder enc, const std::uint32_t *p);
+void nat_encode_mend(WGPUCommandEncoder enc, const std::uint32_t *p, std::uint32_t param);
+void nat_show(const Job &job);
+void nat_keep(WGPUCommandEncoder enc, const Job &job);
 void execute(Job &job) {
     WaitTimer submit_timer(kWaitSubmit);
     const TimeInto handing{g_handing_ns};
@@ -3391,6 +3428,7 @@ void execute(Job &job) {
         phase_at = now;
     };
     if (job.tween && !job.present) tween_effects(job);
+    if (g_native) nat_send(job);
     upload_job(job);
     phase(0);
     if (g_query_ready) {
@@ -3443,6 +3481,16 @@ void execute(Job &job) {
             pass = wgpuCommandEncoderBeginComputePass(enc, &plain);
             current = kPipelines;
         }
+        if (c.pipeline == kNatCopy || (g_native && c.pipeline == kMend)) {
+            wgpuComputePassEncoderEnd(pass);
+            wgpuComputePassEncoderRelease(pass);
+            if (c.pipeline == kMend) nat_encode_mend(enc, job.params[c.param].data(), c.param);
+            else nat_encode_copy(enc, job.params[c.param].data());
+            WGPUComputePassDescriptor plain = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+            pass = wgpuCommandEncoderBeginComputePass(enc, &plain);
+            current = kPipelines;
+            continue;
+        }
         if (c.pipeline == kHwSkin) {
             if (!job.hw[c.x].leave) encode_skin(pass, job.hw[c.x]);
             current = kPipelines;
@@ -3452,7 +3500,13 @@ void execute(Job &job) {
             if (skip_raster || job.hw[c.x].leave) continue;
             wgpuComputePassEncoderEnd(pass);
             wgpuComputePassEncoderRelease(pass);
-            pass = encode_hw(enc, job.hw, job.hw[c.x]);
+            if (g_native) {
+                nat_encode(enc, job.hw[c.x]);
+                WGPUComputePassDescriptor plain = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+                pass = wgpuCommandEncoderBeginComputePass(enc, &plain);
+            } else {
+                pass = encode_hw(enc, job.hw, job.hw[c.x]);
+            }
             current = kPipelines;
             continue;
         }
@@ -3515,7 +3569,9 @@ void execute(Job &job) {
             g_surface_lost = true;
         }
     }
+    if (g_native && job.present) nat_show(job);
     if (target) encode_picture(enc, target, job.shown.width, job.shown.height, job.shown.widescreen, job.shown.blit);
+    if (g_native && job.present && job.shown.blit[4] && g_tween_shown >= 1.0f) nat_keep(enc, job);
     phase(1);
     WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
     phase(2);
@@ -3614,6 +3670,8 @@ void recycle(Job *job) {
     job->fx.clear();
     job->mesh_writes.clear();
     job->mesh_data.clear();
+    job->nat_puts.clear(), job->nat_pixels.clear();
+    if (job->nat_pixels.capacity() > (1u << 20)) std::vector<std::uint32_t>().swap(job->nat_pixels);  // (a battle's first picture sends a hundred textures, and no other does)
     job->arena.clear();
     job->cache_writes.clear();
     job->cache_data.clear();
@@ -3817,13 +3875,15 @@ void drain(int timeout_ms = -1) {
     t.settle = false;
 }
 
+std::uint32_t g_nat_shown = 0;
+void nat_next_job();
 void submit(const PresentInfo *present, bool ends) {
     if (g_commands.empty() && !present && g_cache_writes.empty() && !ends) return;
     if (gs_stats_on()) note_submit(reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)));
     if (g_batch.count) emit_all();  // its records live in a chunk that leaves with this job
     Job *job = take_job();
     job->frame = frame_count();
-    job->profile = g_profile_out && !present && g_timestamps && job->frame >= g_profile_from && job->frame < g_profile_to;
+    job->profile = !g_native && g_profile_out && !present && g_timestamps && job->frame >= g_profile_from && job->frame < g_profile_to;
     job->present = present != nullptr;
     job->tween = g_tween;
     if (g_tween) job->picture = g_tween_picture, job->frame_buffer = g_picture, job->whole = g_tween_whole, job->ends = ends, job->uses = 1;
@@ -3844,6 +3904,7 @@ void submit(const PresentInfo *present, bool ends) {
     g_fx_hw_seen = 0;
     std::swap(job->mesh_writes, g_mesh_writes);
     std::swap(job->mesh_data, g_mesh_data);
+    if (g_native) std::swap(job->nat_puts, g_nat_puts), std::swap(job->nat_pixels, g_nat_pixels), job->nat_shown = g_nat_shown, nat_next_job();
     job->skinned = std::exchange(g_skinned_used, 0u);
     g_corners_used = 0;
     std::swap(job->cache_writes, g_cache_writes);
@@ -4044,6 +4105,10 @@ std::string utf8(const std::wstring &wide) {
 }
 bool g_no_direct3d = false;
 
+namespace {
+bool nat_init();
+bool nat_complete();
+}
 bool init(Mode m) {
     if (m == Mode::off) return false;
 #ifdef __EMSCRIPTEN__
@@ -4063,6 +4128,16 @@ again:
     const std::string dxc = compiler.empty() ? std::string() : shader_compiler_path(compiler);
     extras.dx12ShaderCompiler = dxc.empty() ? WGPUDx12Compiler_Fxc : WGPUDx12Compiler_Dxc;
     if (!dxc.empty()) extras.dxcPath = WGPUStringView{dxc.data(), dxc.size()};
+    // PS2_GPU_CHECK=1: the interface's own checks of everything that is sent (Direct3D: needs Windows' "Graphics Tools"; Vulkan: its
+    // validation layer), into the log; =2 also what the shaders do with memory. Slow.
+    if (const char *const check = std::getenv("PS2_GPU_CHECK")) {
+        extras.flags = WGPUInstanceFlag_Debug | WGPUInstanceFlag_Validation | (std::atoi(check) > 1 ? WGPUInstanceFlag_GPUBasedValidation : 0);
+        wgpuSetLogCallback([](WGPULogLevel level, WGPUStringView text, void *) {
+            static std::atomic<int> lines{0};
+            if (++lines <= 400) std::fprintf(stderr, "[gpu-check] %d %.*s\n", static_cast<int>(level), static_cast<int>(text.length), text.data);
+        }, nullptr);
+        wgpuSetLogLevel(WGPULogLevel_Warn);
+    }
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     id.nextInChain = &extras.chain;
     g_instance = wgpuCreateInstance(&id);
@@ -4072,7 +4147,9 @@ again:
     bool adapter_done = false;
     WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
     options.powerPreference = std::getenv("PS2_GPU_LOW_POWER") ? WGPUPowerPreference_LowPower : WGPUPowerPreference_HighPerformance;
-    options.forceFallbackAdapter = std::getenv("PS2_GPU_FALLBACK") != nullptr;
+    // (test aid: Windows' own renderer, which draws with the processor; =2: only at the first try)
+    const char *const fallback = std::getenv("PS2_GPU_FALLBACK");
+    options.forceFallbackAdapter = fallback && !(std::atoi(fallback) == 2 && g_no_direct3d);
     WGPURequestAdapterCallbackInfo acb = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
     acb.mode = WGPUCallbackMode_AllowSpontaneous;
     acb.callback = [](WGPURequestAdapterStatus status, WGPUAdapter a, WGPUStringView, void *out, void *done) {
@@ -4093,6 +4170,7 @@ again:
 #endif
     if (!adapter) {
         std::fprintf(stderr, "[gpu] no adapter\n");
+        if (ps2::g_options.on_no_card) ps2::g_options.on_no_card();
         return false;
     }
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
@@ -4100,7 +4178,21 @@ again:
         std::fprintf(stderr, "[gpu] %.*s (%.*s), %s\n", static_cast<int>(info.device.length), info.device.data, static_cast<int>(info.description.length), info.description.data,
                      info.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : info.backendType == WGPUBackendType_Vulkan ? "Vulkan" : "another interface");
         g_on_direct3d = info.backendType == WGPUBackendType_D3D12;
+        const bool no_card = info.adapterType == WGPUAdapterType_CPU;
         wgpuAdapterInfoFreeMembers(info);
+#ifndef __EMSCRIPTEN__
+        if (no_card && (direct3d || vulkan) && !g_no_direct3d && (!fallback || std::atoi(fallback) == 2)) {
+            std::fprintf(stderr, "[gpu] that is not a graphics card: once more with whatever there is\n");
+            g_no_direct3d = true;
+            wgpuAdapterRelease(adapter);
+            wgpuInstanceRelease(g_instance);
+            goto again;
+        }
+#endif
+        if (no_card) {
+            std::fprintf(stderr, "[gpu] no graphics card with a working driver\n");
+            if (ps2::g_options.on_no_card) ps2::g_options.on_no_card();
+        }
     }
     WGPULimits supported = WGPU_LIMITS_INIT;
     wgpuAdapterGetLimits(adapter, &supported);
@@ -4147,6 +4239,9 @@ again:
             g_profile_to = z;
         }
     }
+    // The card draws by itself (native.inl) wherever it can. PS2_NATIVE=0: the old way; 2 (test aid): as on a card that cannot.
+    const char *const native = std::getenv("PS2_NATIVE");
+    g_native = m == Mode::primary && g_hw_on && (!native || std::atoi(native) != 0);
     if (stages_on() && !g_stage_maker.exchange(true)) make_stages();  // now, while nothing is being drawn
     g_scale = ps2::settings::startup_scale();  // settings.ini, or PS2_SCALE without one
     g_copy_words = (1u << 20) * g_scale * g_scale;
@@ -4154,18 +4249,29 @@ again:
     g_tile_count.assign(static_cast<std::size_t>(g_tiles_per_row) * g_tiles_per_row, 0);
     g_tile_fill.assign(static_cast<std::size_t>(g_tiles_per_row) * g_tiles_per_row, 0);
     g_field_words = (1u << 19) * g_scale * g_scale;
-    g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    if (g_native) {
+        const std::uint32_t errors = g_errors;
+        g_shader_batch = true;
+        bool good = nat_init();
+        g_shader_batch = false;
+        shaders_run();
+        good = good && g_errors == errors && !(native && std::atoi(native) == 2);
+        good = good && nat_complete();
+        if (!good) std::fprintf(stderr, "[native] not possible on this graphics card: the older way instead\n"), g_native = false;
+    }
+    const auto part = [](std::uint64_t bytes) { return g_native ? std::uint64_t{16} : bytes; };  // (the native way has none of this)
+    g_vram = make_buffer(part(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     std::vector<std::uint32_t> tables;
     swizzle_tables(tables);
     g_tables = make_buffer(tables.size() * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     wgpuQueueWriteBuffer(g_queue, g_tables, 0, tables.data(), tables.size() * 4);
-    g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words + (z_fine() ? static_cast<std::uint64_t>(kFineW) * kFineH * g_scale * g_scale : 0)) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
-    g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-    g_decoded = make_buffer(static_cast<std::uint64_t>(kDecodedWords) * 4, WGPUBufferUsage_Storage);
+    g_clut = make_buffer(part(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    g_scratch = make_buffer(part((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words + (z_fine() ? static_cast<std::uint64_t>(kFineW) * kFineH * g_scale * g_scale : 0)) * 4), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_cache = make_buffer(part(static_cast<std::uint64_t>(kCacheWords) * 4), WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    g_decoded = make_buffer(part(static_cast<std::uint64_t>(kDecodedWords) * 4), WGPUBufferUsage_Storage);
     if (const char *decode = std::getenv("PS2_DECODE")) g_decode = std::atoi(decode) != 0;
     if (const char *texels = std::getenv("PS2_DECODE_TEXELS")) g_decode_texels_per_prim = std::strtoull(texels, nullptr, 10);
-    g_cache_copy.assign(kCacheWords, 0);
+    if (!g_native) g_cache_copy.assign(kCacheWords, 0);
     if (g_timestamps) {
         WGPUQuerySetDescriptor qd = WGPU_QUERY_SET_DESCRIPTOR_INIT;
         qd.type = WGPUQueryType_Timestamp;
@@ -4196,6 +4302,19 @@ again:
     pld.bindGroupLayouts = &g_layout;
     g_pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
 
+    if (g_native) {
+        g_shader_batch = true;
+        fx_ready();
+        fsr2_ready();
+        tween_init();
+        if (g_on_direct3d && ps2::settings::dlss()) dlss_pipeline();
+        g_shader_batch = false;
+        shaders_run();
+        ensure_capacity(0, 0);
+        g_mode = m;
+        start_gpu_thread();
+        return true;
+    }
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
     source.code = view(kGsShader);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -4257,6 +4376,7 @@ inline void vertex_words(const View &p, const Vertex &v, bool fst, std::uint32_t
     w[5] = f2u(fst ? static_cast<float>(v.v) : v.t);
     w[6] = f2u(fst ? 1.0f : v.q);
     w[7] = v.f | static_cast<std::uint32_t>(v.zf) << 8;
+    if (g_native) w[2] = std::min(v.z, 0xFFFFFFu) << 4 | (v.zf & 15u), w[7] = v.f;  // (all 28 bits there are)
 }
 
 // The record of the triangle on three consecutive vertices (`v`: their words) and its bounding box
@@ -4329,8 +4449,11 @@ void open_batch(const SetupCache &cache) {
     b.rx1 = -2;
 }
 
+void nat_setup(SetupCache &cache);
+void nat_sent();
 // The setup (and its flags, key and texture range) for what is about to be drawn.
 SetupCache &current_setup(const State &st, std::uint64_t attr) {
+    if (g_nat_sent_any) nat_sent();
     SetupCache &cache = g_setup_cache;
     if (cache.generation != g_setup_generation || cache.attr != attr || cache.clut != g_clut_slot) {
         cache.generation = g_setup_generation;
@@ -4348,7 +4471,8 @@ SetupCache &current_setup(const State &st, std::uint64_t attr) {
         }
         cache.look = cache.flags & 2u ? clut_mix(static_cast<std::uint64_t>(w[12]) | static_cast<std::uint64_t>(w[13]) << 14 | static_cast<std::uint64_t>(w[14]) << 20 | static_cast<std::uint64_t>(w[15]) << 26, attr & 0x7FFu)
                                       : clut_mix(1, attr & 0x7FFu);
-        if (g_tween && (cache.flags & 2u)) tween_reads(cache.tex);
+        if (g_tween && !g_native && (cache.flags & 2u)) tween_reads(cache.tex);
+        if (g_native) nat_setup(cache);
     }
     return cache;
 }
@@ -4458,6 +4582,7 @@ inline Vertex packed_vertex(const std::uint8_t *data) {
     v.y = xyzf[1] & 0xFFFFu;
     v.z = (xyzf[2] >> 4) & 0xFFFFFFu;
     v.f = static_cast<std::uint8_t>((xyzf[3] >> 4) & 0xFFu);
+    if (g_native) v.zf = static_cast<std::uint8_t>(0x80u | (xyzf[2] & 15u));
     v.r = static_cast<std::uint8_t>(rgba[0]);
     v.g = static_cast<std::uint8_t>(rgba[1]);
     v.b = static_cast<std::uint8_t>(rgba[2]);
@@ -4479,6 +4604,13 @@ bool g_bake_known = false;
 
 }
 
+namespace {
+void nat_draw(const State &st, SetupCache &cache, const View &view, std::uint32_t prim, const Vertex *v, int count);
+HwLook nat_look(const SetupCache &cache);
+HwLook nat_begin(SetupCache &cache, bool person, bool flat);
+bool nat_goes_on(const HwDraw &d, const std::uint32_t *row);
+void nat_state(HwDraw &d, const std::uint32_t *row);
+}
 void draw(const State &st, const Vertex *v, int count) {
     if (!menu_piece(st, v)) draw_piece(st, v, count);
 }
@@ -4501,6 +4633,7 @@ void draw_piece(const State &st, const Vertex *v, int count) {
     const auto sx = [&](const Vertex &p) { return static_cast<float>(static_cast<int>(p.x) - ofx) * 0.0625f; };
     const auto sy = [&](const Vertex &p) { return static_cast<float>(static_cast<int>(p.y) - ofy) * 0.0625f; };
 
+    if (g_native) return nat_draw(st, cache, view, prim, v, count);
     std::uint32_t rec[kPrimWords] = {};
     std::uint32_t vw[3 * kVertexWords];
     std::uint32_t nv = 0;
@@ -4653,6 +4786,7 @@ std::uint32_t bake_strip(const BakeParams &p, const std::uint8_t *vertices, std:
 
 // Whether the state can be drawn by the triangle hardware (hw.wgsl), and how.
 HwLook hw_look(const SetupCache &cache) {
+    if (g_native) return nat_look(cache);
     const std::uint32_t f = cache.flags, *w = cache.setup;
     if (w[3] != 0 || w[4] != 0 || (w[6] != 0x31u && w[6] != 0x32u && w[6] != 0x3Au)) return kHwNo;       // frame CT32, all of it written; z in 24 bits
     if (!(f & 512u) || !((w[7] >> 8) & 3u) || !(f & 2048u) || (f & (128u | 1024u | 4096u))) return kHwNo;  // z test on; colours clamped; no DATE, PABE, FBA
@@ -4671,12 +4805,13 @@ bool hw_open(SetupCache &cache, const int *box, std::uint32_t words, std::uint32
     const std::uint32_t ztst = (setup[7] >> 8) & 3u;
     Batch &b = g_batch;
     // Everything in one: the same frame and z buffer (the key), scissor and z test.
-    if (b.count && (!b.hw || b.key != cache.key || b.scissor[0] != setup[10] || b.scissor[1] != setup[11] || b.ztst != ztst || b.zwrite != zwrites ||
+    if (g_native ? b.count && (b.key != cache.key || b.words + words > b.max_prims || b.vcount + vertices > b.max_vertices || (offset && !b.items.empty() && (b.offset[0] != offset[0] || b.offset[1] != offset[1])))
+                 : b.count && (!b.hw || b.key != cache.key || b.scissor[0] != setup[10] || b.scissor[1] != setup[11] || b.ztst != ztst || b.zwrite != zwrites ||
                     b.words + words > b.max_prims || b.vcount + vertices > b.max_vertices || (offset && !b.items.empty() && (b.offset[0] != offset[0] || b.offset[1] != offset[1])))) {
         if (b.hw) ++g_hw_ends[b.words + words > b.max_prims || b.vcount + vertices > b.max_vertices ? 4 : 3];
         emit_all();
     }
-    if (cache.flags & 2u) {
+    if ((cache.flags & 2u) && !g_native) {
         const auto reads_itself = [&](int x0, int y0, int x1, int y1) {
             const Range fb = region(setup[1], setup[2], setup[3], x0, y0, x1, y1), z = region(setup[5], setup[2], setup[6], x0, y0, x1, y1);
             return cache.tex.overlaps(fb.lo, fb.hi) || cache.tex.overlaps(z.lo, z.hi);
@@ -4745,11 +4880,14 @@ bool hw_alone(HwLook look, int area) {
     static const int least = [] { const char *e = std::getenv("PS2_HW_ALONE"); return e ? std::atoi(e) : 48; }();
     return look == kHwSoftEdge && area >= least;
 }
-void hw_draw(HwLook look, const void *owner, bool alone, bool skinned, std::uint32_t first, std::uint32_t count) {
+void hw_draw(HwLook look, const void *owner, bool alone, bool skinned, std::uint32_t first, std::uint32_t count, std::uint32_t at_row) {
     Batch &b = g_batch;
     HwDraw *d = b.draws.empty() ? nullptr : &b.draws.back();
+    const std::uint32_t *const row = b.setups.data() + static_cast<std::size_t>(at_row) * kSetupWords;
+    if (d && g_native && !nat_goes_on(*d, row)) d = nullptr;
     if (!d || d->look != look || d->skinned != skinned || d->first + d->count != first || (look == kHwSoftEdge && (alone || d->alone || b.split || d->owner != owner))) {
         b.draws.push_back({first, count, look, owner, alone, skinned});
+        if (g_native) nat_state(b.draws.back(), row);
     } else {
         d->count += count;
     }
@@ -4777,14 +4915,14 @@ HwLook cached_look(const SetupCache &cache) {
 // A baked strip into a hardware batch; the hold on its memory goes with it. False: not this way.
 bool draw_hw(SetupCache &cache, const std::uint32_t *recs, std::uint32_t n, const std::uint32_t *verts, std::uint32_t vertex_count, const int *box, int area, void *owner,
              void (*release)(void *, std::uint32_t), std::uint32_t holds) {
-    const HwLook look = cached_look(cache);
+    const HwLook look = g_native ? nat_begin(cache, owner != nullptr, !(cache.flags & 16384u)) : cached_look(cache);
     if (look == kHwNo || !hw_open(cache, box, n, vertex_count, nullptr)) return false;
     Batch &b = g_batch;
     const std::uint32_t row = hw_row(cache);
-    hw_draw(look, owner, hw_alone(look, area), false, b.words, n);
+    hw_draw(look, owner, hw_alone(look, area), false, b.words, n, row);
     if (b.lazy.empty() || b.lazy.back().owner != owner) ++b.owners;
     b.lazy.push_back({b.words, n, row, recs, b.vcount, vertex_count, verts, owner, release, holds});
-    if (g_tween) tween_part(cache, b.vcount, vertex_count, owner);
+    if (g_tween) tween_part(cache, b.vcount, vertex_count, owner, b.words, n, g_native && !g_nat_people);
     b.vcount += vertex_count;
     b.words += n;
     hw_added(row, n, box);
@@ -4821,13 +4959,25 @@ std::uint32_t place_mesh(const soldier::Mesh &m) {
 
 bool mesh_on() { return g_skin_on && frame_count() >= g_mesh_refused.load(std::memory_order_relaxed); }
 
+namespace {
+void nat_remember(const State &st, const SetupCache &cache, const soldier::Mesh::Look &l, HwLook look, std::uint32_t row);
+void nat_registers(State &st, const soldier::Mesh::Look &l);
+std::uint64_t nat_base(const State &st, std::uint32_t context);
+struct Worn {  // the mesh being drawn, look by look
+    bool on = false;
+    std::uint64_t base = 0;                    // everything its looks do not set themselves
+    const soldier::Mesh::Look *last = nullptr;  // the last look, if it was drawn without the registers
+} g_worn;
+void nat_again(const soldier::Mesh::Look::Seen &k);
+}
+void mesh_added(const BakedRun &run, HwLook look, std::uint32_t row, const int *box, const int *whole, std::uint32_t mesh_at, std::uint32_t slots, bool taken);
 Drawn draw_mesh(const State &st, const BakedRun &run) {
     if (!g_skin_on) return Drawn::no;
     static const bool refuse = std::getenv("PS2_HW_SKIN_REFUSE") != nullptr;  // (test aid: every look drawn from packets made on the spot)
     if (refuse) return Drawn::no;
     if (g_image.active && !g_image.pending.empty()) flush_image();
     SetupCache &cache = current_setup(st, st.prim);
-    const HwLook look = cached_look(cache);
+    const HwLook look = g_native ? nat_begin(cache, true, false) : cached_look(cache);
     const soldier::Mesh &m = *run.mesh;
     const soldier::Mesh::Look &l = m.looks[run.look];
     soldier::Pose &pose = *run.pose;
@@ -4859,7 +5009,20 @@ Drawn draw_mesh(const State &st, const BakedRun &run) {
         b.vcount += slots;
         taken = true;
     }
-    const std::uint32_t row = hw_row(cache), out = g_skinned_used;
+    const std::uint32_t row = hw_row(cache);
+    if (g_native) nat_remember(st, cache, l, look, row);
+    mesh_added(run, look, row, box, whole, mesh_at, slots, taken);
+    return taken ? Drawn::kept : Drawn::yes;
+}
+
+// The rest of it: the look's vertices for the card to work out, and a draw.
+void mesh_added(const BakedRun &run, HwLook look, std::uint32_t row, const int *box, const int *whole, std::uint32_t mesh_at, std::uint32_t slots, bool) {
+    Batch &b = g_batch;
+    const soldier::Mesh &m = *run.mesh;
+    const soldier::Mesh::Look &l = m.looks[run.look];
+    soldier::Pose &pose = *run.pose;
+    (void)slots;
+    const std::uint32_t out = g_skinned_used;
     if (g_view_map.on()) {
         SeenLook s{run.mesh, run.look, out, l.vertices, {}};
         std::memcpy(s.place, pose.data + 32 + pose.data[28] * 4 + 12, 16);  // (skin.wgsl: header, light rows, a bone's fourth row)
@@ -4875,10 +5038,72 @@ Drawn draw_mesh(const State &st, const BakedRun &run) {
     // (whole: the box with a pixel to spare on every side; made from the bones' boxes it is a good deal
     // bigger than what is drawn. A sixteenth of it for the look's size gives 750 draws a batch in the
     // biggest crowd, and pictures no further from the older way than all of it, which gives 2,400.)
-    hw_draw(look, run.owner, hw_alone(look, std::min(whole[2] - whole[0] - 1, 4096) * std::min(whole[3] - whole[1] - 1, 4096) / 16), true, g_corners_used, triangles);
+    hw_draw(look, run.owner, hw_alone(look, std::min(whole[2] - whole[0] - 1, 4096) * std::min(whole[3] - whole[1] - 1, 4096) / 16), true, g_corners_used, triangles, row);
     g_corners_used += triangles;
     hw_added(row, std::max(l.triangles, 1u), box);
+}
+
+// A person in a look that somebody in this batch has worn before, with everything else as it was: its settings are there already.
+// The registers are brought to where the packets would have left them at the end of the mesh (people_end).
+void people_begin(const State &st, const BakedRun &first) {
+    g_worn = {};
+    if (!g_native || !g_skin_on) return;
+    const std::uint32_t context = (first.prim >> 9) & 1u;
+    for (const soldier::Mesh::Look &l : first.mesh->looks)
+        if (((l.prim >> 9) & 1u) != context) return;
+    g_worn.on = true;
+    g_worn.base = nat_base(st, context);
+}
+void people_end(State &st) {
+    if (g_worn.last) nat_registers(st, *g_worn.last);
+    g_worn = {};
+}
+Drawn draw_look(State &st, const BakedRun &run) {
+    const soldier::Mesh &m = *run.mesh;
+    const soldier::Mesh::Look &l = m.looks[run.look];
+    const soldier::Mesh::Look::Seen &k = l.seen;
+    Batch &b = g_batch;
+    static const bool tell = std::getenv("PS2_NAT_LOOKS") != nullptr;  // how often this way is taken, and what kept the rest from it
+    if (tell) {
+        static std::uint64_t why[6], n = 0;
+        ++why[!g_worn.on || !b.count ? 1 : k.batch == ~0ull ? 2 : k.batch != b.serial ? 3 : k.others != g_setup_generation - g_register_changes || k.base != g_worn.base ? 4 : g_image.active || g_nat_sent_any ? 5 : 0];
+        if (++n % 400000 == 0) std::fprintf(stderr, "[looks] of %llu: taken %llu, no batch %llu, never kept %llu, not in this batch %llu, something else changed %llu, pixels waiting %llu\n", static_cast<unsigned long long>(n), static_cast<unsigned long long>(why[0]), static_cast<unsigned long long>(why[1]), static_cast<unsigned long long>(why[2]), static_cast<unsigned long long>(why[3]), static_cast<unsigned long long>(why[4]), static_cast<unsigned long long>(why[5]));
+    }
+    g_worn.last = nullptr;  // (the long way sets the registers)
+    if (!g_worn.on || !b.count || k.batch != b.serial || k.others != g_setup_generation - g_register_changes || k.base != g_worn.base || g_image.active || g_nat_sent_any) return Drawn::no;
+    soldier::Pose &pose = *run.pose;
+    const std::uint32_t slots = (pose.words + kVertexWords - 1) / kVertexWords;
+    const Context &c = st.ctx[(run.prim >> 9) & 1u];
+    const std::uint32_t offset[2] = {static_cast<std::uint32_t>(c.xyoffset & 0xFFFFu), static_cast<std::uint32_t>((c.xyoffset >> 32) & 0xFFFFu)};
+    if (b.vcount + slots > b.max_vertices || g_skinned_used + l.vertices > kSkinnedMost || m.placed != g_mesh_epoch || (!b.items.empty() && (b.offset[0] != offset[0] || b.offset[1] != offset[1]))) return Drawn::no;
+    const std::uint32_t *setup = b.setups.data() + static_cast<std::size_t>(k.row) * kSetupWords;
+    const int ox = static_cast<int>(offset[0]), oy = static_cast<int>(offset[1]);
+    const int whole[4] = {(run.box[0] - ox) >> 4, (run.box[1] - oy) >> 4, (run.box[2] - ox + 15) >> 4, (run.box[3] - oy + 15) >> 4};
+    int box[4] = {std::max(whole[0], static_cast<int>(setup[10] & 0xFFFFu)), std::max(whole[1], static_cast<int>(setup[11] & 0xFFFFu)),
+                  std::min({whole[2], static_cast<int>(setup[10] >> 16), static_cast<int>(setup[2] * 64u) - 1}), std::min({whole[3], static_cast<int>(setup[11] >> 16), 2047})};
+    g_tween_offset = offset[0] | offset[1] << 16;
+    if (g_tween && box[0] <= box[2] + 2 * kTweenMargin && box[1] <= box[3] + 2 * kTweenMargin) tween_box(setup, box);
+    g_worn.last = &l;
+    if (box[0] > box[2] || box[1] > box[3]) return Drawn::yes;
+    nat_again(k);
+    b.offset[0] = offset[0], b.offset[1] = offset[1];
+    bool taken = false;
+    if (pose.batch != b.serial) {
+        pose.batch = b.serial;
+        pose.slot = b.vcount;
+        ++b.owners;
+        b.lazy.push_back({b.words, 0, 0, nullptr, b.vcount, slots, pose.data, run.owner, run.release, run.runs, true});
+        if (g_tween) tween_pose(reinterpret_cast<std::uintptr_t>(run.mesh) << 8 ^ run.look, pose.slot, pose.words, run.owner);
+        b.vcount += slots;
+        taken = true;
+    }
+    mesh_added(run, static_cast<HwLook>(k.kind), k.row, box, whole, m.at, slots, taken);
     return taken ? Drawn::kept : Drawn::yes;
+}
+
+void tween_close();
+namespace {
+#include "native.inl"
 }
 
 bool draw_baked(const State &st, const std::uint32_t *recs, const std::uint16_t *first, std::uint32_t n, const std::uint32_t *verts, std::uint32_t vertex_count, const std::uint8_t *vertices, const int *box, void *owner, void (*release)(void *, std::uint32_t), std::uint32_t holds, const BakedPart *parts) {
@@ -4903,6 +5128,13 @@ bool draw_baked(const State &st, const std::uint32_t *recs, const std::uint16_t 
     const bool zte = flags & 512u, zwrites = zte && !(flags & 32u);
     std::uint32_t k = 0;
     if (g_hw_on && lazy_on && owner && n && draw_hw(cache, recs, n, verts, vertex_count, box, area, owner, release, holds)) return true;
+    if (g_native) {  // (nobody else holds it, or there is nothing of it to be seen)
+        static std::vector<std::uint32_t> tris;
+        tris.resize(n);
+        for (std::uint32_t i = 0; i < n; ++i) tris[i] = recs[static_cast<std::size_t>(i) * kPrimWords + 4];
+        if (n) nat_add(cache, verts, vertex_count, tris.data(), n, box, !(cache.flags & 16384u));
+        return false;
+    }
     static const bool look_log = std::getenv("PS2_HW_LOOK") != nullptr;
     if (look_log) {
         static std::unordered_map<std::uint64_t, std::uint64_t> seen;
@@ -5195,6 +5427,7 @@ void effects(const State &s, const std::uint32_t *words) {
             const auto in = [&](std::uint32_t v) { return static_cast<std::uint32_t>(static_cast<float>(v) * m.samples); };
             const std::uint32_t w = in(x1 + 1) - in(x0), h = in(y1 + 1) - in(y0), setup = arena_append(row, sizeof row);
             m.param = push_params({0, 0, setup, 0, 0, 0, in(x0) | (in(y0) << 16), w | (h << 16), 0, 0, 0x8C0u - std::min(row[1], 0x8C0u), f2u(m.samples)});
+            if (g_native) g_param_records[m.param][0] = row[1], g_param_records[m.param][1] = row[5];
             m.offset[0] = static_cast<float>(c.xyoffset & 0xFFFFu) / 16.0f, m.offset[1] = static_cast<float>((c.xyoffset >> 32) & 0xFFFFu) / 16.0f;
             m.command = static_cast<std::uint32_t>(g_commands.size());
             sent_read_all(), g_commands.push_back({kMend, (w + 7) / 8, (h + 7) / 8, m.param});
@@ -5226,7 +5459,8 @@ void effects(const State &s, const std::uint32_t *words) {
     f.width = row[2] * 64u * g_scale;
     f.height = ((y1 + 64u) & ~63u) * g_scale;
     f.x = x0 * g_scale, f.y = y0 * g_scale, f.w = (x1 + 1 - x0) * g_scale, f.h = (y1 + 1 - y0) * g_scale;
-    const std::uint32_t steps = row[6] == 0x31u || row[6] == 0x30u ? 1u << 24 : 1u << 16;
+    const std::uint32_t steps = g_native || row[6] == 0x31u || row[6] == 0x30u ? 1u << 24 : 1u << 16;
+    f.fbp = row[1], f.zbp = row[5];
     std::memcpy(f.words, words, sizeof f.words);
     if (!fx_fill(f, words, set, g_fx_memory)) {
         if (say) std::fprintf(stderr, "[fx] no camera to go by\n");
@@ -5306,6 +5540,7 @@ void image_data(const std::uint8_t *data, std::size_t bytes) {
 }
 
 void local_copy(const State &s) {
+    if (g_native) return nat_copy(s);
     flush_all();
     ++g_vram_writes;
     const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
@@ -5332,6 +5567,7 @@ void local_copy(const State &s) {
 }
 
 void load_clut(std::uint64_t tex0, std::uint64_t texclut) {
+    if (g_native) return nat_load_clut(tex0, texclut);
     flush_image();
     // The same load as the one just found to be held (see below), and nothing has touched GS memory,
     // the palettes or what counts as drawn since: held still. (A soldier's strips come a hundred in
@@ -5419,6 +5655,13 @@ void load_clut(std::uint64_t tex0, std::uint64_t texclut) {
 
 void texflush() { ++g_texflushes; }
 
+void memory_cleared() {
+    if (!g_native) return;
+    ++g_nat_writes, ++g_setup_generation;
+    nat_forget();
+    for (std::uint32_t &b : g_nat_blocks) b = static_cast<std::uint32_t>(g_nat_writes);
+}
+
 void flush() {
     if (g_mode == Mode::off) return;
     flush_all();
@@ -5497,6 +5740,7 @@ bool finish_download(std::uint32_t serial) {
 }
 
 void download(std::uint8_t *memory, std::uint32_t offset, std::uint32_t bytes) {
+    if (g_native) return nat_download();
     flush_all();
     if (g_scale == 1) {
         submit();
@@ -5509,6 +5753,13 @@ void download(std::uint8_t *memory, std::uint32_t offset, std::uint32_t bytes) {
 }
 
 void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vector<std::uint32_t> &clut) {
+    if (g_native) {  // (gs.cpp's memory has it all: download)
+        scale = 1;
+        vram.resize(kMemorySize / 4);
+        std::memcpy(vram.data(), memory(), kMemorySize);
+        clut.assign(g_nat_clut, g_nat_clut + 512);
+        return;
+    }
     flush_all();
     submit();
     scale = g_scale;
@@ -5519,6 +5770,13 @@ void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vec
 }
 
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut) {
+    if (g_native) {
+        for (std::uint32_t i = 0; i < 512 && i < clut.size(); ++i) g_nat_clut[i] = clut[i];
+        g_nat_clut_all = 0;
+        for (std::uint32_t r = 0; r < 32; ++r) g_nat_clut_rows[r] = nat_hash(g_nat_clut + r * 16, 64, 0x57A7E), g_nat_clut_all ^= nat_mix(g_nat_clut_rows[r], r + 1);
+        g_clut_slot = static_cast<std::uint32_t>(g_nat_clut_all);
+        return nat_memory_new();
+    }
     ++g_vram_writes;
     for (ClutRow &row : g_clut_rows) row = ClutRow{};
     for (ClutHalf &h : g_clut_halves) h = ClutHalf{}, h.whole = ~++g_clut_odd;
@@ -5653,11 +5911,12 @@ bool attach_surface(const SurfaceTarget &target) {
     configure_surface();
 
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
-    source.code = view(kBlitShader);
+    static const std::string blit_source = g_native ? nat_blit_source() : std::string(kBlitShader);
+    source.code = view(blit_source.c_str());
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
     WGPUShaderModule module = new_module(md);
-    WGPUBindGroupLayoutEntry le[3] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+    WGPUBindGroupLayoutEntry le[4] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
     le[2].binding = 2;
     le[2].visibility = WGPUShaderStage_Fragment;
     le[2].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
@@ -5667,8 +5926,14 @@ bool attach_surface(const SurfaceTarget &target) {
     le[1].binding = 1;
     le[1].visibility = WGPUShaderStage_Fragment;
     le[1].buffer.type = WGPUBufferBindingType_Uniform;
+    if (g_native) {
+        le[0].buffer.type = WGPUBufferBindingType_BindingNotUsed;
+        le[3].binding = 4;
+        le[3].visibility = WGPUShaderStage_Fragment;
+        for (const int i : {0, 3}) le[i].texture.sampleType = WGPUTextureSampleType_Float, le[i].texture.viewDimension = WGPUTextureViewDimension_2D;
+    }
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    ld.entryCount = 3;
+    ld.entryCount = g_native ? 4 : 3;
     ld.entries = le;
     WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
     WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
@@ -5734,6 +5999,10 @@ bool attach_surface(const SurfaceTarget &target) {
     wgpuPipelineLayoutRelease(pipeline_layout);
     g_blit_params = make_buffer(32, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     g_overlay = make_buffer(kOverlayPixels * kOverlayMost * kOverlayMost * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    if (g_native) {  // (which picture it is changes: nat_show)
+        g_nat_blit_layout = layout;
+        return g_blit != nullptr;
+    }
     WGPUBindGroupEntry be[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
     be[2].binding = 2;
     be[2].buffer = g_overlay;
@@ -5829,9 +6098,11 @@ bool present(const DisplaySource &src) {
         g_surface_lost = false;
         configure_surface();
     }
+    if (g_native) nat_before_shown(src);
     flush_all();
     // FRAME RATE: the picture that is shown has all its parts by now. What belongs to the next goes on waiting.
     if (g_tween && (frame_of(src.fbp) < 0 || frame_of(src.fbp) == g_picture)) tween_close();
+    if (g_native && g_tween && !g_tween_open && !g_commands.empty()) submit(nullptr, true);  // (a film's picture: it belongs to none of the game's)
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     // With the game's own half-line shift between frames switched off (settings::no_interlacing) every frame is a whole
@@ -5841,7 +6112,7 @@ bool present(const DisplaySource &src) {
     if (g_tween) std::swap(params, g_param_records);  // (this one has a job to itself)
     const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, current});
     const Command show{kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param};
-    if (!g_tween) g_commands.push_back(show);
+    if (!g_tween && !g_native) g_commands.push_back(show);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     // 16:9 only while the game draws a wide picture (settings::wide_scene); 4:3 pictures get bars at the sides.
     const bool widescreen = g_options.widescreen && menu_shape(frame_of(src.fbp), settings::wide_scene());
@@ -5854,9 +6125,10 @@ bool present(const DisplaySource &src) {
     }
     const float aspect = widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    const PresentInfo shown{{src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
+    PresentInfo shown{{src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
                              ps2::video_options() | (settings::fsr() ? 2u : 0u) | (settings::fsr_softness() << 16)},
                             sw, sh, widescreen};
+    if (g_native) shown.blit[2] = nat_shown(src), shown.blit[3] = shown.blit[2] | 0x40000000u, g_nat_shown = src.fbp;
     ++g_field;
     g_have_previous = true;
     g_last_width = src.width;
@@ -5868,7 +6140,8 @@ bool present(const DisplaySource &src) {
         job->shown = shown;
         job->started = src.started;
         job->frame_buffer = frame_of(src.fbp);
-        job->commands.push_back(show);
+        if (!g_native) job->commands.push_back(show);
+        job->nat_shown = src.fbp;
         std::swap(job->params, g_param_records);
         std::swap(params, g_param_records);
         post_submit(job);
@@ -5908,6 +6181,7 @@ Copy g_copies[3];
 std::uint64_t g_copy_order = 0;
 
 bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
+    if (g_native) return nat_display(src, rgba, width, height);
 #ifdef __EMSCRIPTEN__
     wgpuInstanceProcessEvents(g_instance);
 #else
@@ -5972,6 +6246,7 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
 }
 
 bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
+    if (g_native) return nat_display(src, rgba, width, height);
     flush_all();
     if (g_tween) tween_close(), drain();  // (runs without a window)
     const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u});

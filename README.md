@@ -1,5 +1,13 @@
 # Dynasty Warriors 3: Xtreme Legends, native on Windows
 
+> [!WARNING]
+> ## Experimental: moving to a truly native PC game
+> Since 1.22 the graphics card draws the game itself. Until then it imitated the PlayStation 2's graphics chip. More of the console's parts will be replaced step by step, so things can break along the way.
+>
+> - It has run on an NVIDIA card only so far. **AMD and Intel: please [report](../../issues) how it goes**, good or bad, with your graphics card and `data\logs\play.log` from the game's folder.
+> - Picture wrong? Set Soldier Drawing to "By the Processor" in RecompLauncher (Troubleshooting), or `soldier_drawing=1` in `data\settings.ini`. That is the older way to draw.
+> - The last version before the change: [1.21](../../releases/tag/v1.21).
+
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 ![The setup window](docs/window.png)

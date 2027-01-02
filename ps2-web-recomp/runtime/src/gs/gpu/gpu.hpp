@@ -64,6 +64,9 @@ bool draw_baked(const State &s, const std::uint32_t *recs, const std::uint16_t *
 enum class Drawn { no, yes, kept };
 bool mesh_on();
 Drawn draw_mesh(const State &s, const BakedRun &run);
+void people_begin(const State &s, const BakedRun &first);
+void people_end(State &s);
+Drawn draw_look(State &s, const BakedRun &run);  // (the same for a look this batch has had before: no: draw_mesh)
 // The effects of the second GRAPHICS page on what has been drawn so far (fx.inl); `words`: dw3_effects.cpp's.
 void effects(const State &s, const std::uint32_t *words);
 void view_begins(const State &s, const std::uint32_t *words);
@@ -76,6 +79,7 @@ void local_copy(const State &s);
 void load_clut(std::uint64_t tex0, std::uint64_t texclut);
 void flush();
 void texflush();
+void memory_cleared();  // gs.cpp has emptied the console's graphics memory
 void wait_idle();
 void download(std::uint8_t *memory, std::uint32_t offset = 0, std::uint32_t bytes = kMemorySize);
 bool download_async(std::uint8_t *memory, std::uint32_t offset, std::uint32_t bytes, std::uint32_t serial);

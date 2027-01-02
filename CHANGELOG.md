@@ -2,6 +2,14 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.22 (2027-01-02), experimental
+
+- **The graphics card draws the game itself.** Until now it imitated the PlayStation 2's graphics chip. The picture stays the same, for far less work: about a third of it or less.
+- **Faster big battles**: people and land take a shorter way to the graphics card, and some of the game's own work is shared among more processor cores.
+- **A warning when Windows has no graphics driver.** The game would be very slow then and may crash.
+- **RENDERER:** when the chosen one does not work with the graphics card, the game takes the other one.
+- If something looks wrong, Soldier Drawing set to "By the Processor" (Troubleshooting; soldier_drawing=1 in settings.ini) brings back the older way to draw.
+
 ## 1.21 (2027-01-01)
 
 - **Less work for the graphics card**: at the highest resolution about a fifth less for a battle with 900 people, and over two thirds less for the main menu.

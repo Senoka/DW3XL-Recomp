@@ -688,6 +688,16 @@ void run_vu_thread() {
             switch (h.type) {
             case gs::queue::kVif1: vif::transfer(1, payload, h.arg0); break;
             case gs::queue::kVif1Ref: vif::take_ref(h.arg1, h.arg0, h.bytes ? payload : nullptr); break;
+            case gs::queue::kVif1TagRef:
+                vif::transfer(1, payload, 1);
+                vif::take_ref(h.arg1, h.arg0, nullptr);
+                break;
+            case gs::queue::kPeople: {
+                vif::PeopleList *list;
+                std::memcpy(&list, payload, sizeof list);
+                vif::take_people(list, h.arg0);
+                break;
+            }
             case gs::queue::kVifBatch: vif::batch_done(h.arg0); break;
             case gs::queue::kVif1Write: vif::write(1, h.arg0, h.arg1); break;
             case gs::queue::kGif: gif::transfer(static_cast<int>(h.arg0), payload, h.arg1); break;

@@ -68,8 +68,10 @@ TweenNotes *tween_notes() {
 std::vector<TweenCamera> g_tween_new_cameras;
 
 // `vertices` corners the batch is about to get at `vat`.
-void tween_part(const SetupCache &cache, std::uint32_t vat, std::uint32_t vertices, const void *owner) {
+// (tri, tris: its triangles among the batch's, and hem: it is no person, for the native way, native.inl)
+void tween_part(const SetupCache &cache, std::uint32_t vat, std::uint32_t vertices, const void *owner, std::uint32_t tri = 0, std::uint32_t tris = 0, bool hem = false) {
     TweenPart p;
+    p.tri = tri, p.tris = tris, p.hem = hem;
     p.key = cache.look * 0x9E3779B97F4A7C15ull ^ vertices;
     p.vat = vat, p.vcount = vertices;
     p.offset = g_tween_offset;
@@ -216,7 +218,8 @@ inline TweenCorner tween_corner(const std::uint32_t *v, const TweenPart &p) {
     c.x = u2f(v[0]) + static_cast<float>(p.offset & 0xFFFFu) * 0.0625f;
     c.y = u2f(v[1]) + static_cast<float>(p.offset >> 16) * 0.0625f;
     c.z = static_cast<float>(v[2]);
-    if (v[7] & 0x8000u && v[2] < 0x10000u && !p.people) c.z += static_cast<float>(v[7] >> 8 & 15u) * 0.0625f;  // ("Finer depth")
+    if (g_native) c.z *= 0.0625f;  // (all 28 bits in one: vertex_words)
+    else if (v[7] & 0x8000u && v[2] < 0x10000u && !p.people) c.z += static_cast<float>(v[7] >> 8 & 15u) * 0.0625f;  // ("Finer depth")
     c.colour = v[3];
     c.s = u2f(v[4]), c.t = u2f(v[5]);
     c.w = 1.0f;
@@ -285,8 +288,8 @@ float tween_apart(const TweenPart &p, const TweenProbe &probe, const TweenKnown 
 inline int tween_side(float x, float y) {
     return (std::fabs(x) < 0.6f ? 1 : 0) | (std::fabs(x - 640.0f) < 0.6f ? 2 : 0) | (std::fabs(y - 227.6f) < 0.3f ? 4 : 0) | (std::fabs(y + 3.6f) < 0.3f ? 8 : 0);
 }
-// A part's corners (`words`) and where they came from (`f`, four each); `recs`: its triangles, counted from corner `vat`.
-void tween_hem(const std::uint32_t *words, std::uint32_t corners, float *f, const std::uint32_t *recs, std::uint32_t triangles, std::uint32_t vat) {
+// A part's corners (`words`) and where they came from (`f`, four each); `firsts`: its triangles' first corners, one every `stride` words, counted from corner `vat`.
+void tween_hem(const std::uint32_t *words, std::uint32_t corners, float *f, const std::uint32_t *firsts, std::size_t stride, std::uint32_t triangles, std::uint32_t vat) {
     static std::vector<int> side;
     static std::vector<float> made;
     side.resize(corners), made.assign(f, f + static_cast<std::size_t>(corners) * 4);
@@ -306,7 +309,7 @@ void tween_hem(const std::uint32_t *words, std::uint32_t corners, float *f, cons
             // The edge: one of its triangles' that no other triangle has, and that leads into the picture.
             bool found = false;
             for (std::uint32_t k = 0; k < triangles && !found; ++k) {
-                const std::uint32_t v = recs[static_cast<std::size_t>(k) * kPrimWords + 4] - vat;
+                const std::uint32_t v = firsts[static_cast<std::size_t>(k) * stride] - vat;
                 int c = -1;
                 for (int n = 0; n < 3; ++n)
                     if (same(v + static_cast<std::uint32_t>(n), i)) c = n;
@@ -316,7 +319,7 @@ void tween_hem(const std::uint32_t *words, std::uint32_t corners, float *f, cons
                     if (side[other] & which) continue;
                     int times = 0;
                     for (std::uint32_t q = 0; q < triangles; ++q) {
-                        const std::uint32_t u = recs[static_cast<std::size_t>(q) * kPrimWords + 4] - vat;
+                        const std::uint32_t u = firsts[static_cast<std::size_t>(q) * stride] - vat;
                         bool a = false, b = false;
                         for (std::uint32_t m = 0; m < 3; ++m) a = a || same(u + m, i), b = b || same(u + m, other);
                         times += a && b;
@@ -551,7 +554,8 @@ void tween_match(const BinJob &bin) {
                 for (std::uint32_t i = 0; i < p.vcount; ++i) {
                     const std::uint32_t *v = words + static_cast<std::size_t>(i) * kVertexWords;
                     float z = static_cast<float>(v[2]);
-                    if (v[7] & 0x8000u && v[2] < 0x10000u && !p.people) z += static_cast<float>(v[7] >> 8 & 15u) * 0.0625f;
+                    if (g_native) z *= 0.0625f;
+                    else if (v[7] & 0x8000u && v[2] < 0x10000u && !p.people) z += static_cast<float>(v[7] >> 8 & 15u) * 0.0625f;
                     const __m128 w = _mm_div_ps(one, _mm_set1_ps(u2f(v[6])));
                     const __m128 here = _mm_mul_ps(_mm_add_ps(_mm_set_ps(1.0f, z, u2f(v[1]), u2f(v[0])), aside), w);
                     __m128 to4 = _mm_mul_ps(_mm_shuffle_ps(here, here, 0x00), cam->rows[0]);
@@ -565,7 +569,7 @@ void tween_match(const BinJob &bin) {
                     }
                     to4 = _mm_sub_ps(to4, _mm_mul_ps(aside, tw));
                     _mm_storeu_ps(f + static_cast<std::size_t>(i) * 4, to4);
-                    hems = hems || (raster && tween_side(u2f(v[0]), u2f(v[1])));
+                    hems = hems || ((raster || p.hem) && tween_side(u2f(v[0]), u2f(v[1])));
                     if (raster) _mm_storel_pi(reinterpret_cast<__m64 *>(&g.place[static_cast<std::size_t>(p.vat + i) * 2]), _mm_div_ps(to4, tw));
                 }
             } else for (std::uint32_t i = 0; i < p.vcount; ++i) {
@@ -585,11 +589,15 @@ void tween_match(const BinJob &bin) {
                 if (raster) g.place[static_cast<std::size_t>(p.vat + i) * 2] = t[0] / t[3], g.place[static_cast<std::size_t>(p.vat + i) * 2 + 1] = t[1] / t[3];
             }
             if (hems && p.vcount <= 400) {
-                while (rec < bin.prims && bin.recs[static_cast<std::size_t>(rec) * kPrimWords + 4] < p.vat) ++rec;
-                std::uint32_t end = rec;
-                while (end < bin.prims && bin.recs[static_cast<std::size_t>(end) * kPrimWords + 4] < p.vat + p.vcount) ++end;
-                tween_hem(words, p.vcount, f, bin.recs + static_cast<std::size_t>(rec) * kPrimWords, end - rec, p.vat);
-                for (std::uint32_t i = 0; i < p.vcount; ++i)
+                if (raster) {
+                    while (rec < bin.prims && bin.recs[static_cast<std::size_t>(rec) * kPrimWords + 4] < p.vat) ++rec;
+                    std::uint32_t end = rec;
+                    while (end < bin.prims && bin.recs[static_cast<std::size_t>(end) * kPrimWords + 4] < p.vat + p.vcount) ++end;
+                    tween_hem(words, p.vcount, f, bin.recs + static_cast<std::size_t>(rec) * kPrimWords + 4, kPrimWords, end - rec, p.vat);
+                } else {
+                    tween_hem(words, p.vcount, f, bin.recs + p.tri, 1, p.tris, p.vat);
+                }
+                for (std::uint32_t i = 0; raster && i < p.vcount; ++i)
                     if (const float *t = f + static_cast<std::size_t>(i) * 4; t[3] > 0) g.place[static_cast<std::size_t>(p.vat + i) * 2] = t[0] / t[3], g.place[static_cast<std::size_t>(p.vat + i) * 2 + 1] = t[1] / t[3];
             }
             if (same) {
@@ -849,7 +857,17 @@ void tween_init() {
     pld.bindGroupLayoutCount = 1, pld.bindGroupLayouts = &g_tween_layout;
     WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
-    source.code = view(kTweenShader);
+    static std::string code = kTweenShader;
+    if (g_native) {  // (a depth has four more bits: vertex_words)
+        const auto put = [](const std::string &from, const std::string &to) {
+            const std::size_t at = code.find(from);
+            if (at != std::string::npos) code.replace(at, from.size(), to);
+            else std::fprintf(stderr, "[native] kTweenShader has changed: %s\n", from.c_str());
+        };
+        put("let z = f32(sent[d + 2u]) + select(0.0, f32((tail >> 8u) & 15u) * 0.0625, fine);", "let z = f32(sent[d + 2u]) * 0.0625;");
+        put("data[d + 2u] = u32(max(here.z * q + 0.5, 0.0));", "data[d + 2u] = u32(clamp(here.z * q * 16.0 + 0.5, 0.0, 268435455.0));");
+    }
+    source.code = view(code.c_str());
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
     WGPUShaderModule module = new_module(md);
