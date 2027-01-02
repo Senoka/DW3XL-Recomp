@@ -73,9 +73,10 @@ struct Corner {
     @location(3) @interpolate(flat) setup: u32,
 }
 
-// Vertex numbers from here on are of vertices the graphics card worked out itself (skin.wgsl): three
-// corners for each of them, the triangle that ends on it, if one does.
+// Vertex numbers from here on are of vertices the graphics card worked out itself, drawn by skin.wgsl's corners. With the bit
+// above the number the triangle has a z that does not fit the buffer (corner).
 const SKIN_BASE: u32 = 805306368u;
+const SKIN_NEAR: u32 = 134217728u;
 const NEARER: f32 = 4.0;  // steps of z: more than the hardware's own rounding
 
 // highest: the highest z of the triangle's three. A z that does not fit the buffer is cut off at the pixel, not at the
@@ -102,18 +103,10 @@ fn corner(x: f32, y: f32, z: u32, highest: u32, c: u32, tex: vec3<f32>, tail: u3
 @vertex
 fn vs_tri(@builtin(vertex_index) i: u32) -> Corner {
     if (i >= SKIN_BASE) {
-        let last = (i - SKIN_BASE) / 3u * VERTEX_WORDS;
-        let tail = skinned[last + 7u];
-        if ((tail >> 31u) == 0u) {
-            var none: Corner;
-            none.at = vec4<f32>(0.0, 0.0, 0.5, 1.0);
-            return none;
-        }
-        let v = last - (2u - i % 3u) * VERTEX_WORDS;
-        let row = prm(2u) + ((tail >> 8u) & 0x7FFFFFu) * SETUP_WORDS;
-        let c = skinned[select(last, v, (data[row] & F_IIP) != 0u) + 3u];
-        let highest = max(skinned[last + 2u], max(skinned[last + 2u - VERTEX_WORDS], skinned[last + 2u - 2u * VERTEX_WORDS]));
-        return corner(bitcast<f32>(skinned[v]), bitcast<f32>(skinned[v + 1u]), skinned[v + 2u], highest, c,
+        // (always shaded from corner to corner: gpu.cpp draw_mesh)
+        let v = ((i - SKIN_BASE) & (SKIN_NEAR - 1u)) * VERTEX_WORDS;
+        let highest = select(0u, 0xFFFFFFu, ((i - SKIN_BASE) & SKIN_NEAR) != 0u);
+        return corner(bitcast<f32>(skinned[v]), bitcast<f32>(skinned[v + 1u]), skinned[v + 2u], highest, skinned[v + 3u],
                       vec3<f32>(bitcast<f32>(skinned[v + 4u]), bitcast<f32>(skinned[v + 5u]), bitcast<f32>(skinned[v + 6u])), skinned[v + 7u]);
     }
     let first = data[prm(1u) + i / 3u];

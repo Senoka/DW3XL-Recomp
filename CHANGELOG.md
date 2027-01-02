@@ -2,6 +2,12 @@
 
 The newest version is on top. To update, close the game and unpack the new zip over its folder: saves and settings stay.
 
+## 1.21 (2027-01-01)
+
+- **Less work for the graphics card**: at the highest resolution about a fifth less for a battle with 900 people, and over two thirds less for the main menu.
+- **Less memory (RAM)**: 400 to 500 MB less. At default settings a battle needs about 420 MB instead of 960.
+- **Fixed:** in 1.20 running soldiers were smeared with ANTI-ALIASING on High, UPSCALING or DLSS while shadows, lighting, skin, metal and weather were all off.
+
 ## 1.20 (2027-01-01)
 
 - **Less work for the graphics card**: about 40 % less in a battle with 900 people at the highest resolution, effects on. With FRAME RATE above 60 that means more pictures a second.

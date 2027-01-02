@@ -311,7 +311,7 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
     const bool shadows = on[ps2::settings::kFxShadows] != 0 && f.shadow_size, lighting = ps2::settings::lights_people(on), falls = f.v[38][3] > 0.0f;
     WGPUTextureView shadow_view = nullptr, people_view = nullptr, moved_view = nullptr;
     if (shadows || lighting || falls || f.large_w) {
-        WGPUBuffer buffers[5] = {g_params, g_data, g_skinned, g_normals, g_skinned_before};
+        WGPUBuffer buffers[5] = {g_params, g_data, g_places, g_normals, g_skinned_before};
         WGPUBindGroupEntry e[5] = {};
         for (std::uint32_t i = 0; i < 5; ++i) {
             e[i] = WGPU_BIND_GROUP_ENTRY_INIT;
@@ -403,12 +403,17 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
         if (moved) again(moved_view = fx_texture(kTexFsrObject, W, H, WGPUTextureFormat_RGBA16Float, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding), g_fx_moved);
         }
         if (f.large_w && f.skinned) {  // for the next frame
-            const std::uint64_t bytes = static_cast<std::uint64_t>(f.skinned) * kVertexWords * 4;
-            if (bytes > g_skinned_before_size) {
+            const std::uint64_t bytes = static_cast<std::uint64_t>(f.skinned) * 12;
+            if (g_normals_size * 3 > g_skinned_before_size) {
                 wgpuBufferRelease(g_skinned_before);
-                g_skinned_before = make_buffer(g_skinned_before_size = g_skinned_size, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+                g_skinned_before = make_buffer(g_skinned_before_size = g_normals_size * 3, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
             }
-            wgpuCommandEncoderCopyBufferToBuffer(enc, g_skinned, 0, g_skinned_before, 0, bytes);
+            if (job.fx.size() == 1 && g_skinned_before_size == g_normals_size * 3) {
+                std::swap(g_places, g_skinned_before);  // (the two take turns)
+                g_hw_group_old = true;
+            } else {  // another view of this job still looks at it
+                wgpuCommandEncoderCopyBufferToBuffer(enc, g_places, 0, g_skinned_before, 0, bytes);
+            }
         }
     }
 

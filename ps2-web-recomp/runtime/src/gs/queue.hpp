@@ -31,6 +31,7 @@ public:
     void wake_consumer();
 
 private:
+    bool start_over(std::uint64_t head, std::uint64_t pos, std::uint64_t need);
     std::uint64_t at(std::uint64_t position) const { return mask_ ? position & mask_ : position % capacity_; }
 
     std::unique_ptr<std::uint8_t[]> buffer_;
@@ -41,6 +42,7 @@ private:
     // other one reads.
     alignas(64) std::atomic<std::uint64_t> head_{0};
     std::uint64_t seen_tail_ = 0;  // producer's copy of tail_
+    std::uint64_t look_ = 0, used_ = 0;  // producer's, for start_over(): where to look next, and how much of the buffer has been written on
     alignas(64) std::atomic<std::uint64_t> tail_{0};
     std::uint64_t seen_head_ = 0;  // consumer's copy of head_
     alignas(64) std::atomic<std::uint32_t> posted_{0};  // bumped to wake a sleeping consumer

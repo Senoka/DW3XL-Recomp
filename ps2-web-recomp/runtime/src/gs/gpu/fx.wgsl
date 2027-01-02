@@ -75,10 +75,11 @@ struct Words {
 
 @group(1) @binding(0) var<uniform> batch: Words;  // hw.wgsl's parameters
 @group(1) @binding(1) var<storage, read> data: array<u32>;
-@group(1) @binding(2) var<storage, read> skinned: array<u32>;
+@group(1) @binding(2) var<storage, read> on_screen: array<u32>;  // three words a vertex (skin.wgsl)
 @group(1) @binding(3) var<storage, read> normals: array<u32>;
 
 const SKIN_BASE: u32 = 805306368u;
+const SKIN_NUMBER: u32 = 134217727u;  // (the bit above it: hw.wgsl SKIN_NEAR)
 
 // Here and below: a number from SKIN_BASE on is a vertex the card worked out, drawn by skin.wgsl's corners; the others are corners
 // of the triangles of packets, as hw.wgsl's vs_tri takes them. Instance: the cascade. A vertex's place in the world comes
@@ -89,10 +90,10 @@ fn vs_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) cascade: u3
     var y: f32;
     var z: f32;
     if (i >= SKIN_BASE) {
-        let v = (i - SKIN_BASE) * 8u;
-        x = bitcast<f32>(skinned[v]);
-        y = bitcast<f32>(skinned[v + 1u]);
-        z = f32(skinned[v + 2u]);
+        let v = ((i - SKIN_BASE) & SKIN_NUMBER) * 3u;
+        x = bitcast<f32>(on_screen[v]);
+        y = bitcast<f32>(on_screen[v + 1u]);
+        z = f32(on_screen[v + 2u]);
     } else {
         let first = data[batch.v[0].y + i / 3u];
         let v = batch.v[0].x + (first + i % 3u) * 8u;
@@ -121,17 +122,17 @@ fn vs_facing(@builtin(vertex_index) i: u32) -> Facing {
     if (i < SKIN_BASE) {
         return out;
     }
-    let k = i - SKIN_BASE;
-    let at = (vec2<f32>(bitcast<f32>(skinned[k * 8u]), bitcast<f32>(skinned[k * 8u + 1u])) - f(35u).xy) * f(9u).x + 0.5;
+    let k = (i - SKIN_BASE) & SKIN_NUMBER;
+    let at = (vec2<f32>(bitcast<f32>(on_screen[k * 3u]), bitcast<f32>(on_screen[k * 3u + 1u])) - f(35u).xy) * f(9u).x + 0.5;
     out.at = vec4<f32>(at.x / f32(batch.v[0].w) * 2.0 - 1.0, 1.0 - at.y / f32(batch.v[1].x) * 2.0, 0.5, 1.0);
     out.normal = unpack4x8snorm(normals[k]).xyz;
-    out.z = f32(skinned[k * 8u + 2u]);
+    out.z = f32(on_screen[k * 3u + 2u]);
     return out;
 }
 
 // --- and once more under the upscaler, for how each of their pixels has moved (fsr.wgsl)
 
-@group(1) @binding(4) var<storage, read> before: array<u32>;  // skinned, the frame before
+@group(1) @binding(4) var<storage, read> before: array<u32>;  // where each vertex was on the screen, the frame before (skin.wgsl on_screen)
 
 struct Moved {
     @builtin(position) at: vec4<f32>,
@@ -155,11 +156,11 @@ fn moved_corner(i: u32) -> Moved {
         out.z = f32(data[v + 2u]);
         return out;
     }
-    let k = i - SKIN_BASE;
-    let place = vec2<f32>(bitcast<f32>(skinned[k * 8u]), bitcast<f32>(skinned[k * 8u + 1u]));
+    let k = (i - SKIN_BASE) & SKIN_NUMBER;
+    let place = vec2<f32>(bitcast<f32>(on_screen[k * 3u]), bitcast<f32>(on_screen[k * 3u + 1u]));
     let at = (place - f(35u).xy) * f(9u).x + 0.5;
     out.at = vec4<f32>(at.x / f32(batch.v[0].w) * 2.0 - 1.0, 1.0 - at.y / f32(batch.v[1].x) * 2.0, 0.5, 1.0);
-    out.z = f32(skinned[k * 8u + 2u]);
+    out.z = f32(on_screen[k * 3u + 2u]);
     // Which look the vertex is of: the last in gpu.cpp's table (moved_people) that begins at or ahead of it.
     let table = u32(f(37u).x);
     var low = 0u;
@@ -175,7 +176,7 @@ fn moved_corner(i: u32) -> Moved {
     let first = data[table + low * 2u];
     let was = select(data[table + low * 2u + 1u], first, f(37u).w > 0.0);  // (w: the last picture was of the same people, a moment ago)
     if (was != 0xFFFFFFFFu && first <= k) {
-        let v = (was + k - first) * 8u;
+        let v = (was + k - first) * 3u;
         out.by = vec2<f32>(bitcast<f32>(before[v]), bitcast<f32>(before[v + 1u])) - place;
         out.known = 1u;
     }
@@ -231,7 +232,7 @@ fn vs_both(@builtin(vertex_index) i: u32) -> FacingMoved {
     let m = moved_corner(i);
     var n = vec3<f32>(0.0);
     if (i >= SKIN_BASE) {
-        n = unpack4x8snorm(normals[i - SKIN_BASE]).xyz;
+        n = unpack4x8snorm(normals[(i - SKIN_BASE) & SKIN_NUMBER]).xyz;
     }
     return FacingMoved(m.at, n, m.z, m.by, m.known);
 }

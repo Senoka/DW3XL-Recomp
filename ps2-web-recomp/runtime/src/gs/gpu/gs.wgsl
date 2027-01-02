@@ -372,20 +372,39 @@ fn copy_write(@builtin(global_invocation_id) gid: vec3<u32>) {
 // workgroup per load, thread k filling entries k and k + 256.
 const CLUT_RECORD: u32 = 28u;
 
+// A palette's texel out of the data it was sent with (gpu.cpp clut_in_upload). Record word 10: that upload's record, plus one
+// (0: the palette is taken from the emulated memory); 11: where in the upload's image the palette begins.
+fn sent_texel(m: u32, x: u32, y: u32) -> u32 {
+    let r = data[m + 10u] - 1u;
+    let begin = data[m + 11u];
+    let p = ((begin >> 16u) + y - data[r + 4u]) * data[r + 5u] + (begin & 0xFFFFu) + x - data[r + 3u] - data[r + 6u];
+    if ((data[r + 10u] & 0x80000000u) != 0u) {
+        return cache_bits_at(data[r + 8u], data[r + 9u] + p * 32u, 32u);
+    }
+    return bits_at(data[r + 8u], data[r + 9u] + p * 32u, 32u);
+}
+
 // Entry e of the CLUT as written by the load whose record is at m (e is in a block that load writes).
 fn clut_entry(m: u32, e: u32) -> u32 {
     let cbp = data[m + 2u];
     let cpsm = data[m + 3u];
     let csa = data[m + 5u];
+    let sent = data[m + 10u] != 0u;
     if (data[m + 4u] != 0u) {
         let k = (e - csa * 16u) & 511u;
         return read_pixel(cpsm, cbp, data[m + 7u], data[m + 8u] * 16u + k, data[m + 9u]);
     }
     if (data[m + 6u] != 0u) {
         let j = (e & ~0x18u) | ((e & 0x08u) << 1u) | ((e & 0x10u) >> 1u);
+        if (sent) {
+            return sent_texel(m, j & 15u, j >> 4u);
+        }
         return read_pixel(cpsm, cbp, 1u, j & 15u, j >> 4u);
     }
     let k = (e - (csa & 15u) * 16u) & 255u;
+    if (sent) {
+        return sent_texel(m, k & 7u, k >> 3u);
+    }
     return read_pixel(cpsm, cbp, 1u, k & 7u, k >> 3u);
 }
 
@@ -398,7 +417,7 @@ fn load_clut(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_in
     let first = prm(0u);
     let r = first + n * CLUT_RECORD;
     let dst = data[r + 1u] * CLUT_ENTRIES;
-    let before = data[first] * CLUT_ENTRIES;  // the slot the run starts from
+    let before = data[r] * CLUT_ENTRIES;  // the slot its chain of loads starts from
     for (var half = 0u; half < 2u; half = half + 1u) {
         let e = k + half * 256u;
         let block = e >> 4u;
@@ -596,8 +615,10 @@ fn load_texel(l: Loc, k: u32) -> u32 {
 
 // [hw
 fn fetch(s: Setup, xi: i32, yi: i32, k: u32) -> u32 {
-    let x = texel_x(s, xi);
-    let y = texel_y(s, yi);
+    return fetch_at(s, texel_x(s, xi), texel_y(s, yi), k);
+}
+
+fn fetch_at(s: Setup, x: u32, y: u32, k: u32) -> u32 {
     if (LEAN != 0u || s.dec != 0xFFFFFFFFu) {
         // Bit 31: the decoded texture holds CLUT indices shared by every palette, four to a word
         // (see plan_decodes and decode).
@@ -706,9 +727,14 @@ fn sample_smooth(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     var plain = vec3<f32>(0.0);
     var cover = 0.0;
     var least = 255u;
+    var across: vec4<u32>;
+    for (var i = 0; i < 4; i = i + 1) {
+        across[i] = texel_x(s, clamp(x0 + i - 1, smooth_box.x, smooth_box.z));
+    }
     for (var j = 0; j < 4; j = j + 1) {
+        let row = texel_y(s, clamp(y0 + j - 1, smooth_box.y, smooth_box.w));
         for (var i = 0; i < 4; i = i + 1) {
-            let c = fetch(s, clamp(x0 + i - 1, smooth_box.x, smooth_box.z), clamp(y0 + j - 1, smooth_box.y, smooth_box.w), k);
+            let c = fetch_at(s, across[i], row, k);
             let w = wx[i] * wy[j];
             let a = f32(c >> 24u);
             least = min(least, c >> 24u);
@@ -1488,33 +1514,66 @@ fn shade_at(p: u32, head: u32, v0: u32, s: Setup, x: i32, y: i32, k: u32, px: f3
     plot(s, x, y, k, at);
 }
 
-// prm: 0 setup, 1 first word of decoded, 2 texels, 3 CLUT indices (raw): those go four to a word,
-// texel 4i + b in byte b of word i, and the palette is applied when sampling (fetch).
+// Textures to unpack, one after the other. prm: 0 their records, 1 how many, 2 steps for all of them. A record: setup, first word
+// of decoded, texels (the top bit: CLUT indices, which go four to a word, texel 4i + b in byte b of word i, and the palette is
+// applied when sampling, fetch), steps before it, and the upload's record plus one when the texture is as it was sent (0: it is
+// taken from the emulated memory).
+fn texel_sent(r: u32, t: u32, across: u32) -> u32 {
+    let u = data[r + 4u] - 1u;
+    let bpp = data[u + 10u] & 0xFFu;
+    let p = (t / across) * data[u + 5u] + t % across;
+    if ((data[u + 10u] & 0x80000000u) != 0u) {
+        return cache_bits_at(data[u + 8u], data[u + 9u] + p * bpp, bpp);
+    }
+    return bits_at(data[u + 8u], data[u + 9u] + p * bpp, bpp);
+}
+
+fn texel_kept(r: u32, t: u32, s: Setup) -> u32 {
+    if (data[r + 4u] != 0u) {
+        return texel_sent(r, t, 1u << s.tw);
+    }
+    return load_at(addr(s.tf, t & ((1u << s.tw) - 1u), t >> s.tw), 0u);
+}
+
 @compute @workgroup_size(64)
 fn decode(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let i = gid.x + gid.y * 64u * 1024u;
-    if (prm(3u) != 0u) {
-        if (i >= (prm(2u) + 3u) / 4u) {
+    let step = gid.x + gid.y * 64u * 1024u;
+    if (step >= prm(2u)) {
+        return;
+    }
+    var lo = 0u;
+    var hi = prm(1u);
+    while (hi - lo > 1u) {
+        let mid = (lo + hi) / 2u;
+        if (data[prm(0u) + mid * 5u + 3u] <= step) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let r = prm(0u) + lo * 5u;
+    let i = step - data[r + 3u];
+    let texels = data[r + 2u] & 0x7FFFFFFFu;
+    if ((data[r + 2u] & 0x80000000u) != 0u) {
+        if (i >= (texels + 3u) / 4u) {
             return;
         }
-        let s = load_setup(prm(0u));
+        let s = load_setup(data[r]);
         var v = 0u;
         for (var b = 0u; b < 4u; b = b + 1u) {
             let t = i * 4u + b;
-            if (t < prm(2u)) {
-                v = v | ((load_at(addr(s.tf, t & ((1u << s.tw) - 1u), t >> s.tw), 0u) & 0xFFu) << (b * 8u));
+            if (t < texels) {
+                v = v | ((texel_kept(r, t, s) & 0xFFu) << (b * 8u));
             }
         }
-        decoded[prm(1u) + i] = v;
+        decoded[data[r + 1u] + i] = v;
         return;
     }
-    if (i >= prm(2u)) {
+    if (i >= texels) {
         return;
     }
-    let s = load_setup(prm(0u));
-    let x = i & ((1u << s.tw) - 1u);
-    let y = i >> s.tw;
-    decoded[prm(1u) + i] = convert(s, load_at(addr(s.tf, x, y), 0u));
+    let s = load_setup(data[r]);
+    decoded[data[r + 1u] + i] = convert(s, texel_kept(r, i, s));
 }
 
 @compute @workgroup_size(64)

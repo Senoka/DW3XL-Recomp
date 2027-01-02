@@ -9,8 +9,8 @@ constexpr const char *kFsrEntries[kFsrPasses] = {"dilate", "around", "judge", "a
 WGPUBindGroupLayout g_fsr2_layout = nullptr;
 WGPUPipelineLayout g_fsr2_pipes = nullptr;
 WGPUComputePipeline g_fsr2_pipelines[kFsrPasses] = {};
-WGPUBuffer g_fsr2_bits = nullptr;
-std::uint64_t g_fsr2_bits_size = 0;
+WGPUBuffer g_fsr2_bits[3] = {};            // the last picture's distances, the new locks, and one for a pass that needs none
+std::uint64_t g_fsr2_bits_size[3] = {};
 std::atomic<int> g_fsr2_state{0};         // 0 not tried, 1 ready, -1 not possible on this card
 std::uint32_t g_fsr2_turn = 0;            // which of the two histories is written next
 std::uint32_t g_fsr2_last[4] = {};        // the last picture's sizes: another one, and it starts anew
@@ -21,16 +21,16 @@ bool fsr2_ready() {
     if (g_fsr2_state) return g_fsr2_state > 0;
     g_fsr2_state = -1;
     const std::uint32_t errors = g_errors;
-    WGPUBindGroupLayoutEntry e[17] = {};
-    for (std::uint32_t i = 0; i < 17; ++i) {
+    WGPUBindGroupLayoutEntry e[18] = {};
+    for (std::uint32_t i = 0; i < 18; ++i) {
         e[i] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
-        e[i].binding = i;
+        e[i].binding = i == 17 ? 18 : i;
         e[i].visibility = WGPUShaderStage_Compute;
         if (i >= 2 && i <= 11) {
             e[i].texture.viewDimension = WGPUTextureViewDimension_2D;
             e[i].texture.sampleType = i == 3 ? WGPUTextureSampleType_Depth : i == 4 ? WGPUTextureSampleType_UnfilterableFloat : WGPUTextureSampleType_Float;
         }
-        if (i >= 13) {
+        if (i >= 13 && i < 17) {
             e[i].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
             e[i].storageTexture.format = i == 15 ? WGPUTextureFormat_RGBA8Unorm : i == 16 ? WGPUTextureFormat_RGBA32Float : WGPUTextureFormat_RGBA16Float;
             e[i].storageTexture.viewDimension = WGPUTextureViewDimension_2D;
@@ -39,8 +39,9 @@ bool fsr2_ready() {
     e[0].buffer.type = WGPUBufferBindingType_Uniform;
     e[1].sampler.type = WGPUSamplerBindingType_Filtering;
     e[12].buffer.type = WGPUBufferBindingType_Storage;
+    e[17].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    ld.entryCount = 17;
+    ld.entryCount = 18;
     ld.entries = e;
     g_fsr2_layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
     WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
@@ -69,13 +70,15 @@ bool fsr2_ready() {
 
 // Room for the distances and the locks, emptied. Outside of any pass.
 void fsr_begin(WGPUCommandEncoder enc, const FxJob &f) {
-    const std::uint64_t small = static_cast<std::uint64_t>(f.w) * f.h, large = static_cast<std::uint64_t>(f.large_w) * f.large_h, bytes = (small + large / 32 + 1) * 4;
-    if (bytes > g_fsr2_bits_size) {
-        if (g_fsr2_bits) wgpuBufferRelease(g_fsr2_bits);
-        g_fsr2_bits_size = bytes;
-        g_fsr2_bits = make_buffer(bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    const std::uint64_t small = static_cast<std::uint64_t>(f.w) * f.h, large = static_cast<std::uint64_t>(f.large_w) * f.large_h, bytes[3] = {small * 4, (large / 32 + 1) * 4, 16};
+    for (int i = 0; i < 3; ++i) {
+        if (bytes[i] > g_fsr2_bits_size[i]) {
+            if (g_fsr2_bits[i]) wgpuBufferRelease(g_fsr2_bits[i]);
+            g_fsr2_bits_size[i] = bytes[i];
+            g_fsr2_bits[i] = make_buffer(bytes[i], WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+        }
+        if (i < 2) wgpuCommandEncoderClearBuffer(enc, g_fsr2_bits[i], 0, bytes[i]);
     }
-    wgpuCommandEncoderClearBuffer(enc, g_fsr2_bits, 0, bytes);
 }
 
 struct FsrBind {
@@ -84,8 +87,8 @@ struct FsrBind {
 void fsr_run(WGPUComputePassEncoder &pass, std::uint32_t slot, FsrPass p, const FsrBind &b, std::uint32_t w, std::uint32_t h, WGPUTextureView object, std::vector<WGPUBindGroup> &groups) {
     const WGPUTextureView none = g_fx_tex[kTexDummy].view;
     const auto or_other = [](WGPUTextureView v, WGPUTextureView other) { return v ? v : other; };
-    WGPUBindGroupEntry e[17] = {};
-    for (std::uint32_t i = 0; i < 17; ++i) e[i] = WGPU_BIND_GROUP_ENTRY_INIT, e[i].binding = i;
+    WGPUBindGroupEntry e[18] = {};
+    for (std::uint32_t i = 0; i < 18; ++i) e[i] = WGPU_BIND_GROUP_ENTRY_INIT, e[i].binding = i == 17 ? 18 : i;
     e[0].buffer = g_fx_params;
     e[0].offset = slot * kFxSlotBytes;
     e[0].size = kFxWords * 16;
@@ -94,15 +97,19 @@ void fsr_run(WGPUComputePassEncoder &pass, std::uint32_t slot, FsrPass p, const 
     e[3].textureView = g_hw_depth_view;
     const WGPUTextureView seen[] = {b.near_, b.ready, b.mask, b.before, b.lock, b.lumas, b.shade, object};
     for (int i = 0; i < 8; ++i) e[4 + i].textureView = or_other(seen[i], none);
-    e[12].buffer = g_fsr2_bits;
-    e[12].size = g_fsr2_bits_size;
+    const int written = p == kFsrDilate ? 0 : p == kFsrJudge ? 1 : 2, read = p == kFsrJudge ? 0 : p == kFsrAccumulate ? 1 : 2;
+    e[12].buffer = g_fsr2_bits[written];
+    e[12].size = g_fsr2_bits_size[written];
+    // (none of both: the two halves of one buffer may not be read and written in one pass)
+    e[17].buffer = g_fsr2_bits[read == 2 && written == 2 ? 0 : read];
+    e[17].size = g_fsr2_bits_size[read == 2 && written == 2 ? 0 : read];
     e[13].textureView = or_other(b.a, g_fx_tex[kTexDummyOut16].view);
     e[14].textureView = or_other(b.b, g_fx_tex[kTexFsrDummyB].view);
     e[15].textureView = or_other(b.c, g_fx_tex[kTexDummyOut8].view);
     e[16].textureView = or_other(b.d, g_fx_tex[kTexDummyOut32].view);
     WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     d.layout = g_fsr2_layout;
-    d.entryCount = 17;
+    d.entryCount = 18;
     d.entries = e;
     groups.push_back(wgpuDeviceCreateBindGroup(g_device, &d));
     step_pass(pass, kFsrEntries[p]);

@@ -184,7 +184,7 @@ bool vu_active() { return g_vu.active(); }
 void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes) { outbox().post(type, arg0, arg1, data, bytes); }
 
 void Ring::start(std::size_t capacity) {
-    buffer_ = std::make_unique<std::uint8_t[]>(capacity);
+    buffer_ = std::make_unique_for_overwrite<std::uint8_t[]>(capacity);   // (not filled: what is not used takes no memory)
     capacity_ = capacity;
     mask_ = (capacity & (capacity - 1)) == 0 ? capacity - 1 : 0;
 }
@@ -209,6 +209,31 @@ void ring_hash(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *da
     if (type == kVblank && ++presents % 100 == 0) std::fprintf(stderr, "[ring] present %llu hash %016llX\n", static_cast<unsigned long long>(presents), static_cast<unsigned long long>(h));
 }
 
+// A ring is as large as the worst there can be, and going round all of it would keep all of it in memory: 512 MB for the
+// two, when 1 to 3 MB wait in the largest battle (January 2027). So beyond the first kEnough, as soon as the other side is close
+// behind, the next entry goes to the front again. After a standstill it has gone on further than that: then what lies behind
+// is given back, a piece each time round.
+constexpr std::uint64_t kEnough = 16u << 20, kClose = 4u << 20, kLookEvery = 1u << 20;
+bool Ring::start_over(std::uint64_t head, std::uint64_t pos, std::uint64_t need) {
+    static const bool never = [] { const char *e = std::getenv("PS2_RING_ROUND"); return e && e[0] != '0'; }();   // (all the way round, as before: to compare)
+    used_ = std::max(used_, std::min(pos + kLookEvery + need, capacity_));
+    look_ = pos + kLookEvery;
+    if (never || pos < kEnough) return false;
+    seen_tail_ = tail_.load(std::memory_order_acquire);
+    if (head - seen_tail_ > kClose || need > kClose) return false;
+#ifdef _WIN32
+    constexpr std::uint64_t kPiece = 8u << 20;
+    if (used_ > pos + need + 2 * kPiece) {
+        const auto page = [](std::uintptr_t a) { return (a + 4095) & ~static_cast<std::uintptr_t>(4095); };
+        const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(buffer_.get()), from = page(base + used_ - kPiece), to = page(base + used_) - 4096;
+        DiscardVirtualMemory(reinterpret_cast<void *>(from), to - from);
+        used_ -= kPiece;
+    }
+#endif
+    look_ = 0;
+    return true;
+}
+
 void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes) {
     static const bool hash_ring = std::getenv("PS2_RING_HASH") != nullptr;
     if (hash_ring && this == &g_render) [[unlikely]] ring_hash(type, arg0, arg1, data, bytes);
@@ -216,7 +241,7 @@ void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *d
     std::uint64_t head = head_.load(std::memory_order_relaxed);
     for (;;) {
         const std::uint64_t pos = at(head);
-        const std::uint64_t pad = pos + need > capacity_ ? capacity_ - pos : 0;
+        const std::uint64_t pad = pos + need > capacity_ || (pos >= look_ && start_over(head, pos, need)) ? capacity_ - pos : 0;
         if (head + pad + need - seen_tail_ > capacity_) {
             // No room as far as this side knows: look at where the consumer really is.
             const std::uint32_t seen = freed_.load();
@@ -237,6 +262,7 @@ void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *d
             }
         }
         if (pad) {
+            look_ = 0;
             const Header wrap{kWrap, 0, 0, 0};
             std::memcpy(buffer_.get() + pos, &wrap, sizeof wrap);
             head += pad;

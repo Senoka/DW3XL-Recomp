@@ -26,7 +26,9 @@ struct Fx {
 @group(0) @binding(9) var lumas_t: texture_2d<f32>;    // large: the last four brightnesses
 @group(0) @binding(10) var shade_t: texture_2d<f32>;   // a sixteenth of small: brightness around
 @group(0) @binding(11) var object_t: texture_2d<f32>;  // small: where people's pixels were, for those that are known
-@group(0) @binding(12) var<storage, read_write> bits: array<atomic<u32>>;  // the last picture's distances, then the new locks
+@group(0) @binding(12) var<storage, read_write> bits: array<atomic<u32>>;  // written: by dilate the last picture's distances, by judge the new locks
+@group(0) @binding(18) var<storage, read> kept: array<u32>;               // read: by judge those distances, by accumulate those locks. (Two bindings,
+                                                       // for what is read as an atomic never comes out of the card's fast memory.)
 @group(0) @binding(13) var out_a: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(14) var out_b: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(15) var out_c: texture_storage_2d<rgba8unorm, write>;
@@ -95,6 +97,11 @@ fn moved(p: vec2<i32>, w: f32) -> vec2<f32> {
 // what is behind them, or the ground's lower layer, now here and now there as the picture is shifted (the game's
 // own samples mostly fall beside them). There the colour is that of the samples on both sides.
 fn color_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
+    return color_and_way(p, size).rgb;
+}
+
+// a: 0 its own colour, 1 that of the samples above and below, 2 of those to the sides.
+fn color_and_way(p: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
     let own = textureLoad(color_t, p, 0).rgb;
     let w = far_at(p);
     for (var i = 0; i < 2; i = i + 1) {
@@ -108,18 +115,18 @@ fn color_at(p: vec2<i32>, size: vec2<i32>) -> vec3<f32> {
         let ca = textureLoad(color_t, a, 0).rgb;
         let cb = textureLoad(color_t, b, 0).rgb;
         if (w > 4.0 * far && far < 2.5 * near) {
-            return (ca + cb) * 0.5;
+            return vec4<f32>((ca + cb) * 0.5, f32(i + 1));
         }
         if (w >= near * 0.98) {  // on the same plane, or the sky
             let la = luma(ca);
             let lb = luma(cb);
             let lo = luma(own);
             if (min(abs(lo - la), abs(lo - lb)) > 0.12 + 2.0 * abs(la - lb) && (lo - la) * (lo - lb) > 0.0) {
-                return (ca + cb) * 0.5;
+                return vec4<f32>((ca + cb) * 0.5, f32(i + 1));
             }
         }
     }
-    return own;
+    return vec4<f32>(own, 0.0);
 }
 
 // --- the nearest thing around each sample, how it moved, and where that puts it in the last picture
@@ -136,7 +143,7 @@ fn dilate(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var y = -1; y <= 1; y = y + 1) {
         for (var x = -1; x <= 1; x = x + 1) {
             let q = p + vec2<i32>(x, y);
-            if (within(q, size)) {
+            if ((x != 0 || y != 0) && within(q, size)) {
                 let v = far_at(q);
                 if (v < w) {
                     w = v;
@@ -146,8 +153,9 @@ fn dilate(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let by = moved(at, w);
-    let c = color_at(p, size);
-    textureStore(out_d, p, vec4<f32>(by, w, pow(max(luma(c), 1e-4), 1.0 / 6.0)));
+    let c = color_and_way(p, size);
+    // (which samples the colour is of goes along as the two signs: judge() takes it from there)
+    textureStore(out_d, p, vec4<f32>(by, select(w, -w, c.a == 2.0), pow(max(luma(c.rgb), 1e-4), 1.0 / 6.0) * select(1.0, -1.0, c.a > 0.0)));
     let to = vec2<f32>(p) + select(by, vec2<f32>(0.0), length(by) * f(35u).z < 0.1) * f(9u).x;
     let base = vec2<i32>(floor(to));
     let part = fract(to);
@@ -163,7 +171,7 @@ fn dilate(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // The distance the last picture had there, going by this one. Nothing came there: far off.
 fn old_far(p: vec2<i32>, size: vec2<i32>) -> f32 {
-    let v = atomicLoad(&bits[u32(p.y * size.x + p.x)]);
+    let v = kept[u32(p.y * size.x + p.x)];
     return select(bitcast<f32>(0xFFFFFFFFu - v), 1e30, v == 0u);
 }
 
@@ -214,24 +222,22 @@ fn hidden(to: vec2<f32>, w: f32, size: vec2<i32>) -> f32 {
     return select(0.0, clamp(1.0 - sum / max(weights, 1e-6), 0.0, 1.0), weights > 0.0);
 }
 
-fn thin(p: vec2<i32>, size: vec2<i32>) -> bool {
-    let own = textureLoad(near_t, p, 0).w;
+var<private> around_it: array<vec4<f32>, 9>;  // dilate's for the sample and the eight around it, without their signs
+
+fn thin() -> bool {
+    let own = around_it[4].w;
     var like = 16u;
     var least = 1e30;
     var most = 0.0;
-    var i = 0u;
-    for (var y = -1; y <= 1; y = y + 1) {
-        for (var x = -1; x <= 1; x = x + 1) {
-            if (x != 0 || y != 0) {
-                let v = textureLoad(near_t, held(p + vec2<i32>(x, y), size), 0).w;
-                if (max(v, own) < 1.05 * min(v, own)) {
-                    like = like | (1u << i);
-                } else {
-                    least = min(least, v);
-                    most = max(most, v);
-                }
+    for (var i = 0u; i < 9u; i = i + 1u) {
+        if (i != 4u) {
+            let v = around_it[i].w;
+            if (max(v, own) < 1.05 * min(v, own)) {
+                like = like | (1u << i);
+            } else {
+                least = min(least, v);
+                most = max(most, v);
             }
-            i = i + 1u;
         }
     }
     if (own <= most && own >= least) {
@@ -247,7 +253,12 @@ fn judge(@builtin(global_invocation_id) id: vec3<u32>) {
     if (!within(p, size)) {
         return;
     }
-    let own = textureLoad(near_t, p, 0);
+    let signed = textureLoad(near_t, p, 0);
+    let own = vec4<f32>(signed.xy, abs(signed.zw));
+    for (var i = 0; i < 9; i = i + 1) {
+        let v = textureLoad(near_t, held(p + vec2<i32>(i % 3 - 1, i / 3 - 1), size), 0);
+        around_it[i] = vec4<f32>(v.xy, abs(v.zw));
+    }
     let by = select(own.xy, vec2<f32>(0.0), length(own.xy) * f(35u).z < 0.01);
     var clip = hidden(vec2<f32>(p) + by * f(9u).x, own.z, size);
     let d0 = old_far(held(p + vec2<i32>(0, -1), size), size);
@@ -256,30 +267,35 @@ fn judge(@builtin(global_invocation_id) id: vec3<u32>) {
     if (d0 - d1 > d1 * 0.01 && d1 - d2 > d2 * 0.01) {
         clip = 0.0;  // (a floor seen at a slant)
     }
-    let c = max(color_at(p, size), vec3<f32>(0.0));
+    var c: vec3<f32>;
+    if (signed.w < 0.0) {
+        let way = select(vec2<i32>(0, 1), vec2<i32>(1, 0), signed.z < 0.0);
+        c = (textureLoad(color_t, held(p - way, size), 0).rgb + textureLoad(color_t, held(p + way, size), 0).rgb) * 0.5;
+    } else {
+        c = textureLoad(color_t, p, 0).rgb;
+    }
+    c = max(c, vec3<f32>(0.0));
     textureStore(out_a, p, vec4<f32>(to_ycocg(c), clip));
 
     var least = 1.0;
     let mine = own.xy;
     var most = length(mine);
     if (most * f(9u).x > 0.01) {
-        for (var y = -1; y <= 1; y = y + 1) {
-            for (var x = -1; x <= 1; x = x + 1) {
-                let other = textureLoad(near_t, held(p + vec2<i32>(x, y), size), 0).xy;
-                most = max(most, length(other));
-                least = min(least, dot(other / most, mine / most));
-            }
+        for (var i = 0; i < 9; i = i + 1) {
+            let other = around_it[i].xy;
+            most = max(most, length(other));
+            least = min(least, dot(other / most, mine / most));
         }
     }
     let parting = clamp(1.0 - least, 0.0, 1.0) * clamp(most / (0.01 * f(36u).x), 0.0, 1.0);
     textureStore(out_b, p, vec4<f32>(select(0.0, textureLoad(object_t, p, 0).z, f(37u).z > 0.0), parting, 0.0, 0.0));
 
-    if (thin(p, size)) {
+    if (thin()) {
         let large = large_size();
         let q = vec2<i32>(round((vec2<f32>(p) + f(35u).xy * f(9u).x) / ratio()));
         if (within(q, large)) {
             let bit = u32(q.y * large.x + q.x);
-            atomicOr(&bits[u32(size.x * size.y) + bit / 32u], 1u << (bit % 32u));
+            atomicOr(&bits[bit / 32u], 1u << (bit % 32u));
         }
     }
 }
@@ -311,11 +327,12 @@ fn before_at(to: vec2<f32>, large: vec2<i32>) -> vec4<f32> {
     var weights = 0.0;
     var least = vec4<f32>(1e30);
     var most = vec4<f32>(-1e30);
+    let wx = vec4<f32>(lanczos2(-1.0 - part.x), lanczos2(-part.x), lanczos2(1.0 - part.x), lanczos2(2.0 - part.x));
     for (var y = -1; y <= 2; y = y + 1) {
         let wy = lanczos2(f32(y) - part.y);
         for (var x = -1; x <= 2; x = x + 1) {
             let c = textureLoad(before_t, held(base + vec2<i32>(x, y), large), 0);
-            let w = wy * lanczos2(f32(x) - part.x);
+            let w = wy * wx[x + 1];
             sum = sum + c * w;
             weights = weights + w;
             if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
@@ -367,7 +384,7 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
         restless = clamp(abs(h.a), 0.0, 1.0);
         was_moving = h.a < 0.0;
         let bit = u32(p.y * large.x + p.x);
-        new_lock = (atomicLoad(&bits[u32(size.x * size.y) + bit / 32u]) & (1u << (bit % 32u))) != 0u;
+        new_lock = (kept[bit / 32u] & (1u << (bit % 32u))) != 0u;
         lock = textureSampleLevel(lock_t, smooth_s, (from_at + 0.5) / vec2<f32>(textureDimensions(lock_t)), 0.0).xy;
     }
     var reactive = max(masks.x, restless);

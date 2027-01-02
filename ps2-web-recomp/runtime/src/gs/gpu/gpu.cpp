@@ -366,8 +366,9 @@ struct HwDraw {  // triangles in a row that belong to one person and one look
     HwLook look;
     const void *owner;
     bool alone;  // big enough to look at closely: not drawn together with others
-    bool skinned;  // `first` and `count` are vertices the graphics card works out (skin.wgsl), a triangle ending on each at most
+    bool skinned;  // `first` and `count` are triangles in g_corners (skin.wgsl)
 };
+constexpr std::size_t kItemWords = 5;  // (skin.wgsl ITEM_WORDS)
 struct HwJob {
     std::uint32_t param = 0, chunk = 0, chunk_offset = 0, vchunk = 0, vchunk_offset = 0, setup_offset = 0;
     std::uint32_t width = 0, height = 0;          // the target, in samples
@@ -399,11 +400,11 @@ constexpr std::uint32_t kSkinnedMost = 3u << 20;              // vertices a subm
 struct MeshWrite {
     std::uint32_t at, from, words;
 };
-WGPUBuffer g_mesh = nullptr, g_skinned = nullptr, g_normals = nullptr, g_corners = nullptr;  // (g_normals: a word a vertex, g_corners: three, for the effects, fx.inl)
+WGPUBuffer g_mesh = nullptr, g_skinned = nullptr, g_normals = nullptr, g_corners = nullptr, g_places = nullptr;  // (g_corners: three words a triangle; for the effects, fx.inl, g_normals: a word a vertex, g_places: three)
 void ensure_skinned(std::uint32_t vertices, bool facing = false);
 std::vector<MeshWrite> g_mesh_writes;      // of the submit being built
 std::vector<std::uint32_t> g_mesh_data;
-std::uint32_t g_mesh_used = 4, g_mesh_epoch = 1, g_skinned_used = 0;
+std::uint32_t g_mesh_used = 4, g_mesh_epoch = 1, g_skinned_used = 0, g_corners_used = 0;  // (vertices, and triangles in g_corners)
 std::uint64_t g_hw_serial = 0;
 std::atomic<std::uint64_t> g_mesh_refused{0};  // the frame up to which the workers keep to the old way: a state came that this one does not take
 std::vector<HwJob> g_hw_jobs;   // of the submit being built
@@ -532,7 +533,7 @@ struct Batch {
     std::vector<HwDraw> draws;
     bool split = false;  // the next strip starts a draw of its own
     std::uint32_t words = 0;           // the triangle words in recs (count: all triangles, those the graphics card makes with them)
-    std::vector<std::uint32_t> items;  // meshes, four words each (skin.wgsl)
+    std::vector<std::uint32_t> items;  // meshes, kItemWords each (skin.wgsl)
     std::uint32_t offset[2] = {};      // XYOFFSET for them
     std::uint64_t serial = 0;
     TweenNotes *tween = nullptr;
@@ -593,6 +594,24 @@ bool uploads_overlap(const PreOp &a, const PreOp &b) {
     if (!a.range.overlaps(b.range.lo, b.range.hi)) return false;
     if (a.rec[0] != b.rec[0] || a.rec[1] != b.rec[1] || a.rec[2] != b.rec[2]) return true;
     return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
+}
+
+// The uploads of the submit being built. The game sends one soldier's texture after the other to the same place. At six times
+// the resolution each texel is written 36 times over, read once, and the next one goes on top. So a texture is unpacked from what
+// was sent (dispatch_decodes), and an upload that another covers before anything has read it in the emulated memory is taken out again.
+struct SentUpload {
+    PreOp op;
+    std::size_t command;     // its step, and where that step's records are
+    std::uint32_t records;
+    bool read = false, gone = false;
+};
+std::vector<SentUpload> g_sent;
+void sent_read(const Range &r) {
+    for (SentUpload &u : g_sent)
+        if (u.op.range.overlaps(r.lo, r.hi)) u.read = true;
+}
+void sent_read_all() {
+    for (SentUpload &u : g_sent) u.read = true;
 }
 
 // Uploads and CLUT loads run before the pending primitive batch unless they touch memory it reads or writes.
@@ -687,12 +706,15 @@ std::uint32_t push_params(const std::initializer_list<std::uint32_t> values) {
     return static_cast<std::uint32_t>(g_param_records.size() - 1);
 }
 
+void sent_read_all();
 void dispatch_linear(Pipeline p, std::uint32_t items, std::uint32_t param) {
+    if (p != kUpload && p != kDecode) sent_read_all();  // (copies, a snapshot, what is shown or read back)
     const std::uint32_t groups = (items + 63) / 64;
     if (!groups) return;
     g_commands.push_back({p, std::min(groups, 1024u), (groups + 1023) / 1024, param});
 }
 
+void dispatch_decodes(std::uint32_t setups);
 constexpr std::uint32_t kCacheWords = 4u << 20;
 constexpr std::size_t kCacheMinBytes = 256;
 
@@ -1006,8 +1028,22 @@ std::vector<Decode> g_decodes;
 void plan_decodes(std::uint32_t prims) {
     Batch &b = g_batch;
     g_decodes.clear();
-    if (!g_decode || prims <= kDecodePrims) return;
+    if (!g_decode) return;
     const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
+    // How much of the picture is drawn with each setup, in samples. A menu is a few dozen large pictures: few primitives, but
+    // every sample of them reads up to sixteen texels (SMOOTH TEXT), and out of the emulated memory that took 9 ms at 3840 x 1344.
+    static const bool by_area = [] { const char *e = std::getenv("PS2_DECODE_AREA"); return !e || e[0] != '0'; }();   // (=0: by the number of primitives alone, to compare)
+    static std::vector<std::uint64_t> area;
+    area.assign(setups, 0);
+    const bool counted = by_area && !b.hw && b.lazy.empty() && prims <= 1024;
+    if (!counted && prims <= kDecodePrims) return;
+    if (counted) {
+        const std::uint64_t samples = static_cast<std::uint64_t>(g_scale) * g_scale;
+        for (std::uint32_t i = 0; i < prims; ++i) {
+            const std::uint32_t *r = b.recs + static_cast<std::size_t>(i) * kPrimWords, lo = r[1], hi = r[2], k = prim_setup(r);
+            if ((hi & 0xFFFFu) >= (lo & 0xFFFFu) && (hi >> 16) >= (lo >> 16) && k < setups) area[k] += samples * ((hi & 0xFFFFu) - (lo & 0xFFFFu) + 1) * ((hi >> 16) - (lo >> 16) + 1);
+        }
+    }
     static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
     // Paletted textures decode to CLUT indices keyed by the texture alone, so a crowd that reloads its
     // CLUT per body part (a new setup each time) shares one decode per texture; the palette lookup
@@ -1018,11 +1054,12 @@ void plan_decodes(std::uint32_t prims) {
         return static_cast<std::uint64_t>(w[12]) | (static_cast<std::uint64_t>(w[13]) << 14) | (static_cast<std::uint64_t>(w[14]) << 20) | (static_cast<std::uint64_t>(w[15]) << 32);
     };
     static std::unordered_map<std::uint64_t, std::uint32_t> raw_prims;
-    raw_prims.clear();
+    static std::unordered_map<std::uint64_t, std::uint64_t> raw_area;
+    raw_prims.clear(), raw_area.clear();
     if (raw_decodes)
         for (std::uint32_t i = 0; i < setups; ++i) {
             const std::uint32_t *w = b.setups.data() + i * kSetupWords;
-            if ((w[0] & 2u) && indexed(w[14])) raw_prims[raw_key(w)] += b.setup_prims[i];
+            if ((w[0] & 2u) && indexed(w[14])) raw_prims[raw_key(w)] += b.setup_prims[i], raw_area[raw_key(w)] += area[i];
         }
     for (std::uint32_t i = 0; i < setups; ++i) {
         std::uint32_t *w = b.setups.data() + i * kSetupWords;
@@ -1066,7 +1103,8 @@ void plan_decodes(std::uint32_t prims) {
         // reloads its CLUTs per body part (each reload is a new setup), so most setups draw a handful
         // of primitives from a large texture page; those read it directly instead.
         const std::uint64_t uses = raw ? raw_prims[raw_key(w)] : b.setup_prims[i];
-        if (uses * g_decode_texels_per_prim < words) {
+        const std::uint64_t covers = raw ? raw_area[raw_key(w)] : area[i];
+        if (uses * g_decode_texels_per_prim < words && covers * 4 < words) {
             ++g_decode_skipped;
             continue;
         }
@@ -1675,6 +1713,64 @@ std::uint8_t lean_of(const Batch &b) {
     return smooth ? 2 : most >= 4 && solid >= 64 && solid * 2 >= b.count ? 4 : 1;
 }
 
+// Which upload of this submit a texture is, whole, as it was sent (-1: none).
+int texture_in_upload(const std::uint32_t *w, const Range &where) {
+    for (std::size_t i = g_sent.size(); i-- > 0;) {
+        const PreOp &u = g_sent[i].op;
+        if (!u.range.overlaps(where.lo, where.hi)) continue;
+        const std::uint32_t *r = u.rec, tw = 1u << (w[15] & 0xFFu), th = 1u << (w[15] >> 8);
+        if (r[0] != w[12] || r[1] != w[13] || r[2] != w[14] || r[3] || r[4] || r[5] < tw || r[6] || (th - 1) * r[5] + tw > r[7]) return -1;
+        return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// The textures a batch needs unpacked, all in one step: none of them has to do with another (gs.wgsl decode). And what else
+// of the emulated memory the batch reads is noted for the uploads.
+void dispatch_decodes(std::uint32_t setups) {
+    static const bool direct = [] { const char *e = std::getenv("PS2_CLUT_DIRECT"); return !e || e[0] != '0'; }();
+    Batch &b = g_batch;
+    const auto texture = [](const std::uint32_t *w) { return region(w[12], w[13], w[14], 0, 0, (1 << (w[15] & 0xFFu)) - 1, (1 << (w[15] >> 8)) - 1); };
+    if (!g_sent.empty()) {
+        sent_read(pages(b.fbp, b.fbw, b.fpsm, 0, 0, std::max(b.maxx, 0), std::max(b.maxy, 0)));
+        if (b.zte) sent_read(pages(b.zbp, b.fbw, b.zpsm, 0, 0, std::max(b.maxx, 0), std::max(b.maxy, 0)));
+        bool all = false;
+        for (std::size_t at = 0; at < b.setups.size() && !all; at += kSetupWords) {
+            const std::uint32_t *w = b.setups.data() + at;
+            if (!(w[0] & 2u) || w[24] != 0xFFFFFFFFu) continue;
+            if (((w[7] >> 24) & 3u) >= 2 || ((w[7] >> 26) & 3u) >= 2) all = true;  // (a part of a larger texture)
+            else sent_read(texture(w));
+        }
+        if (all)
+            for (const Range &r : g_batch_reads) sent_read(r);
+    }
+    if (g_decodes.empty()) return;
+    const auto count = static_cast<std::uint32_t>(g_decodes.size());
+    constexpr std::uint32_t kWords = 5;
+    static std::vector<int> from;
+    from.assign(count, -1);
+    std::uint32_t sent = 0;
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const std::uint32_t *w = b.setups.data() + g_decodes[k].setup * kSetupWords;
+        const Range where = texture(w);
+        if (direct && !rendered(where)) from[k] = texture_in_upload(w, where);
+        if (from[k] < 0) sent_read(where);
+        else ++sent;
+    }
+    std::uint32_t *to = g_arena.grow(count * kWords + sent * 12u);
+    const auto records = static_cast<std::uint32_t>(to - g_arena.data());
+    std::uint32_t total = 0, at = count * kWords;
+    for (std::uint32_t k = 0; k < count; ++k, to += kWords) {
+        const Decode &d = g_decodes[k];
+        to[0] = setups + d.setup * kSetupWords, to[1] = d.offset, to[2] = d.words | (d.raw ? 0x80000000u : 0u), to[3] = total, to[4] = 0;
+        total += d.raw ? (d.words + 3) / 4 : d.words;
+        if (from[k] < 0) continue;
+        std::memcpy(to - k * kWords + at, g_sent[static_cast<std::size_t>(from[k])].op.rec, 12 * sizeof(std::uint32_t));
+        to[4] = records + at + 1, at += 12;
+    }
+    dispatch_linear(kDecode, total, push_params({records, count, total}));
+}
+
 void flush_batch_body() {
     Batch &b = g_batch;
     if (!b.count) {
@@ -1714,7 +1810,7 @@ void flush_batch_body() {
     bin.vchunk_offset = static_cast<std::uint32_t>(vchunk.used);
     vchunk.used += static_cast<std::size_t>(b.vcount) * kVertexWords;
     const std::uint32_t setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
-    for (const Decode &d : g_decodes) dispatch_linear(kDecode, d.raw ? (d.words + 3) / 4 : d.words, push_params({setup_offset + d.setup * kSetupWords, d.offset, d.words, d.raw ? 1u : 0u}));
+    dispatch_decodes(setup_offset);
     std::uint32_t snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run;
     const std::uint32_t snapshot = snapshot_batch(prims, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run);
     // Pixel cache (gs.wgsl raster): only when no texture of the batch reads its frame or z pages, and
@@ -1846,7 +1942,7 @@ void flush_hw() {
     h.vchunk_offset = static_cast<std::uint32_t>(g_vchunks.back()->used);
     g_vchunks.back()->used += static_cast<std::size_t>(b.vcount) * kVertexWords;
     h.setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
-    for (const Decode &d : g_decodes) dispatch_linear(kDecode, d.raw ? (d.words + 3) / 4 : d.words, push_params({h.setup_offset + d.setup * kSetupWords, d.offset, d.words, d.raw ? 1u : 0u}));
+    dispatch_decodes(h.setup_offset);
     // The strips' boxes are inside their scissor already.
     h.width = b.fbw * 64u * g_scale;
     h.height = ((static_cast<std::uint32_t>(b.maxy) + 64u) & ~63u) * g_scale;
@@ -1887,8 +1983,8 @@ void flush_hw() {
     // Words 0 and 1 (vertices, triangles) are filled in by upload_job.
     h.param = push_params({0, 0, h.setup_offset, h.width, h.height, b.zpsm == 0x31u ? 1u << 24 : 1u << 16, box[0] | (box[1] << 16), box[2] | (box[3] << 16), g_hw_z_back ? 1u : 0u, 0u, 0u, ground_places(), view_word(0), view_word(1), view_word(2)});
     if (!b.items.empty()) {
-        h.items = static_cast<std::uint32_t>(b.items.size() / 4);
-        h.skin_param = push_params({arena_append(b.items.data(), b.items.size() * 4), h.items, 0, b.offset[0], b.offset[1]});
+        h.items = static_cast<std::uint32_t>(b.items.size() / kItemWords);
+        h.skin_param = push_params({arena_append(b.items.data(), b.items.size() * 4), h.items, 0, b.offset[0], b.offset[1], 0, 0, b.zpsm == 0x31u ? 1u << 24 : 1u << 16});
         g_commands.push_back({kHwSkin, static_cast<std::uint32_t>(g_hw_jobs.size()), 0, h.skin_param});
         b.items.clear();
     }
@@ -1943,32 +2039,111 @@ bool batch_conflict(const Range &r, bool clut) {
     return false;
 }
 
-void emit_pre() {
-    std::size_t i = 0;
-    while (i < g_pre.size()) {
-        const bool clut = g_pre[i].clut;
-        std::size_t j = i + 1;
-        while (j < g_pre.size() && g_pre[j].clut == clut && (!clut || g_pre[j].rec[0] == g_pre[j - 1].rec[1])) {  // (a run of CLUT loads goes from slot to slot)
-            bool overlap = false;
-            if (!clut)
-                for (std::size_t k = i; k < j && !overlap; ++k) overlap = uploads_overlap(g_pre[k], g_pre[j]);
-            if (overlap) break;
-            ++j;
+// Where a palette lies in an upload's own data, when all of it does: a palette is four blocks of 32-bit texels (or the first two
+// rows of one), and the upload's image has block d of its memory at a known place. ox, oy: that place.
+bool clut_in_upload(const PreOp &c, const PreOp &u, std::uint32_t &ox, std::uint32_t &oy) {
+    const std::uint32_t *r = c.rec, *w = u.rec, d = r[2] - w[0];
+    if (r[3] != PSMCT32 || r[4] || w[2] != PSMCT32 || (w[10] & 0xFFu) != 32 || r[2] < w[0] || d >= 32 || (r[6] && (d & 3u))) return false;
+    ox = ((d & 1u) | ((d >> 1) & 2u) | ((d >> 2) & 4u)) * 8, oy = (((d >> 1) & 1u) | ((d >> 2) & 2u)) * 8;
+    const std::uint32_t right = ox + (r[6] ? 15u : 7u), below = oy + (r[6] ? 15u : 1u);
+    if (ox < w[3] || oy < w[4] || right >= w[3] + w[5]) return false;
+    return (oy - w[4]) * w[5] + ox - w[3] >= w[6] && (below - w[4]) * w[5] + right - w[3] < w[6] + w[7];
+}
+
+// Everything `old` wrote is written again by `now`.
+bool upload_covers(const PreOp &now, const PreOp &old) {
+    if (std::memcmp(now.rec, old.rec, 3 * sizeof now.rec[0]) || now.rec[6] % now.rec[5] || (now.rec[6] + now.rec[7]) % now.rec[5]) return false;
+    return now.x0 <= old.x0 && now.x1 >= old.x1 && now.y0 <= old.y0 && now.y1 >= old.y1;
+}
+
+// Takes those out that `now` covers and nobody has read.
+void sent_over(const PreOp &now) {
+    for (SentUpload &u : g_sent) {
+        if (u.gone || u.read || !u.op.range.overlaps(now.range.lo, now.range.hi) || !upload_covers(now, u.op)) continue;
+        u.gone = true;
+        // (its step without it)
+        std::uint32_t *to = g_arena.data() + u.records, total = 0, count = 0;
+        for (const SentUpload &o : g_sent) {
+            if (o.command != u.command || o.gone) continue;
+            std::memcpy(to, o.op.rec, sizeof o.op.rec);
+            to[11] = total;
+            total += o.op.rec[7], to += 12, ++count;
         }
-        const std::uint32_t count = static_cast<std::uint32_t>(j - i);
-        if (clut) {
-            // A run of CLUT loads, one workgroup each (gs.wgsl load_clut). Every load replaces whole
-            // 16-entry blocks of the 512-entry CLUT; after each record goes, per block, the index in
-            // the run of the load that wrote it last (0xFFFF: none, the block is as before the run).
+        Command &c = g_commands[u.command];
+        const std::uint32_t groups = (total + 63) / 64;
+        c.x = std::min(groups, 1024u), c.y = (groups + 1023) / 1024;
+        g_param_records[c.param][1] = count, g_param_records[c.param][2] = total;
+    }
+    std::erase_if(g_sent, [](const SentUpload &u) { return u.gone; });
+}
+
+// The uploads and CLUT loads since the last batch, in as few steps as they can be: the card stops between one and the next, and
+// the game sends four palettes at a time to one and the same place and loads them from there, sixty steps a picture that took
+// it longer than the ground did. A palette that was sent in the same list is taken from what was sent, not from the emulated
+// memory, so it does not matter what has been sent over it since; and what is sent over before anybody reads it is left out.
+void emit_pre() {
+    static const bool direct = [] { const char *e = std::getenv("PS2_CLUT_DIRECT"); return !e || e[0] != '0'; }();  // (=0: in the order they came, to compare)
+    struct Step {
+        std::vector<std::uint32_t> cluts, uploads;  // (the cluts go first)
+    };
+    static std::vector<Step> steps;
+    static std::vector<std::uint32_t> step_of, sources;  // an upload's step; where the record of a palette's upload is in the list, plus one
+    static std::vector<std::array<std::uint16_t, 32>> writers;
+    static std::vector<std::uint32_t> bases, run_of(kClutSlots), index_of(kClutSlots);
+    static std::uint32_t runs = 0;
+    if (g_pre.empty()) return;
+    std::size_t used = 1;
+    if (steps.empty()) steps.emplace_back();
+    steps[0].cluts.clear(), steps[0].uploads.clear();
+    step_of.assign(g_pre.size(), ~0u), sources.assign(g_pre.size(), 0);
+    const auto another = [&] {
+        if (++used > steps.size()) steps.emplace_back();
+        steps[used - 1].cluts.clear(), steps[used - 1].uploads.clear();
+    };
+    for (std::uint32_t i = 0; i < g_pre.size(); ++i) {
+        PreOp &op = g_pre[i];
+        if (op.clut) {
+            for (std::uint32_t k = i; k-- > 0;) {
+                if (g_pre[k].clut || !g_pre[k].range.overlaps(op.range.lo, op.range.hi)) continue;
+                std::uint32_t ox, oy;
+                if (direct && clut_in_upload(op, g_pre[k], ox, oy)) sources[i] = k + 1, op.rec[11] = ox | (oy << 16);
+                else if (step_of[k] == used - 1) another();
+                break;
+            }
+            steps[used - 1].cluts.push_back(i);
+            continue;
+        }
+        std::vector<std::uint32_t> &there = steps[used - 1].uploads;
+        bool clash = false;
+        for (const std::uint32_t k : there) clash = clash || (uploads_overlap(g_pre[k], op) && !(direct && upload_covers(op, g_pre[k])));
+        if (clash) another();
+        else there.erase(std::remove_if(there.begin(), there.end(), [&](std::uint32_t k) { return uploads_overlap(g_pre[k], op); }), there.end());
+        step_of[i] = static_cast<std::uint32_t>(used - 1);
+        steps[used - 1].uploads.push_back(i);
+    }
+    for (std::size_t n = 0; n < used; ++n) {
+        const Step &step = steps[n];
+        if (const auto count = static_cast<std::uint32_t>(step.cluts.size())) {
+            // A run of CLUT loads, one workgroup each (gs.wgsl load_clut). Every load replaces whole 16-entry blocks of the
+            // 512-entry CLUT in the slot it starts from; after each record goes, per block, the index in the run of the load
+            // that wrote it last (0xFFFF: none, the block is as in the slot the chain it belongs to began with).
             static_assert(kClutSlots < 0xFFFFu);
-            std::uint32_t *records = g_arena.grow(count * kClutRecordWords);
-            const std::uint32_t offset = static_cast<std::uint32_t>(records - g_arena.data());
-            std::uint16_t writer[32];
-            std::fill(std::begin(writer), std::end(writer), static_cast<std::uint16_t>(0xFFFFu));
-            for (std::size_t k = i; k < j; ++k) {
-                const std::uint32_t *rec = g_pre[k].rec;
-                const auto index = static_cast<std::uint16_t>(k - i);
-                const std::uint32_t csa = rec[5];
+            writers.resize(count), bases.resize(count);
+            ++runs;
+            for (const std::uint32_t i : step.cluts)
+                if (!sources[i]) sent_read(g_pre[i].range);
+            std::uint32_t from = 0;
+            for (const std::uint32_t i : step.cluts) from += sources[i] ? 1u : 0u;
+            std::uint32_t *records = g_arena.grow(count * kClutRecordWords + from * 12u);
+            const auto offset = static_cast<std::uint32_t>(records - g_arena.data());
+            std::uint32_t at = count * kClutRecordWords;
+            for (std::uint32_t k = 0; k < count; ++k) {
+                const std::uint32_t i = step.cluts[k], *rec = g_pre[i].rec, csa = rec[5];
+                std::array<std::uint16_t, 32> &writer = writers[k];
+                if (run_of[rec[0]] == runs) writer = writers[index_of[rec[0]]], bases[k] = bases[index_of[rec[0]]];
+                else writer.fill(0xFFFFu), bases[k] = rec[0];
+                run_of[rec[1]] = runs, index_of[rec[1]] = k;
+                const auto index = static_cast<std::uint16_t>(k);
                 if (rec[4]) {
                     for (std::uint32_t b = 0; b < (rec[6] ? 16u : 1u); ++b) writer[(csa + b) & 31u] = index;
                 } else if (rec[6]) {
@@ -1976,24 +2151,33 @@ void emit_pre() {
                 } else {
                     writer[csa & 15u] = index;
                 }
-                std::uint32_t *to = records + (k - i) * kClutRecordWords;
-                std::memcpy(to, rec, sizeof g_pre[k].rec);
-                std::memcpy(to + 12, writer, sizeof writer);
+                std::uint32_t *to = records + k * kClutRecordWords;
+                std::memcpy(to, rec, sizeof g_pre[i].rec);
+                to[0] = bases[k];
+                to[10] = 0;
+                if (sources[i]) {
+                    std::memcpy(records + at, g_pre[sources[i] - 1].rec, 12 * sizeof(std::uint32_t));
+                    to[10] = offset + at + 1, at += 12;
+                }
+                std::memcpy(to + 12, writer.data(), sizeof writer);
             }
             g_commands.push_back({kLoadClut, std::min(count, 1024u), (count + 1023) / 1024, push_params({offset, count})});
-            i = j;
-            continue;
         }
-        std::uint32_t *records = g_arena.grow(count * 12u);
-        const std::uint32_t offset = static_cast<std::uint32_t>(records - g_arena.data());
-        std::uint32_t total = 0;
-        for (std::size_t k = i; k < j; ++k) {
-            std::memcpy(records + (k - i) * 12, g_pre[k].rec, sizeof g_pre[k].rec);
-            records[(k - i) * 12 + 11] = total;
-            total += g_pre[k].rec[7];
+        if (const auto count = static_cast<std::uint32_t>(step.uploads.size())) {
+            if (direct)
+                for (const std::uint32_t i : step.uploads) sent_over(g_pre[i]);
+            for (const std::uint32_t i : step.uploads) g_sent.push_back({g_pre[i], g_commands.size(), static_cast<std::uint32_t>(g_arena.size())});
+            std::uint32_t *records = g_arena.grow(count * 12u);
+            const auto offset = static_cast<std::uint32_t>(records - g_arena.data());
+            std::uint32_t total = 0;
+            for (std::uint32_t k = 0; k < count; ++k) {
+                const PreOp &op = g_pre[step.uploads[k]];
+                std::memcpy(records + k * 12, op.rec, sizeof op.rec);
+                records[k * 12 + 11] = total;
+                total += op.rec[7];
+            }
+            dispatch_linear(kUpload, total, push_params({offset, count, total}));
         }
-        dispatch_linear(kUpload, total, push_params({offset, count, total}));
-        i = j;
     }
     g_pre.clear();
 }
@@ -2678,15 +2862,19 @@ void ensure_skinned(std::uint32_t vertices, bool facing) {
             if (g_skin_group) wgpuBindGroupRelease(g_skin_group);
             g_skin_group = nullptr;
             wgpuBufferRelease(g_normals);
-            wgpuBufferRelease(g_corners);
+            wgpuBufferRelease(g_places);
         }
         g_normals_size = facing ? (static_cast<std::uint64_t>(vertices) * 6 + 0xFFFFu) & ~0xFFFFull : 16;
         g_normals = make_buffer(g_normals_size, WGPUBufferUsage_Storage);
-        g_corners = make_buffer(g_normals_size * 3, WGPUBufferUsage_Storage | WGPUBufferUsage_Index);
+        g_places = make_buffer(g_normals_size * 3, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
         g_hw_group_old = true;
     }
     const std::uint64_t bytes = static_cast<std::uint64_t>(vertices) * kVertexWords * 4;
     if (!g_hw_on || bytes <= g_skinned_size) return;
+    // (no more triangles than vertices)
+    if (g_corners) wgpuBufferRelease(g_corners);
+    if (g_skin_group) wgpuBindGroupRelease(g_skin_group);
+    g_skin_group = nullptr;
     // (as ensure_capacity: the old one goes first)
     if (g_skinned) {
         if (g_hw_group) wgpuBindGroupRelease(g_hw_group);
@@ -2697,15 +2885,16 @@ void ensure_skinned(std::uint32_t vertices, bool facing) {
     }
     g_skinned_size = (std::max<std::uint64_t>(bytes + bytes / 2, 4u << 20) + (1u << 20) - 1) & ~((1ull << 20) - 1);
     g_skinned = make_buffer(g_skinned_size, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_corners = make_buffer(g_skinned_size / (kVertexWords * 4) * 12, WGPUBufferUsage_Storage | WGPUBufferUsage_Index);
     g_hw_group_old = true;
 }
 
 void skin_group() {
     if (!g_skin_on) return;
     if (g_skin_group) wgpuBindGroupRelease(g_skin_group);
-    WGPUBuffer buffers[6] = {g_params, g_data, g_mesh, g_skinned, g_normals, g_corners};
-    WGPUBindGroupEntry e[6] = {};
-    for (int i = 0; i < 6; ++i) {
+    WGPUBuffer buffers[7] = {g_params, g_data, g_mesh, g_skinned, g_normals, g_corners, g_places};
+    WGPUBindGroupEntry e[7] = {};
+    for (int i = 0; i < 7; ++i) {
         e[i] = WGPU_BIND_GROUP_ENTRY_INIT;
         e[i].binding = static_cast<std::uint32_t>(i);
         e[i].buffer = buffers[i];
@@ -2713,7 +2902,7 @@ void skin_group() {
     }
     WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     d.layout = g_skin_layout;
-    d.entryCount = 6;
+    d.entryCount = 7;
     d.entries = e;
     g_skin_group = wgpuDeviceCreateBindGroup(g_device, &d);
 }
@@ -2722,9 +2911,9 @@ void init_skin() {
     ensure_skinned(1);  // (the drawing's bind group has it, used or not)
     const char *e = std::getenv("PS2_HW_SKIN");
     if (e ? std::atoi(e) == 0 : ps2::settings::soldier_drawing() == 2) return;
-    WGPUBindGroupLayoutEntry le[6] = {};
-    const WGPUBufferBindingType types[6] = {WGPUBufferBindingType_Uniform, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage};
-    for (int i = 0; i < 6; ++i) {
+    WGPUBindGroupLayoutEntry le[7] = {};
+    const WGPUBufferBindingType types[7] = {WGPUBufferBindingType_Uniform, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage};
+    for (int i = 0; i < 7; ++i) {
         le[i] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
         le[i].binding = static_cast<std::uint32_t>(i);
         le[i].visibility = WGPUShaderStage_Compute;
@@ -2733,7 +2922,7 @@ void init_skin() {
         le[i].buffer.minBindingSize = i == 0 ? kParamStride : 0;
     }
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    ld.entryCount = 6;
+    ld.entryCount = 7;
     ld.entries = le;
     g_skin_layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
     WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
@@ -2868,10 +3057,12 @@ WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const std::vector<HwJob
     }
     wgpuRenderPassEncoderSetViewport(pass, 0.0f, 0.0f, static_cast<float>(h.width), static_cast<float>(h.height), 0.0f, 1.0f);
     wgpuRenderPassEncoderSetScissorRect(pass, h.x, h.y, h.w, h.h);
+    if (g_corners) wgpuRenderPassEncoderSetIndexBuffer(pass, g_corners, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
     WGPURenderPipeline current = nullptr;
     const auto draw = [&](WGPURenderPipeline p, const HwDraw &d) {
         if (p != current) wgpuRenderPassEncoderSetPipeline(pass, current = p);
-        wgpuRenderPassEncoderDraw(pass, d.count * 3, 1, d.first * 3 + (d.skinned ? kSkinBase : 0), 0);
+        if (d.skinned) wgpuRenderPassEncoderDrawIndexed(pass, d.count * 3, 1, d.first * 3, 0, 0);
+        else wgpuRenderPassEncoderDraw(pass, d.count * 3, 1, d.first * 3, 0);
     };
     static const bool in_order = std::getenv("PS2_HW_IN_ORDER") != nullptr;  // (person by person, as it was: to compare)
     if (in_order) {
@@ -2885,7 +3076,9 @@ WGPUComputePassEncoder encode_hw(WGPUCommandEncoder enc, const std::vector<HwJob
             hw_spans(h.draws, soft, spans);
             if (spans.empty()) continue;
             wgpuRenderPassEncoderSetPipeline(pass, hw_pipeline(h.ztst, !soft && h.zwrite, soft, h.lean));
-            for (const HwSpan &s : spans) wgpuRenderPassEncoderDraw(pass, (s.end - s.first) * 3, 1, s.first * 3 + (s.skinned ? kSkinBase : 0), 0);
+            for (const HwSpan &s : spans)
+                if (s.skinned) wgpuRenderPassEncoderDrawIndexed(pass, (s.end - s.first) * 3, 1, s.first * 3, 0, 0);
+                else wgpuRenderPassEncoderDraw(pass, (s.end - s.first) * 3, 1, s.first * 3, 0);
             g_hw_calls += spans.size();
         }
     }
@@ -2986,7 +3179,7 @@ void profile_job(Job &job) {
         wgpuBufferMapAsync(g_profile_read, WGPUMapMode_Read, 0, (kMax + kStepMost) * 16, cb);
         wait_until(done);
         const auto *t = static_cast<const std::uint64_t *>(wgpuBufferGetConstMappedRange(g_profile_read, 0, (kMax + kStepMost) * 16));
-        for (const auto &[name, at] : g_steps) std::fprintf(g_profile_out, "%llu - .%s %llu\n", static_cast<unsigned long long>(job.frame), name, static_cast<unsigned long long>(t[kMax * 2 + at * 2 + 1] - t[kMax * 2 + at * 2]));
+        for (const auto &[name, at] : g_steps) std::fprintf(g_profile_out, "%llu - .%s %llu | %llu %llu\n", static_cast<unsigned long long>(job.frame), name, static_cast<unsigned long long>(t[kMax * 2 + at * 2 + 1] - t[kMax * 2 + at * 2]), static_cast<unsigned long long>(t[kMax * 2 + at * 2]), static_cast<unsigned long long>(t[kMax * 2 + at * 2 + 1]));
         std::size_t info = 0;
         for (std::uint32_t i = 0; t && i < n; ++i) {
             while (info < job.info.size() && job.info[info].index < i) ++info;
@@ -2994,7 +3187,7 @@ void profile_job(Job &job) {
                          static_cast<unsigned long long>(t[i * 2 + 1] > t[i * 2] ? t[i * 2 + 1] - t[i * 2] : 0), job.commands[i].x, job.commands[i].y);
             if (info < job.info.size() && job.info[info].index == i)
                 for (std::uint32_t v : job.info[info].values) std::fprintf(g_profile_out, " %u", v);
-            std::fprintf(g_profile_out, "\n");
+            std::fprintf(g_profile_out, " | %llu %llu\n", static_cast<unsigned long long>(t[i * 2]), static_cast<unsigned long long>(t[i * 2 + 1]));   // (when it began and ended)
         }
         wgpuBufferUnmap(g_profile_read);
         std::fflush(g_profile_out);
@@ -3638,6 +3831,7 @@ void submit(const PresentInfo *present, bool ends) {
     std::swap(job->mends, g_tween_mends);
     if (present) job->shown = *present;
     std::swap(job->commands, g_commands);
+    g_sent.clear();
     std::swap(job->params, g_param_records);
     std::swap(job->info, g_command_info);
     std::swap(job->arena, g_arena);
@@ -3651,6 +3845,7 @@ void submit(const PresentInfo *present, bool ends) {
     std::swap(job->mesh_writes, g_mesh_writes);
     std::swap(job->mesh_data, g_mesh_data);
     job->skinned = std::exchange(g_skinned_used, 0u);
+    g_corners_used = 0;
     std::swap(job->cache_writes, g_cache_writes);
     std::swap(job->cache_data, g_cache_data);
     ++g_serial;
@@ -4612,6 +4807,13 @@ std::uint32_t place_mesh(const soldier::Mesh &m) {
     const auto from = static_cast<std::uint32_t>(g_mesh_data.size());
     g_mesh_data.insert(g_mesh_data.end(), m.vertices.begin(), m.vertices.end());
     for (std::uint32_t k = 3; k < vw; k += soldier::kVertexWords) g_mesh_data[from + k] += m.at + vw;  // the first influence's place, in the whole memory now
+    if (m.ends.empty()) {
+        m.ends.reserve(vw / soldier::kVertexWords + 1);
+        m.ends.push_back(0);
+        for (std::uint32_t k = 2; k < vw; k += soldier::kVertexWords) m.ends.push_back(m.ends.back() + ((m.vertices[k] >> 19) & 1u));
+    }
+    for (const soldier::Mesh::Look &l : m.looks)  // (in the looks' 64s, as draw_mesh takes them)
+        for (std::uint32_t v = 0; v < l.vertices; ++v) g_mesh_data[from + (l.first_vertex + v) * soldier::kVertexWords + 2] |= (m.ends[l.first_vertex + v] - m.ends[l.first_vertex + (v & ~63u)]) << 20;
     g_mesh_data.insert(g_mesh_data.end(), m.influences.begin(), m.influences.end());
     g_mesh_writes.push_back({m.at, from, vw + iw});
     return m.at;
@@ -4639,7 +4841,7 @@ Drawn draw_mesh(const State &st, const BakedRun &run) {
     g_tween_offset = offset[0] | offset[1] << 16;
     if (g_tween && box[0] <= box[2] + 2 * kTweenMargin && box[1] <= box[3] + 2 * kTweenMargin) tween_box(setup, box);
     if (look != kHwNo && (box[0] > box[2] || box[1] > box[3])) return Drawn::yes;  // out of the picture altogether
-    if (look == kHwNo) {
+    if (look == kHwNo || !(setup[0] & 1u)) {  // (one colour for a whole triangle is its last vertex's: corners does not say which that is. Never seen.)
         g_mesh_refused.store(frame_count() + 60, std::memory_order_relaxed);
         return Drawn::no;
     }
@@ -4664,15 +4866,17 @@ Drawn draw_mesh(const State &st, const BakedRun &run) {
         g_seen.push_back(s);
     }
     g_skinned_used += l.vertices;
+    const std::uint32_t triangles = m.ends[l.first_vertex + l.vertices] - m.ends[l.first_vertex];
     for (std::uint32_t at = 0; at < l.vertices; at += 64) {
         const std::uint32_t n = std::min(l.vertices - at, 64u);
-        const std::uint32_t item[4] = {mesh_at + (l.first_vertex + at) * soldier::kVertexWords, out + at, row | ((n - 1) << 24), pose.slot};
-        b.items.insert(b.items.end(), item, item + 4);
+        const std::uint32_t item[kItemWords] = {mesh_at + (l.first_vertex + at) * soldier::kVertexWords, out + at, row | ((n - 1) << 24), pose.slot, g_corners_used + m.ends[l.first_vertex + at] - m.ends[l.first_vertex]};
+        b.items.insert(b.items.end(), item, item + kItemWords);
     }
     // (whole: the box with a pixel to spare on every side; made from the bones' boxes it is a good deal
     // bigger than what is drawn. A sixteenth of it for the look's size gives 750 draws a batch in the
     // biggest crowd, and pictures no further from the older way than all of it, which gives 2,400.)
-    hw_draw(look, run.owner, hw_alone(look, std::min(whole[2] - whole[0] - 1, 4096) * std::min(whole[3] - whole[1] - 1, 4096) / 16), true, out, l.vertices);
+    hw_draw(look, run.owner, hw_alone(look, std::min(whole[2] - whole[0] - 1, 4096) * std::min(whole[3] - whole[1] - 1, 4096) / 16), true, g_corners_used, triangles);
+    g_corners_used += triangles;
     hw_added(row, std::max(l.triangles, 1u), box);
     return taken ? Drawn::kept : Drawn::yes;
 }
@@ -4993,7 +5197,7 @@ void effects(const State &s, const std::uint32_t *words) {
             m.param = push_params({0, 0, setup, 0, 0, 0, in(x0) | (in(y0) << 16), w | (h << 16), 0, 0, 0x8C0u - std::min(row[1], 0x8C0u), f2u(m.samples)});
             m.offset[0] = static_cast<float>(c.xyoffset & 0xFFFFu) / 16.0f, m.offset[1] = static_cast<float>((c.xyoffset >> 32) & 0xFFFFu) / 16.0f;
             m.command = static_cast<std::uint32_t>(g_commands.size());
-            g_commands.push_back({kMend, (w + 7) / 8, (h + 7) / 8, m.param});
+            sent_read_all(), g_commands.push_back({kMend, (w + 7) / 8, (h + 7) / 8, m.param});
             g_tween_mends.push_back(m);
         }
     }
@@ -5048,7 +5252,7 @@ void effects(const State &s, const std::uint32_t *words) {
     const std::uint32_t setup = arena_append(row, sizeof row);
     f.param = push_params({0, 0, setup, f.width, f.height, steps, f.x | (f.y << 16), f.large_w ? f.large_w | (f.large_h << 16) : f.w | (f.h << 16), f.large_w ? 1u : 0u,
                            0u, 0u, 0u, 0u, 0u, 0u, f.large_w ? f2u(map.samples / static_cast<float>(g_scale)) : 0u});
-    if (set.effects[ps2::settings::kFxShadows] || ps2::settings::lights_people(set.effects) || f.v[38][3] > 0.0f) {
+    if (set.effects[ps2::settings::kFxShadows] || ps2::settings::lights_people(set.effects) || f.v[38][3] > 0.0f || map.on()) {
         // Which way each vertex faces, worked out with the vertices (skin.wgsl).
         for (std::uint32_t i = f.hw_from; i < f.hw_to; ++i) {
             if (!g_hw_jobs[i].items) continue;
@@ -5059,6 +5263,7 @@ void effects(const State &s, const std::uint32_t *words) {
     }
     if (map.on()) moved_people(f);
     g_seen.clear();
+    sent_read_all();
     g_commands.push_back({kFx, static_cast<std::uint32_t>(g_fx_jobs.size()), 0, f.param});
     g_fx_jobs.push_back(f);
     mark_rendered(pages(row[1], row[2], row[3], static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x1), static_cast<int>(y1)));
@@ -5123,6 +5328,7 @@ void local_copy(const State &s) {
                                              static_cast<std::uint32_t>(pos >> 59) & 3u});
     dispatch_linear(kCopyRead, w * h * g_scale * g_scale, read);
     dispatch_linear(kCopyWrite, w * h * g_scale * g_scale, write);
+    g_sent.clear();
 }
 
 void load_clut(std::uint64_t tex0, std::uint64_t texclut) {
@@ -5739,7 +5945,7 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
         flush_all();
     if (g_tween) tween_close(), drain();  // (runs without a window)
         const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u});
-        g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+        sent_read_all(), g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
         submit();
         drain();
         WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
@@ -5769,7 +5975,7 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
     flush_all();
     if (g_tween) tween_close(), drain();  // (runs without a window)
     const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u});
-    g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+    sent_read_all(), g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
     submit();
     width = src.width * g_scale;
     height = src.height * g_scale;

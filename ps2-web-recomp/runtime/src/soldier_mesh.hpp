@@ -23,7 +23,7 @@ namespace ps2::soldier {
 inline constexpr std::uint32_t kVertexWords = 4;     // S, T, flags (below), its first influence's place in the mesh
 inline constexpr std::uint32_t kInfluenceWords = 8;  // normal x y z, the bone's row; position x y z, weight
 // Flags: bits 0-15 the vertex's own part of the no-draw/fog word, 16-17 influences - 1, 18 first of its
-// strip, 19 a triangle can end here.
+// strip, 19 a triangle can end here; on the card also 20-25: how many do so before it, in its 64 (gpu.cpp place_mesh).
 inline constexpr std::uint32_t kPoseHeader = 8;      // quadwords ahead of the matrices in a pose
 inline constexpr std::uint32_t kLightRows = 16, kPlaceRows = 228, kMostRows = 212;  // where the matrices are in VU1 memory
 
@@ -46,6 +46,7 @@ struct Mesh {
     std::uint32_t rows = 0;                  // the matrices' rows it uses, from the first
     // The drawing thread's: where it lies in the graphics card's mesh memory, if `placed` is the current one.
     mutable std::uint32_t placed = 0, at = 0;
+    mutable std::vector<std::uint32_t> ends;  // how many triangles end before each vertex, and all of them
 };
 
 struct Pose {
