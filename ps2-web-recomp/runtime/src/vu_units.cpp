@@ -938,6 +938,25 @@ void render_runs(Unit *u, std::uint32_t first, std::uint32_t count) {
         const gs::BakedRun &b = u->results[run].baked;
         const std::uint32_t joined = b.runs;
         if (b.mesh) {
+            const std::uint32_t strips = b.look ? 0u : b.mesh->looks.back().first_strip + b.mesh->looks.back().strips;
+            if (strips && strips <= end - run && u->runs_done.load(std::memory_order_acquire) >= run + strips) {  // all of a mesh at once
+                const soldier::Mesh &m = *b.mesh;
+                std::uint32_t mine = 0;  // (the holds nobody took)
+                gs::people_begin(b);
+                for (const soldier::Mesh::Look &l : m.looks) {
+                    const gs::BakedRun &r = u->results[run + l.first_strip].baked;
+                    const int drawn = gs::draw_mesh(r);
+                    if (!drawn) {
+                        alignas(16) std::uint8_t packet[(4 + 3 * 75) * 16];
+                        for (std::uint32_t k = 0; k < l.strips; ++k) gif::render(1, packet, soldier::strip_packet(m, l, l.first_strip + k, *r.pose, packet));
+                    }
+                    if (drawn != 2) mine += l.strips;
+                }
+                gs::people_end();
+                if (mine) release(u, mine);
+                run += strips;
+                continue;
+            }
             const int drawn = gs::draw_mesh(b);
             if (!drawn) {  // a state the graphics card's way does not take: from packets, made here
                 alignas(16) std::uint8_t packet[(4 + 3 * 75) * 16];

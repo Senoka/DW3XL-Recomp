@@ -502,7 +502,14 @@ Outcome work_out(const std::uint32_t *words, std::uint32_t count, std::uint32_t 
 bool skip_through(std::uint32_t address, std::uint32_t qwc, std::uint32_t version) {
     Unit &u = g_units[1];
     if (!blocks_mode() || !u.pending.empty() || u.stalled || u.mode == 2) return false;
-    Outcome &o = g_outcomes[block_key(address, qwc) ^ (static_cast<std::uint64_t>(u.cycle & 0xFFFFu) << 48)];  // (its length depends on the cycle register)
+    const std::uint64_t key = block_key(address, qwc) ^ (static_cast<std::uint64_t>(u.cycle & 0xFFFFu) << 48);  // (its length depends on the cycle register)
+    static struct Near {
+        std::uint64_t key = ~0ull;
+        Outcome *outcome = nullptr;  // (an unordered_map's entries stay where they are)
+    } near_by[8192];
+    Near &n = near_by[(key * 0x9E3779B97F4A7C15ull) >> 51];
+    if (n.key != key) n = {key, &g_outcomes[key]};
+    Outcome &o = *n.outcome;
     if (o.version != version || o.cycle != u.cycle || !o.last_command) {
         o = work_out(reinterpret_cast<const std::uint32_t *>(g_ram + address), qwc * 4, version, u.cycle);
         if (!o.known) o.last_command = 1;  // (looked at, and not to be skipped)
@@ -612,13 +619,12 @@ bool take_block(std::uint32_t address, std::uint32_t qwc, std::uint32_t version)
 }
 }
 
-bool transfer_ref(std::uint32_t address, std::uint32_t qwc) {
-    static const bool on = [] { const char *e = std::getenv("PS2_VIF_REF"); return !e || std::atoi(e) != 0; }();
-    static const bool check = std::getenv("PS2_VIF_REF_CHECK") != nullptr;
-    if (!on || !shadow(1) || qwc < 8 || address >= kRamSize || static_cast<std::uint64_t>(address) + static_cast<std::uint64_t>(qwc) * 16 > kRamSize) return false;
+namespace {
+// Whether a block may be read where it lies, and which state of it that is.
+bool pages_trusted(std::uint32_t address, std::uint32_t qwc, std::uint32_t &version, bool &written) {
     const std::uint32_t last = (address + qwc * 16 - 1) >> kRefPageShift;
-    bool trusted = true, written = false;
-    std::uint32_t version = g_ref_loads;
+    bool trusted = true;
+    version = g_ref_loads;
     for (std::uint32_t page = address >> kRefPageShift; page <= last; ++page) {
         std::uint8_t &state = g_ref_page[page];
         const std::uint32_t now = static_cast<std::uint32_t>(ps2::frame_count());
@@ -639,6 +645,19 @@ bool transfer_ref(std::uint32_t address, std::uint32_t qwc) {
         trusted = trusted && state == kTrusted;
         written = written || state == kWritten;
     }
+    return trusted;
+}
+}
+
+bool transfer_ref(std::uint32_t address, std::uint32_t qwc) { return transfer_tag_ref(nullptr, address, qwc); }
+
+bool transfer_tag_ref(const std::uint8_t *tag, std::uint32_t address, std::uint32_t qwc) {
+    static const bool on = [] { const char *e = std::getenv("PS2_VIF_REF"); return !e || std::atoi(e) != 0; }();
+    static const bool check = std::getenv("PS2_VIF_REF_CHECK") != nullptr;
+    if (!on || !shadow(1) || qwc < 8 || address >= kRamSize || static_cast<std::uint64_t>(address) + static_cast<std::uint64_t>(qwc) * 16 > kRamSize) return false;
+    std::uint32_t version = 0;
+    bool written = false;
+    const bool trusted = pages_trusted(address, qwc, version, written);
     if (hitch_log_ms() > 0.0) {  // (the log: how much goes by reference, and why the rest is copied)
         static std::uint64_t by_ref = 0, on_trial = 0, was_written = 0, since = 0;
         (trusted ? by_ref : written ? was_written : on_trial) += qwc * 16ull;
@@ -652,10 +671,12 @@ bool transfer_ref(std::uint32_t address, std::uint32_t qwc) {
         }
     }
     if (!trusted) return false;
-    for (std::uint32_t page = address >> kRefPageShift; page <= last; ++page) g_ref_epoch[page] = g_batch;
+    for (std::uint32_t page = address >> kRefPageShift; page <= (address + qwc * 16 - 1) >> kRefPageShift; ++page) g_ref_epoch[page] = g_batch;
     g_batch_open = true;
+    if (tag && check) gs::queue::vu().post(gs::queue::kVif1, 1, 0, tag, 16);
     if (check) gs::queue::vu().post(gs::queue::kVif1Ref, qwc, address, g_ram + address, qwc * 16);
-    else gs::queue::vu().post(gs::queue::kVif1Ref, qwc | (version << 16), address, nullptr, 0);
+    else gs::queue::vu().post(tag ? gs::queue::kVif1TagRef : gs::queue::kVif1Ref, qwc | (version << 16), address, tag, tag ? 16 : 0);
+    if (tag) transfer_words(1, tag, 1);
     if (check || !skip_through(address, qwc, version & 0xFFFFu)) transfer_words(1, g_ram + address, qwc);  // this thread's own run through the commands (no VU1 work)
     return true;
 }
@@ -671,6 +692,8 @@ std::uint32_t batches_read() {
         if (read.compare_exchange_weak(at, at + 1, std::memory_order_acq_rel)) ++at;
     return at;
 }
+
+#include "vif_people.inl"
 
 void end_refs() {
     if (!g_batch_open) return;
@@ -803,6 +826,7 @@ namespace ps2::vif {
 
 void state(ps2::state::Stream &s) {
     s.tag("vif");
+    if (s.loading()) people_forget();
     if (s.loading()) ++g_ref_loads;  // other memory: nothing decoded before holds
     for (Unit *u : {&g_units[0], &g_units[1], &g_vu_side}) {
         s.pod(u->stat);

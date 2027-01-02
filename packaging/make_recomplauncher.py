@@ -114,7 +114,7 @@ for key, label, about, names, category in options:
 for key, label, about, names in effects:
     settings.append(setting(key, label if label == 'DLSS' else label.title(), 'Effects', about, [(n, str(i)) for i, n in enumerate(names)], advanced=True))
 settings += [
-    setting('soldier_drawing', 'Soldier Drawing', 'Troubleshooting', 'If soldiers look wrong, try the others.', [('Automatic', '0'), ('Partly by the Processor', '2'), ('By the Processor', '1')], advanced=True),
+    setting('soldier_drawing', 'Soldier Drawing', 'Troubleshooting', 'If soldiers or the picture look wrong, try the others.', [('Automatic', '0'), ('Partly by the Processor', '2'), ('By the Processor', '1')], advanced=True),
     setting('cpu_threads', 'Processor Threads', 'Troubleshooting', 'How many threads move the soldiers.', [('Automatic', '0'), ('One', '1'), ('2', '2'), ('4', '4'), ('6', '6'), ('8', '8'), ('12', '12'), ('16', '16')], advanced=True),
 ]
 settings.sort(key=lambda s: GROUPS.index(s['group']))

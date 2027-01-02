@@ -1,3 +1,4 @@
+#include "watchdog.hpp"
 #include "window.hpp"
 #include "settings_page.hpp"
 
@@ -899,6 +900,20 @@ int run_window(const std::function<int()> &emulate) {
         if (done < 0 ? shown < 0 : shown == done) return;
         shown = done;
         SDL_SetWindowTitle(g_window, done < 0 ? plain.c_str() : (plain + " - Preparing shaders, " + std::to_string(done * 100 / std::max(all, 1)) + "%").c_str());
+    };
+    ps2::g_options.on_no_card = [] {
+        if (std::getenv("PS2_WINDOW_BACK") && !std::getenv("PS2_ASK_NO_CARD")) return;  // (test runs)
+        const SDL_MessageBoxButtonData buttons[2] = {{0, 1, "Start anyway"}, {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Close"}};
+        const SDL_MessageBoxData box = {SDL_MESSAGEBOX_WARNING, g_window, "No graphics driver found", "Windows is drawing without your graphics card. The game will be very slow and may crash.\n\nInstall the driver from NVIDIA, AMD or Intel.", 2, buttons, nullptr};
+        int pressed = 0;
+        watchdog::asking(true);
+        const int shown = SDL_ShowMessageBox(&box, &pressed);
+        watchdog::asking(false);
+        if (shown != 0 || pressed == 1) return;  // (cannot be shown: on with it)
+        std::fprintf(stderr, "[window] closed: no graphics card\n");
+        std::fflush(stderr);
+        SDL_Quit();
+        std::_Exit(0);
     };
     ps2::init_graphics();
     update_display_clock();

@@ -167,7 +167,7 @@ fn work_out(item: u32, row: u32, k: u32) -> bool {
     skinned[out] = bitcast<u32>(f32((at.x & 0xFFFF) - i32(prm(3u))) * 0.0625);
     skinned[out + 1u] = bitcast<u32>(f32((at.y & 0xFFFF) - i32(prm(4u))) * 0.0625);
     wg_z[k] = depth_of(at);
-    skinned[out + 2u] = wg_z[k];
+    skinned[out + 2u] = select(wg_z[k], u32(at.z) & 0xFFFFFFFu, prm(6u) != 0u);  // (6: the native way keeps the four bits below as well)
     skinned[out + 3u] = rgb.x | (rgb.y << 8u) | (rgb.z << 16u) | ((data[pose + 26u] & 0xFFu) << 24u);
     if (prm(5u) != 0u) {
         normals[data[item + 1u] + k] = pack4x8snorm(vec4<f32>(facing(m, places), 0.0));

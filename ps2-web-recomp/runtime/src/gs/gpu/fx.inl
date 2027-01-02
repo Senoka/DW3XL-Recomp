@@ -50,7 +50,7 @@ WGPUTextureView fx_texture(int which, std::uint32_t w, std::uint32_t h, WGPUText
     return t.view;
 }
 WGPUTextureView fx_float(int which, std::uint32_t w, std::uint32_t h) { return fx_texture(which, w, h, WGPUTextureFormat_RGBA16Float, WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding); }
-WGPUTextureView fx_bytes(int which, std::uint32_t w, std::uint32_t h) { return fx_texture(which, w, h, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding); }
+WGPUTextureView fx_bytes(int which, std::uint32_t w, std::uint32_t h) { return fx_texture(which, w, h, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc); }
 
 // The effects have been off for a while: their textures are given back.
 void fx_rest() {
@@ -61,6 +61,21 @@ void fx_rest() {
         if (t.texture) wgpuTextureRelease(t.texture);
         t = {};
     }
+}
+
+// The effects' shaders for the native way (native.inl), whose depth is not cut off to whole steps.
+std::string nat_depth_source(const char *shader) {
+    std::string s = shader;
+    if (!g_native) return s;
+    static const bool steps = std::getenv("PS2_FX_STEPS") != nullptr;  // (test aid: whole steps all the same, to compare with the old way)
+    const auto all = [&](const std::string &from, const std::string &to) {
+        for (std::size_t at = 0; (at = s.find(from, at)) != std::string::npos; at += to.size()) s.replace(at, from.size(), to);
+    };
+    all("    return f(10u).y / (z + 0.5 - f(10u).x);\n", steps ? "    return f(10u).y / (floor(z) + 0.5 - f(10u).x);\n" : "    return f(10u).y / (max(z, 0.5) - f(10u).x);\n");
+    all("textureLoad(depth_t, p, 0) * f(10u).w + 0.5 - f(10u).x", steps ? "floor(textureLoad(depth_t, p, 0) * f(10u).w) + 0.5 - f(10u).x" : "max(textureLoad(depth_t, p, 0) * f(10u).w, 0.5) - f(10u).x");
+    all("f32(data[v + 2u])", "floor(f32(data[v + 2u]) / 16.0)");
+    all("let seen = textureLoad(depth_t, vec2<i32>(in.at.xy), 0) * f(10u).w;", "let seen = floor(textureLoad(depth_t, vec2<i32>(in.at.xy), 0) * f(10u).w);");
+    return s;
 }
 
 bool fx_ready() {
@@ -111,7 +126,8 @@ bool fx_ready() {
     g_fx_draw_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
 
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
-    source.code = view(kFxShader);
+    static const std::string code = nat_depth_source(kFxShader);
+    source.code = view(code.c_str());
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
     g_fx_module = new_module(md);
@@ -232,7 +248,15 @@ void fx_people(WGPURenderPassEncoder pass, const std::vector<HwJob> &jobs, const
             const std::uint32_t offset = h.param * kParamStride;
             wgpuRenderPassEncoderSetBindGroup(pass, 1, mesh, 1, &offset);
             static std::vector<HwSpan> spans;
-            hw_spans(h.draws, false, spans);
+            if (g_native) {  // (the ground and the rest are in the same batch)
+                static std::vector<HwDraw> people;
+                people.clear();
+                for (const HwDraw &d : h.draws)
+                    if (d.people) people.push_back(d);
+                hw_spans(people, false, spans);
+            } else {
+                hw_spans(h.draws, false, spans);
+            }
             for (const HwSpan &s : spans) {
                 if (!(packets ? !s.skinned : s.skinned || shadow || all)) continue;
                 if (s.skinned) wgpuRenderPassEncoderDrawIndexed(pass, (s.end - s.first) * 3, 1, s.first * 3, 0, c);
@@ -242,6 +266,9 @@ void fx_people(WGPURenderPassEncoder pass, const std::vector<HwJob> &jobs, const
     }
 }
 
+void nat_view(const FxJob &f);
+void nat_put_back(WGPUCommandEncoder enc, const FxJob &f, WGPUTexture done);
+
 #include "fsr.inl"
 #include "dlss.inl"
 
@@ -249,7 +276,8 @@ void fx_people(WGPURenderPassEncoder pass, const std::vector<HwJob> &jobs, const
 // (With DLSS the work so far is handed in on the way, and `enc` is another one afterwards.)
 WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob &f, std::uint32_t index, int stamp = -1) {
     g_fx_idle = 0;
-    hw_targets(f.width, f.height);
+    if (g_native) nat_view(f);
+    else hw_targets(f.width, f.height);
     hw_group();
     const auto &on = f.on;
     const std::uint32_t W = g_hw_width, H = g_hw_height;
@@ -278,7 +306,7 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
     begin.querySet = end.querySet = g_profile_queries;
     if (stamp >= 0) begin.beginningOfPassWriteIndex = static_cast<std::uint32_t>(stamp), end.endOfPassWriteIndex = static_cast<std::uint32_t>(stamp) + 1;
     const std::uint32_t offset = f.param * kParamStride;
-    {
+    if (!g_native) {
         WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         color.view = g_hw_color_view;
         color.loadOp = WGPULoadOp_Clear;
@@ -498,6 +526,14 @@ WGPUComputePassEncoder encode_fx(WGPUCommandEncoder &enc, const Job &job, FxJob 
         done = to;
     }
 
+    if (g_native) {
+        wgpuComputePassEncoderEnd(pass);
+        wgpuComputePassEncoderRelease(pass);
+        nat_put_back(enc, f, done == g_fx_tex[kTexC].view ? g_fx_tex[kTexC].texture : g_fx_tex[kTexD].texture);
+        for (WGPUBindGroup g : groups) wgpuBindGroupRelease(g);
+        WGPUComputePassDescriptor plain = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+        return wgpuCommandEncoderBeginComputePass(enc, &plain);
+    }
     WGPUBindGroupEntry e[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
     e[0].binding = 0;
     e[0].textureView = done;

@@ -49,7 +49,8 @@ bool fsr2_ready() {
     pld.bindGroupLayouts = &g_fsr2_layout;
     g_fsr2_pipes = wgpuDeviceCreatePipelineLayout(g_device, &pld);
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
-    source.code = view(kFsrShader);
+    static const std::string code = nat_depth_source(kFsrShader);
+    source.code = view(code.c_str());
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
     WGPUShaderModule module = new_module(md);

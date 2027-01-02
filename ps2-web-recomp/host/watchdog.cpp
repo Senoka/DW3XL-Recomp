@@ -33,7 +33,7 @@ namespace watchdog {
 
 namespace {
 
-std::atomic<bool> g_running{false};
+std::atomic<bool> g_running{false}, g_asking{false};
 std::string g_log_dir;
 
 // Writes logs\freeze-<time>.dmp with every thread's stack (open with WinDbg; resolve ps2run offsets
@@ -76,11 +76,19 @@ std::string host_stack(CONTEXT *context) {
 }
 
 LONG WINAPI on_crash(EXCEPTION_POINTERS *info) {
-    char reason[160];
+    char reason[400];
     const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     const auto at = reinterpret_cast<std::uintptr_t>(info->ExceptionRecord->ExceptionAddress);
-    std::snprintf(reason, sizeof reason, "host exception 0x%08lX at ps2run+0x%llX", info->ExceptionRecord->ExceptionCode,
-                  static_cast<unsigned long long>(at - base));
+    // Whose code it was in (a graphics driver's, say), and the address it asked for.
+    HMODULE module = nullptr;
+    char name[MAX_PATH] = "no file";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(at), &module)) GetModuleFileNameA(module, name, MAX_PATH);
+    const char *const slash = std::strrchr(name, '\\');
+    const auto from = module ? reinterpret_cast<std::uintptr_t>(module) : base;
+    char asked[64] = "";
+    if (info->ExceptionRecord->NumberParameters >= 2)
+        std::snprintf(asked, sizeof asked, ", %s 0x%llX", info->ExceptionRecord->ExceptionInformation[0] == 1 ? "writing to" : "reading from", static_cast<unsigned long long>(info->ExceptionRecord->ExceptionInformation[1]));
+    std::snprintf(reason, sizeof reason, "host exception 0x%08lX at %s+0x%llX%s", info->ExceptionRecord->ExceptionCode, slash ? slash + 1 : name, static_cast<unsigned long long>(at - from), asked);
     ps2::diagnostics::report("crash", reason, host_stack(info->ContextRecord));
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -167,7 +175,9 @@ void profile(std::string path) {
                         ++hits[id][(ret - base) | (std::uintptr_t{1} << 62)];
                 }
             }
+            const std::uint32_t game_at = ps2::g_cpu.pc, game_back = ps2::g_cpu.r[31].w[0];
             ResumeThread(h);
+            if (deep) std::fprintf(stacks, "@%X,%X ", game_at, game_back);  // (where the game is, and where it returns to)
             for (int k = 0; k < deep; ++k) std::fprintf(stacks, "%llX%c", static_cast<unsigned long long>(chain[k] >= base && chain[k] - base < 0x10000000 ? chain[k] - base : 0), k + 1 < deep ? ' ' : '\n');
         }
         if (now - last_write > std::chrono::seconds(10) || !sampling) {
@@ -227,7 +237,9 @@ void watch(double freeze_seconds) {
         if (ps2::halted()) return;
         const auto t = clock::now();
         const std::uint64_t frame = ps2::frame_count();
-        if (frame != last_frame) {
+        if (g_asking.load()) {
+            last_change = t;
+        } else if (frame != last_frame) {
             if (frame > last_frame + 600) {  // a save state was loaded: restart the fps window
                 beat = t;
                 beat_frame = frame;
@@ -292,6 +304,8 @@ void start(const std::string &log_dir) {
 #endif
     std::fprintf(stderr, "[diagnostics] crash/freeze reports go to %s\n", log_dir.c_str());
 }
+
+void asking(bool on) { g_asking = on; }
 
 void prefer_performance() {
 #ifdef _WIN32

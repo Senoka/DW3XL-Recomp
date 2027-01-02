@@ -383,6 +383,7 @@ void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {
 void scan_signals(int path, const std::uint8_t *data, std::uint32_t qwc) { scan(g_scan[path], data, qwc); }
 
 bool busy(int path) { return g_paths[path].active; }
+bool scanning(int path) { return g_scan[path].active; }
 
 void stats() {
     for (int p = 1; p < 4; ++p)

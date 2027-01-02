@@ -58,6 +58,7 @@ struct Options {
     std::function<void(const std::string &name, const std::uint8_t *code, std::size_t size)> on_vu_program;
     std::string memcard_path;
     std::function<void(int done, int all)> on_shaders;   // shaders are being made (only when it takes a while); done < 0: ready
+    std::function<void()> on_no_card;  // Windows has no working driver for a graphics card: all there is draws with the processor
     std::function<void()> on_memcard_saved;
     std::function<void(int)> on_ask_exit;   // whether to leave the game: 0 NO is chosen, 1 YES, -1 it is not asked any more
     std::string save_state_path;

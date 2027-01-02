@@ -31,7 +31,7 @@
 namespace ps2::gs {
 
 State g_state;
-std::uint32_t g_setup_generation = 0;
+std::uint32_t g_setup_generation = 0, g_register_changes = 0;
 
 void serve_state(const void *payload);
 
@@ -458,6 +458,9 @@ void render_reset() {
     init();
     std::memset(&g_state, 0, sizeof g_state);
     std::memset(g_memory, 0, sizeof g_memory);
+#ifdef PS2_GPU
+    if (gpu_on()) gpu::memory_cleared();
+#endif
     ++g_setup_generation;
     g_transfer = Transfer{};
     g_primitives = 0;
@@ -741,7 +744,10 @@ void write(std::uint32_t reg, std::uint64_t value) {
         }
         default: break;
         }
-        if (!same) ++g_setup_generation;
+        if (!same) {
+            ++g_setup_generation;
+            ++g_register_changes;
+        }
     }
     static const char *seq = std::getenv("PS2_TRACE_GSSEQ");
     if (seq) {
@@ -986,11 +992,29 @@ bool draw_strip(const BakedRun &from, bool only_ask) {
 #endif
 }
 
+void people_begin(const BakedRun &first) {
+#ifdef PS2_GPU
+    if (gpu_on() && !cpu_raster() && capture::g_done && (g_state.prmodecont & 1u) && !gif::busy(1)) gpu::people_begin(g_state, first);
+#else
+    (void)first;
+#endif
+}
+void people_end() {
+#ifdef PS2_GPU
+    gpu::people_end(g_state);
+#endif
+}
+
 // Strips the graphics card makes itself: what their packets do besides drawing, then gpu::draw_mesh.
 int draw_mesh(const BakedRun &from) {
 #ifdef PS2_GPU
     State &s = g_state;
     if (!gpu_on() || cpu_raster() || !capture::g_done || !(s.prmodecont & 1u) || gif::busy(1)) return 0;
+    // Somebody in this batch has worn the same: straight to the graphics card's work, without the registers.
+    if (const gpu::Drawn seen = gpu::draw_look(s, from); seen != gpu::Drawn::no) {
+        g_primitives += from.tried;
+        return seen == gpu::Drawn::kept ? 2 : 1;
+    }
     const BakedRun run = from;  // its memory may be passed on below
     for (std::uint32_t i = 0; i < run.reg_count; ++i) write(run.regs[i], run.values[i]);
     write(0x00, run.prim);

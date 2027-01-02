@@ -1122,7 +1122,7 @@
       "id": "soldier_drawing",
       "label": "Soldier Drawing",
       "group": "Troubleshooting",
-      "help": "If soldiers look wrong, try the others.",
+      "help": "If soldiers or the picture look wrong, try the others.",
       "choices": [
         {"label": "Automatic", "set": {"soldier_drawing": "0"}},
         {"label": "Partly by the Processor", "set": {"soldier_drawing": "2"}},
